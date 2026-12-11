@@ -83,4 +83,9 @@ test {
     _ = @import("core/ids.zig");
     _ = @import("core/format.zig");
     _ = @import("storage/manifest.zig");
+    _ = @import("storage/segment.zig");
+    _ = @import("storage/transaction.zig");
+    _ = @import("storage/recovery.zig");
+    _ = @import("storage/checkpoint.zig");
+    _ = @import("storage/fault_simulator.zig");
 }
