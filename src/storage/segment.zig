@@ -135,7 +135,7 @@ pub fn scanBytesFrom(allocator: std.mem.Allocator, bytes: []u8, allow_torn_tail:
         offset += total;
     }
     if (offset != bytes.len and !allow_torn_tail) return error.TrailingData;
-    const last_digest = if (records.items.len == 0) zero_digest else records.items[records.items.len - 1].digest;
+    const last_digest = if (records.items.len == 0) initial_digest else records.items[records.items.len - 1].digest;
     return .{
         .bytes = bytes, .records = try records.toOwnedSlice(allocator), .sealed = sealed,
         .first_sequence = first, .last_sequence = last, .record_count = count, .last_digest = last_digest,
@@ -190,4 +190,13 @@ test "sealed segment footer binds record range and previous digest" {
     defer scan.deinit(a);
     try std.testing.expect(scan.sealed);
     try std.testing.expectEqual(@as(u64, 1), scan.record_count);
+}
+
+test "empty segment preserves incoming chain anchor" {
+    const a = std.testing.allocator;
+    const anchor: [format.digest_size]u8 = @splat(42);
+    const scan = try scanBytesFrom(a, try a.alloc(u8, 0), false, 19, anchor);
+    defer scan.deinit(a);
+    try std.testing.expectEqual(anchor, scan.last_digest);
+    try std.testing.expectEqual(@as(u64, 19), scan.next_sequence);
 }
