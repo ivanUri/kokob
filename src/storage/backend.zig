@@ -363,8 +363,9 @@ test "truncated committed tail is discarded and never replayed" {
     }
     try backend.crash();
     const path = "truncate-store/segments/segment-00000001.log";
-    const begin_len = log_mod.format.header_size + 16;
-    const operation_len = log_mod.format.header_size + 16 + "truncate-commit".len;
+    const format = @import("../core/format.zig");
+    const begin_len = format.header_size + 16;
+    const operation_len = format.header_size + 16 + "truncate-commit".len;
     try backend.truncate(path, begin_len + operation_len);
     try backend.crash();
     var reopened = try TestLog.init(a, &backend, "truncate-store");
