@@ -351,7 +351,7 @@ pub const MemoryFault = struct {
     fn temporaryPath(self: *MemoryFault, path: []const u8) ![]u8 {
         const index = std.mem.lastIndexOfScalar(u8, path, '/');
         const parent = if (index == null) "." else if (index.? == 0) "/" else path[0..index.?];
-        const raw = try self.allocator.allocPrint("{x}", .{self.atomic_temp_counter});
+        const raw = try self.allocator.print("{x}", .{self.atomic_temp_counter});
         defer self.allocator.free(raw);
         self.atomic_temp_counter +%= 1;
         const name = try self.allocator.alloc(u8, 16);
@@ -728,4 +728,113 @@ test "rename and truncate failures preserve durable target" {
     try backend.loseDirectoryEntry("state/image");
     try backend.crash();
     try std.testing.expect((try backend.readAll("state/image")) == null);
+}
+
+
+test "MemoryFault separates durable directory entries from durable file bytes" {
+    const a = std.testing.allocator;
+    var backend = MemoryFault.init(a);
+    defer backend.deinit();
+    try backend.create("state/entry");
+    try backend.writeAt("state/entry", 0, "not-yet-synced");
+    try backend.crash();
+
+    const restored = (try backend.readAll("state/entry")).?;
+    defer a.free(restored);
+    try std.testing.expectEqual(@as(usize, 0), restored.len);
+    try std.testing.expect(backend.durable_entries.contains("state/entry"));
+}
+
+test "rename failure after effect keeps the old durable name until directory sync" {
+    const a = std.testing.allocator;
+    var backend = MemoryFault.init(a);
+    defer backend.deinit();
+    try backend.atomicWrite("state/catalog.bin", "old");
+    backend.fail_rename_after_effect = true;
+    try std.testing.expectError(error.InjectedRenameFailure, backend.atomicWrite("state/catalog.bin", "new"));
+    try backend.crash();
+
+    const restored = (try backend.readAll("state/catalog.bin")).?;
+    defer a.free(restored);
+    try std.testing.expectEqualStrings("old", restored);
+    var found_temporary = false;
+    var it = backend.files.keyIterator();
+    while (it.next()) |path| {
+        const name = path.*[std.mem.lastIndexOfScalar(u8, path.*, '/') orelse 0 + 1 ..];
+        if (name.len == 16 and std.mem.startsWith(u8, name, "000000")) found_temporary = true;
+    }
+    try std.testing.expect(found_temporary);
+}
+
+test "directory sync failure may persist the new name before returning an error" {
+    const a = std.testing.allocator;
+    var backend = MemoryFault.init(a);
+    defer backend.deinit();
+    try backend.atomicWrite("state/catalog.bin", "old");
+    try backend.crash();
+
+    backend.directory_sync_fail_after = backend.directory_sync_count + 1;
+    backend.directory_sync_failure_persists_changes = true;
+    try std.testing.expectError(error.InjectedDirectorySyncFailure, backend.atomicWrite("state/catalog.bin", "new"));
+    try backend.crash();
+
+    const restored = (try backend.readAll("state/catalog.bin")).?;
+    defer a.free(restored);
+    try std.testing.expectEqualStrings("new", restored);
+}
+
+test "file sync failure after effect may preserve the new durable bytes" {
+    const a = std.testing.allocator;
+    var backend = MemoryFault.init(a);
+    defer backend.deinit();
+    try backend.create("state/file");
+    try backend.writeAt("state/file", 0, "new-bytes");
+    backend.fail_sync_after_effect = true;
+    try std.testing.expectError(error.InjectedSyncFailure, backend.sync("state/file"));
+    try backend.crash();
+
+    const restored = (try backend.readAll("state/file")).?;
+    defer a.free(restored);
+    try std.testing.expectEqualStrings("new-bytes", restored);
+}
+
+test "truncate and remove after-effect failures restore the prior durable entry" {
+    const a = std.testing.allocator;
+    var backend = MemoryFault.init(a);
+    defer backend.deinit();
+    try backend.atomicWrite("state/file", "original");
+    backend.fail_truncate_after_effect = true;
+    try std.testing.expectError(error.InjectedTruncateFailure, backend.truncate("state/file", 3));
+    try backend.crash();
+
+    const after_truncate = (try backend.readAll("state/file")).?;
+    defer a.free(after_truncate);
+    try std.testing.expectEqualStrings("original", after_truncate);
+
+    backend.fail_truncate_after_effect = false;
+    backend.fail_remove_after_effect = true;
+    try std.testing.expectError(error.InjectedRemoveFailure, backend.remove("state/file"));
+    try backend.crash();
+    const after_remove = (try backend.readAll("state/file")).?;
+    defer a.free(after_remove);
+    try std.testing.expectEqualStrings("original", after_remove);
+}
+
+test "seeded operation fault plans and fault diagnostics are reproducible" {
+    const a = std.testing.allocator;
+    var first = MemoryFault.init(a);
+    defer first.deinit();
+    var second = MemoryFault.init(a);
+    defer second.deinit();
+    first.setSeededOperationFault(0x1234abcd, 64);
+    second.setSeededOperationFault(0x1234abcd, 64);
+    const first_plan = first.fault_schedule.?;
+    const second_plan = second.fault_schedule.?;
+    try std.testing.expectEqual(first_plan.operation_index, second_plan.operation_index);
+    try std.testing.expectEqual(first_plan.kind, second_plan.kind);
+    try std.testing.expectEqual(first_plan.after_effect, second_plan.after_effect);
+
+    first.setFaultSchedule(0xfeedbeef, 0, .write, false);
+    try std.testing.expectError(error.InjectedWriteFailure, first.writeAt("state/file", 0, "x"));
+    try std.testing.expectEqual(@as(usize, 1), first.fault_events);
 }
