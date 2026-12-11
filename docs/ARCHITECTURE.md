@@ -304,3 +304,26 @@ This is intentionally not yet a checkpoint fast-recovery implementation: no mate
 Blob contents are synced before their references can commit. WAL Commit and checkpoint files are synced before success is returned. The filesystem backend also holds a writer lock for the lifetime of the store.
 
 Directory-entry durability and power-loss guarantees still require platform-specific directory sync and process-kill testing. Do not describe the current implementation as proven power-loss safe on every filesystem.
+
+
+## 19. P0.3 durability implementation
+
+### Publication order
+1. Immutable blob bytes are written to an unnamed atomic file, synced, then atomically linked into the content-addressed path.
+2. The containing directory is fsynced on POSIX before a WAL transaction can reference the object.
+3. WAL operation and Commit frames are appended; Commit is synced before Engine catalog state is published.
+4. Checkpoint anchor is written using atomic replacement and synced.
+5. The matching catalog image is encoded with generation, WAL anchor, transaction/operation counts, state length and CRC32; it is synced and atomically replaced.
+6. Parent directories are fsynced after POSIX create/rename/link operations.
+
+### Recovery
+- Startup validates the checkpoint anchor against the WAL.
+- A catalog image is trusted only if generation, last sequence, transaction count, operation count and SHA-256 anchor match the validated checkpoint.
+- If valid, Engine restores the catalog image and applies only committed transactions after the anchor.
+- If missing, corrupt or stale, Engine performs full WAL replay.
+- Both paths scan segment frames to validate global sequence and hash-chain continuity. Incremental replay currently saves transaction decoding/catalog application work, not all prefix reads.
+
+### Platform contract
+- Directory fsync is implemented through POSIX libc for Linux, macOS and FreeBSD.
+- Windows currently reports directory-sync unsupported internally; callers preserve functionality but cannot claim directory-entry power-loss durability.
+- CI must be green before the P0.3 branch is merged. Linux process-kill testing is included; boundary-specific crash testing remains incomplete.
