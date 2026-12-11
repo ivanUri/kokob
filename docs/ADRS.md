@@ -308,3 +308,22 @@ Build a controllable storage backend for tests and run the actual record, transa
 - V2 encodes deterministic snapshot registry after the catalog, under the existing image checksum and WAL anchor. V1 remains readable.
 - V2 recovery restores both structures and applies committed suffix; invalid image falls back to full replay. WAL prefix still scanned.
 - Combined image capped at 60 MiB; larger state falls back to WAL recovery. CI UNVERIFIED. P0 exit gate remains open; P1 not started.
+
+
+## ADR-028 — Bounded integrity diagnostics and persistence-boundary crash hooks
+
+**Status:** Accepted for P0 implementation; exact-head CI verification pending.
+
+### Decision
+- Read-only inventory must continue after detecting a missing or corrupt referenced object and return a bounded structured diagnostic report.
+- The verifier recognizes KokoB's known state/object namespaces and Zig File.Atomic's 16-hex temporary basenames. It reports stale temporary files but never removes them.
+- Process-crash hooks are compiled only with `-Dcrash-hooks=true`. They expose the actual atomic file publication and segment-rotation boundaries to the Linux SIGSTOP/SIGKILL test harness.
+- The crash-hook build may use a reduced segment size to make real rotation deterministic; production builds retain the normal segment limit.
+- Multi-operation crash tests must prove all-old or all-new visibility, never a partially applied transaction.
+
+### Consequences
+- Inventory can distinguish missing referenced objects from corrupt bytes and unrelated temporary/unexpected entries without mutating the store.
+- Diagnostic memory is bounded; when the cap is reached, the report explicitly indicates truncation.
+- Process-kill recovery evidence is not power-loss evidence. Platform namespace durability must be evaluated separately.
+- Orphan classification is informational and is not permission to delete data.
+- Exact-head build/test/CI is required before these additions are considered verified.
