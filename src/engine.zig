@@ -75,6 +75,7 @@ pub const Engine = struct {
     }
 
     fn commitOperation(self: *Engine, payload: []const u8) !void {
+        if (self.log.poisoned) return error.WriterPoisoned;
         if (payload.len > max_state_bytes + 258) return error.StateTooLarge;
         const id = self.transactionId(payload);
         try self.log.beginReserved(id, payload.len);
@@ -82,7 +83,10 @@ pub const Engine = struct {
         try self.log.operation(payload);
         try self.log.commit();
         // The commit record is durable. Publish in-memory state only afterwards.
-        try self.applyRecoveredOperation(id, payload);
+        self.applyRecoveredOperation(id, payload) catch |err| {
+            self.log.poisoned = true;
+            return err;
+        };
         self.log.checkpoint() catch |err| {
             std.debug.print("kokob: checkpoint deferred: {s}\n", .{@errorName(err)});
         };
@@ -138,6 +142,7 @@ pub const Engine = struct {
     }
 
     pub fn getFile(self: *Engine, logical_key: []const u8, output_path: []const u8) !void {
+        if (self.log.poisoned) return error.WriterPoisoned;
         const digest = manifest.find(self.state, logical_key) orelse return error.KeyNotFound;
         const data = try objects.get(self.allocator, self.io, self.root, digest);
         defer self.allocator.free(data);
@@ -166,10 +171,12 @@ pub const Engine = struct {
     }
 
     pub fn listSnapshots(self: *Engine) !void {
+        if (self.log.poisoned) return error.WriterPoisoned;
         try snapshots.list(self.allocator, self.io, self.root);
     }
 
     pub fn verify(self: *Engine) !usize {
+        if (self.log.poisoned) return error.WriterPoisoned;
         var checked: usize = 0;
         var lines = std.mem.splitScalar(u8, self.state, '\n');
         while (lines.next()) |line| {
