@@ -17,6 +17,7 @@ pub fn objectPath(allocator: Allocator, root: []const u8, digest: []const u8) ![
 
 /// Store immutable full objects. Exact duplicate payloads share one object.
 pub fn put(allocator: Allocator, io: std.Io, root: []const u8, data: []const u8) ![64]u8 {
+    if (data.len > max_object_bytes) return error.ObjectTooLarge;
     const digest = hash.sha256Hex(data);
     const target = try objectPath(allocator, root, &digest);
     defer allocator.free(target);
@@ -32,7 +33,12 @@ pub fn put(allocator: Allocator, io: std.Io, root: []const u8, data: []const u8)
     try atomic.file.writePositionalAll(io, data, 0);
     try atomic.file.sync(io);
     atomic.link(io) catch |err| switch (err) {
-        error.PathAlreadyExists => try verify(allocator, io, root, &digest),
+        error.PathAlreadyExists => {
+            try verify(allocator, io, root, &digest);
+            const existing = try cwd.openFile(io, target, .{ .mode = .read_write });
+            defer existing.close(io);
+            try existing.sync(io);
+        },
         else => return err,
     };
     durability.syncParentDirectory(allocator, target) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
