@@ -216,3 +216,23 @@ Build a controllable storage backend for tests and run the actual record, transa
 - Alternating checkpoint slots store generation, last committed sequence, digest and transaction/operation counts.
 - Startup validates the checkpoint anchor against the WAL.
 - Until a materialized catalog image is persisted and atomically tied to the checkpoint, startup performs full replay. Correctness takes priority over faster recovery.
+
+
+## ADR-021 — Atomic publication and directory durability
+
+**Status:** Implemented on POSIX; Windows directory flush deferred.
+
+- Publish immutable objects and checkpoint/snapshot files through temporary atomic files.
+- Sync file contents before link/replace.
+- Sync the containing directory after namespace changes on Linux, macOS and FreeBSD.
+- Windows directory metadata flush is not claimed by this implementation.
+
+## ADR-022 — Catalog checkpoint image
+
+**Status:** Implemented; CI pending.
+
+- Catalog image is a versioned, bounded binary payload with CRC32.
+- Image stores the exact WAL checkpoint anchor and materialized catalog bytes.
+- On open, image is accepted only when every anchor field matches the validated checkpoint.
+- Recovery applies only the committed suffix after the checkpoint; missing or invalid image triggers full replay.
+- Segment prefix is still scanned for hash-chain integrity.
