@@ -1,7 +1,7 @@
 .{
     .name = .kokob,
     .version = "0.2.0",
-    .fingerprint = 0x7f4a2c91d8b603e5,
+    .fingerprint = 0x4ede05c99cc9bf5b,
     .minimum_zig_version = "0.17.1",
     .dependencies = .{},
     .paths = .{
