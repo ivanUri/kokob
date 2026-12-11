@@ -266,7 +266,7 @@ The current code is a small local prototype, not the target architecture and not
 | Zig build and CLI | Present |
 | SHA-256 content identifier | Present |
 | Typed logical/content ID primitives | Present |
-| Versioned binary record header codec | Present (format v1 header; not yet persisted as the store format) |
+| Versioned binary record codec | Present (format v2, 64-byte header, CRC32 + SHA-256 chain; not yet used as durable segment format) |
 | Immutable whole-payload object storage | Present |
 | Exact-payload deduplication | Present |
 | Working manifest | Present |
@@ -283,7 +283,7 @@ The current code is a small local prototype, not the target architecture and not
 
 Do not use the prototype as the only copy of important data. Its text manifest and direct file writes are temporary implementation details, not a stable on-disk format.
 
-## Roadmap
+See [Implementation Status](docs/IMPLEMENTATION_STATUS.md) for the exact completed/incomplete checklist and next implementation step.\n\n## Roadmap
 
 ### Phase 0 — Product and format design
 - [x] General-purpose, domain-neutral product definition.
