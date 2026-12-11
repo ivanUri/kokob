@@ -3,7 +3,7 @@
 **Last verified:** 2026-12-12 04:16 Asia/Ho_Chi_Minh  
 **Branch:** `feature/p0-reliable-local-store-exit-gate`  
 **Base main SHA:** `b00cb6b01139bb53cdbb060edba5c8bc39feb4f5`  
-**Current branch head:** `4d8b1e9d8cc36a4e5d8de2e923ce65502ac78a02`  
+**Latest follow-up code head:** `cbf76adea7bd3f17420697a645787d2be7b0cfb1` (CI pending).
 **Verified code head:** `a7c08b6d5e3f1d453b5d1d161468f024969c2970` (the current tree is identical; the two later commits only added and removed temporary test diagnostics)  
 **PR:** [#4 — P0: harden integrity diagnostics and persistence crash boundaries](https://github.com/ivanUri/kokob/pull/4)  
 **Toolchain:** Zig 0.17.1  
@@ -12,7 +12,7 @@
 
 ## Overall status
 
-**P0 Reliable Local Store exit gate: PASS.**
+**P0 Reliable Local Store: previously PASS; follow-up code pending exact-head CI.**
 
 P0 is complete under the explicitly documented platform durability contract. No P1 code was added in this execution batch. Existing partial P1 work remains separate and is not certified by the P0 result.
 
@@ -110,3 +110,12 @@ P1 work exists in earlier commits (including partial streaming/chunking/manifest
 ## Next action
 
 Merge PR #4 after reviewing the final diff. Then continue P1 from its own implementation handoff and verify the existing partial content primitives before adding more features.
+
+
+## Follow-up hardening — 2026-12-12 04:23+07
+
+- Last fully green CI: [48878638617](https://github.com/ivanUri/kokob/actions/runs/48878638617), code head `e7bedddfb068873963b0e598df1b15195c04518d`.
+- `5508656` adds aggregate encoded mutation preflight before copying payloads or verifying blobs; regression uses repeated references to a shared 1 MiB input. Test type corrected in `cbf76ad`.
+- `9d0f784` hashes the bytes actually returned by object get, rejects size changes, and verifies/syncs an existing duplicate on the same no-follow file handle.
+- Latest code SHA: `cbf76adea7bd3f17420697a645787d2be7b0cfb1`. Latest changes are pushed, but exact-head CI has not yet been verified. Do not merge or certify this updated tree on the basis of the previous green run. The Windows directory-sync limitation remains.
+- Resume: inspect exact-head CI, fix failures if any, merge PR #4 only on green; then audit existing P1 content code without repeating implemented primitives.
