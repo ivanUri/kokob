@@ -98,3 +98,8 @@ Next action: Batch A1 — fetch main, inspect latest CI, run build/tests and fix
 - 4b5919b48f3d38c737c9881f306d754ea375f671: nonempty batch atomicity and snapshot replacement/reopen regression test.
 - Baseline merge 923b6de CI run 48860301460 succeeded. New code tests UNVERIFIED until exact head CI completes; no local build performed.
 - Next: verify new CI, then A2 segment recovery and A3 checkpoint anchor correctness. P0 remains open, P1 gated.
+
+## Recovery hardening follow-up
+- 74d3bd51f6aef970925ebc7c7aff06565905b7f6: reject repair of sealed segment tails, sync incomplete transaction truncation, validate checkpoint slot parity and commit/footer boundaries, reject nonzero counters on empty anchor, try older valid slot.
+- 723cfab9e7b02fc58955af0d47dbbaef48c49658: regression test for invalid newest checkpoint fallback.
+- Tests added, new CI unverified; no local build. A2/A3 remain open pending tests and full anchor transaction validation. Next: verify CI, audit blob durability, integrity inventory and deterministic crash boundaries. P0 not certified; P1 gated.
