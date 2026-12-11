@@ -11,10 +11,17 @@ The roadmap is use-case neutral. It prioritizes correctness and a stable general
 - [ ] Finalize binary format and durability decisions.
 
 ## Phase 1 — Reliable local store
-- [ ] Replace prototype text manifest with versioned binary records.
-- [ ] Implement transaction log and commit protocol.
+- [x] Versioned binary record framing codec v2 (64-byte header, CRC32, SHA-256 chain).
+- [x] Append-only segment writer and sequential scanner (single segment; 64 MiB cap).
+- [x] Segment footer and sealing with sequence range and final digest.
+- [x] Transaction Begin / Operation / Commit protocol with count and digest.
+- [x] Recovery validates and applies only committed transactions (single-segment callback API).
+- [x] Versioned checksummed checkpoint encoding with alternating slots.
+- [x] Initial fault simulator for short writes, sync failure and torn tails.
+- [ ] Replace prototype text manifest with transactionally published catalog.
+- [ ] Integrate durable transaction/recovery/checkpoint into public Engine and CLI.
 - [ ] Atomic publication of committed metadata.
-- [ ] Recovery after process interruption.
+- [ ] Recovery after process interruption across multiple segments and Engine reopen.
 - [ ] Single-writer cross-process locking.
 - [ ] Multiple-reader committed-state semantics.
 - [ ] Deterministic storage-backend simulator with reproducible fault seeds.

@@ -138,3 +138,43 @@ Build a controllable storage backend for tests and run the actual record, transa
 - Crash consistency is tested as behavior, not inferred from code review.
 - The simulator is single-process and does not imply a distributed replication roadmap.
 - Fault simulation is a Phase 1 exit requirement.
+
+
+## ADR-013 — Append-only segment framing and sealing
+
+**Status:** Accepted; initial implementation in progress
+
+- Segment records use versioned headers, bounded payloads, CRC32 and previous-record SHA-256 digest.
+- Footer binds first/last sequence, record count and digest of the preceding record.
+- Sealing syncs the footer before reporting success.
+- Initial segment cap is 64 MiB. Global sequence and cross-segment chaining remain open.
+- CRC32 detects accidental corruption, not authentication.
+
+## ADR-014 — Transaction commit visibility
+
+**Status:** Accepted; initial implementation in progress
+
+- Transaction protocol is Begin → Operation* → Commit.
+- Transaction ID is 16 bytes.
+- Commit records operation count and SHA-256 digest over operation payloads in order.
+- Commit is synced before the transaction builder reports success.
+- Recovery applies operations only after validating commit.
+- Public Engine integration and cross-segment behavior remain incomplete.
+
+## ADR-015 — Checkpoint slots
+
+**Status:** Accepted; initial implementation in progress
+
+- Checkpoints use a fixed versioned encoding with CRC32.
+- Two slots alternate by generation; recovery chooses the highest valid slot.
+- A torn inactive slot must not invalidate the other slot.
+- Checkpoint/log-prefix matching and replay-suffix integration are required before using checkpoints to accelerate recovery.
+
+## ADR-016 — Fault simulation
+
+**Status:** Accepted; initial implementation in progress
+
+- Model volatile versus durable bytes.
+- Inject bounded short writes, write failures and sync failures.
+- Simulated process death discards unsynced bytes.
+- Current simulator is not yet the backend used by production Segment Writer; that seam remains P0 work.
