@@ -41,7 +41,7 @@ pub fn recover(allocator: std.mem.Allocator, scan: *const segment.Scan, context:
                 if (!active or record.payload.len != transaction.commit_payload_size) return error.InvalidTransactionSequence;
                 if (!std.mem.eql(u8, record.payload[0..16], &id)) return error.TransactionIdMismatch;
                 const count = std.mem.readInt(u64, record.payload[16..24], .little);
-                if (count != pending.items.len) return error.TransactionOperationCountMismatch;
+                if (count != @as(u64, @intCast(pending.items.len))) return error.TransactionOperationCountMismatch;
                 var digest: [32]u8 = undefined;
                 hasher.final(&digest);
                 if (!std.mem.eql(u8, &digest, record.payload[24..56])) return error.TransactionDigestMismatch;
