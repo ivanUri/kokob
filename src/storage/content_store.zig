@@ -27,71 +27,183 @@ pub const Store = struct {
         return std.fmt.allocPrint(self.allocator, "{s}/manifests/{s}.kobm", .{ self.root, &hex });
     }
 
-    pub fn put(self: *Store, data: []const u8, config: chunker.Config) ![32]u8 {
-        if (data.len > manifest_mod.max_blob_bytes) return error.ManifestLimit;
-        var cutter = try chunker.Chunker.init(config);
-        var entries: std.ArrayList(manifest_mod.Entry) = .empty;
-        defer entries.deinit(self.allocator);
-        var start: usize = 0;
-        for (data, 0..) |byte, i| {
-            if (cutter.push(byte)) |length| {
-                const piece = data[start..][0..length];
-                const id = try self.chunks.put(piece);
-                try entries.append(self.allocator, .{ .digest = id, .length = length });
-                start += length;
-                _ = i;
+    /// A caller owns this writer until deinit. Failed or aborted writes never
+    /// publish a manifest; already durable chunks are retained as potential orphans.
+    pub const Writer = struct {
+        store: *Store,
+        cutter: chunker.Chunker,
+        buffer: []u8,
+        used: usize = 0,
+        size: u64 = 0,
+        entries: std.ArrayList(manifest_mod.Entry) = .empty,
+        hasher: std.crypto.hash.sha2.Sha256 = std.crypto.hash.sha2.Sha256.init(.{}),
+        closed: bool = false,
+
+        pub fn deinit(self: *Writer) void {
+            self.entries.deinit(self.store.allocator);
+            self.store.allocator.free(self.buffer);
+            self.* = undefined;
+        }
+
+        pub fn abort(self: *Writer) void { self.closed = true; }
+
+        fn flush(self: *Writer) !void {
+            if (self.used == 0) return;
+            if (self.entries.items.len >= manifest_mod.max_entries) return error.ManifestLimit;
+            try self.entries.ensureUnusedCapacity(self.store.allocator, 1);
+            const id = try self.store.chunks.put(self.buffer[0..self.used]);
+            self.entries.appendAssumeCapacity(.{ .digest = id, .length = @intCast(self.used) });
+            self.used = 0;
+        }
+
+        pub fn write(self: *Writer, data: []const u8) !void {
+            if (self.closed) return error.WriterClosed;
+            errdefer self.closed = true;
+            if (data.len > manifest_mod.max_blob_bytes - self.size) return error.ManifestLimit;
+            self.hasher.update(data);
+            self.size += data.len;
+            for (data) |byte| {
+                self.buffer[self.used] = byte;
+                self.used += 1;
+                if (self.cutter.push(byte) != null) try self.flush();
             }
         }
-        if (cutter.finish()) |length| {
-            const id = try self.chunks.put(data[start..][0..length]);
-            try entries.append(self.allocator, .{ .digest = id, .length = length });
+
+        pub fn finish(self: *Writer) ![32]u8 {
+            if (self.closed) return error.WriterClosed;
+            self.closed = true;
+            if (self.cutter.finish() != null) try self.flush();
+            var digest: [32]u8 = undefined;
+            self.hasher.final(&digest);
+            const manifest: manifest_mod.Manifest = .{
+                .digest = digest, .size = self.size,
+                .algorithm = self.cutter.config.algorithm, .entries = self.entries.items,
+            };
+            try self.store.publishManifest(manifest);
+            return digest;
         }
-        var digest: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(data, &digest, .{});
-        const manifest: manifest_mod.Manifest = .{ .digest = digest, .size = data.len, .algorithm = config.algorithm, .entries = entries.items };
+    };
+
+    pub fn beginWrite(self: *Store, config: chunker.Config) !Writer {
+        const cutter = try chunker.Chunker.init(config);
+        return .{ .store = self, .cutter = cutter, .buffer = try self.allocator.alloc(u8, config.max) };
+    }
+
+    pub fn put(self: *Store, data: []const u8, config: chunker.Config) ![32]u8 {
+        var writer = try self.beginWrite(config);
+        defer writer.deinit();
+        try writer.write(data);
+        return writer.finish();
+    }
+
+    pub fn putFile(self: *Store, input_path: []const u8, config: chunker.Config) ![32]u8 {
+        const file = try std.Io.Dir.cwd().openFile(self.io, input_path, .{ .allow_directory = false });
+        defer file.close(self.io);
+        const size = (try file.stat(self.io)).size;
+        if (size > manifest_mod.max_blob_bytes) return error.ManifestLimit;
+        var writer = try self.beginWrite(config);
+        defer writer.deinit();
+        var buffer: [64 * 1024]u8 = undefined;
+        var offset: u64 = 0;
+        while (offset < size) {
+            const count: usize = @intCast(@min(size - offset, buffer.len));
+            if (try file.readPositionalAll(self.io, buffer[0..count], offset) != count) return error.SourceChanged;
+            try writer.write(buffer[0..count]);
+            offset += count;
+        }
+        if ((try file.stat(self.io)).size != size) return error.SourceChanged;
+        return writer.finish();
+    }
+
+    fn publishManifest(self: *Store, manifest: manifest_mod.Manifest) !void {
         const encoded = try manifest.encode(self.allocator);
         defer self.allocator.free(encoded);
-        const path = try self.manifestPath(digest);
+        const path = try self.manifestPath(manifest.digest);
         defer self.allocator.free(path);
-        var atomic = try std.Io.Dir.cwd().createFileAtomic(self.io, path, .{ .replace = false, .make_path = true });
+        var atomic = try std.Io.Dir.cwd().createFileAtomic(self.io, path, .{ .replace = false });
         defer atomic.deinit(self.io);
         try atomic.file.writePositionalAll(self.io, encoded, 0);
         try atomic.file.sync(self.io);
         atomic.link(self.io) catch |err| switch (err) {
             error.PathAlreadyExists => {
-                const old = try std.Io.Dir.cwd().readFileAlloc(self.io, path, self.allocator, .limited(4 * 1024 * 1024));
-                defer self.allocator.free(old);
-                if (!std.mem.eql(u8, old, encoded)) return error.ManifestCollision;
+                const old = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .allow_directory = false, .follow_symlinks = false });
+                defer old.close(self.io);
+                if ((try old.stat(self.io)).size != encoded.len) return error.ManifestCollision;
+                const bytes = try self.allocator.alloc(u8, encoded.len);
+                defer self.allocator.free(bytes);
+                if (try old.readPositionalAll(self.io, bytes, 0) != bytes.len) return error.ManifestCollision;
+                if (!std.mem.eql(u8, bytes, encoded)) return error.ManifestCollision;
+                try old.sync(self.io);
             },
             else => return err,
         };
         durability.syncParentDirectory(self.allocator, path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
-        return digest;
     }
 
-    pub fn get(self: *Store, digest: [32]u8) ![]u8 {
+    fn readManifest(self: *Store, digest: [32]u8) !manifest_mod.Manifest {
         const path = try self.manifestPath(digest);
         defer self.allocator.free(path);
-        const encoded = try std.Io.Dir.cwd().readFileAlloc(self.io, path, self.allocator, .limited(4 * 1024 * 1024));
+        const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .allow_directory = false, .follow_symlinks = false });
+        defer file.close(self.io);
+        const size = (try file.stat(self.io)).size;
+        if (size > manifest_mod.header_size + manifest_mod.entry_size * manifest_mod.max_entries + 4) return error.ManifestLimit;
+        const encoded = try self.allocator.alloc(u8, @intCast(size));
         defer self.allocator.free(encoded);
+        if (try file.readPositionalAll(self.io, encoded, 0) != encoded.len) return error.InvalidManifest;
         const manifest = try manifest_mod.Manifest.decode(self.allocator, encoded);
-        defer self.allocator.free(manifest.entries);
+        errdefer self.allocator.free(manifest.entries);
         if (!std.mem.eql(u8, &manifest.digest, &digest)) return error.ManifestIdentityMismatch;
-        const output = try self.allocator.alloc(u8, @intCast(manifest.size));
-        errdefer self.allocator.free(output);
-        var offset: usize = 0;
+        return manifest;
+    }
+
+    const Destination = union(enum) { memory: []u8, file: std.Io.File, discard };
+
+    fn reconstruct(self: *Store, manifest: manifest_mod.Manifest, destination: Destination) !void {
+        var offset: u64 = 0;
+        var hasher = std.crypto.hash.sha2.Sha256.init(.{});
         for (manifest.entries) |entry| {
             const bytes = try self.chunks.get(entry.digest);
             defer self.allocator.free(bytes);
-            if (bytes.len != entry.length or offset > output.len or bytes.len > output.len - offset) return error.InvalidManifest;
-            @memcpy(output[offset..][0..bytes.len], bytes);
+            if (bytes.len != entry.length or offset > manifest.size or bytes.len > manifest.size - offset) return error.InvalidManifest;
+            hasher.update(bytes);
+            switch (destination) {
+                .memory => |output| @memcpy(output[@as(usize, @intCast(offset))..][0..bytes.len], bytes),
+                .file => |file| try file.writePositionalAll(self.io, bytes, offset),
+                .discard => {},
+            }
             offset += bytes.len;
         }
-        if (offset != output.len) return error.InvalidManifest;
+        if (offset != manifest.size) return error.InvalidManifest;
         var actual: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(output, &actual, .{});
-        if (!std.mem.eql(u8, &actual, &digest)) return error.ContentIntegrityFailed;
+        hasher.final(&actual);
+        if (!std.mem.eql(u8, &actual, &manifest.digest)) return error.ContentIntegrityFailed;
+    }
+
+    pub fn get(self: *Store, digest: [32]u8) ![]u8 {
+        const manifest = try self.readManifest(digest);
+        defer self.allocator.free(manifest.entries);
+        const output = try self.allocator.alloc(u8, @intCast(manifest.size));
+        errdefer self.allocator.free(output);
+        try self.reconstruct(manifest, .{ .memory = output });
         return output;
+    }
+
+    pub fn verify(self: *Store, digest: [32]u8) !void {
+        const manifest = try self.readManifest(digest);
+        defer self.allocator.free(manifest.entries);
+        try self.reconstruct(manifest, .discard);
+    }
+
+    /// Output is published only after complete reconstruction and digest verification.
+    pub fn exportFile(self: *Store, digest: [32]u8, output_path: []const u8) !void {
+        const manifest = try self.readManifest(digest);
+        defer self.allocator.free(manifest.entries);
+        var atomic = try std.Io.Dir.cwd().createFileAtomic(self.io, output_path, .{ .replace = true });
+        defer atomic.deinit(self.io);
+        try self.reconstruct(manifest, .{ .file = atomic.file });
+        try atomic.file.sync(self.io);
+        try atomic.replace(self.io);
+        durability.syncParentDirectory(self.allocator, output_path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
     }
 };
 
@@ -107,7 +219,7 @@ test "chunked content roundtrip and cross-blob chunk deduplication" {
     const one = try store.put("abcdefgh", config);
     const two = try store.put("abcdWXYZ", config);
     const before = store.chunks.index.entries.count();
-    try std.testing.expectEqual(one, one);
+    try std.testing.expect(!std.mem.eql(u8, &one, &two));
     try std.testing.expectEqual(@as(usize, 3), before);
     const restored = try store.get(one);
     defer a.free(restored);
@@ -115,4 +227,71 @@ test "chunked content roundtrip and cross-blob chunk deduplication" {
     const restored_two = try store.get(two);
     defer a.free(restored_two);
     try std.testing.expectEqualStrings("abcdWXYZ", restored_two);
+}
+
+
+test "streamed writes are split independent and abort never publishes" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer a.free(root);
+    var store = try Store.open(a, std.testing.io, root);
+    defer store.deinit();
+    const config: chunker.Config = .{ .algorithm = .fixed_v1, .min = 2, .avg = 4, .max = 8 };
+    const expected = try store.put("abcdefghijk", config);
+    var writer = try store.beginWrite(config);
+    defer writer.deinit();
+    try writer.write("a");
+    try writer.write("bcdef");
+    try writer.write("ghijk");
+    try std.testing.expectEqual(expected, try writer.finish());
+    try std.testing.expectError(error.WriterClosed, writer.write("x"));
+    try store.verify(expected);
+    var abandoned = try store.beginWrite(config);
+    defer abandoned.deinit();
+    try abandoned.write("cancelled payload");
+    abandoned.abort();
+    try std.testing.expectError(error.WriterClosed, abandoned.finish());
+    var missing: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash("cancelled payload", &missing, .{});
+    try std.testing.expectError(error.FileNotFound, store.verify(missing));
+    const empty = try store.put("", config);
+    const bytes = try store.get(empty);
+    defer a.free(bytes);
+    try std.testing.expectEqual(@as(usize, 0), bytes.len);
+}
+
+test "file streaming roundtrip and failed export preserves existing destination" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer a.free(root);
+    const input = try std.fmt.allocPrint(a, "{s}/input", .{root});
+    defer a.free(input);
+    const output = try std.fmt.allocPrint(a, "{s}/output", .{root});
+    defer a.free(output);
+    const data = try a.alloc(u8, 150 * 1024 + 7);
+    defer a.free(data);
+    for (data, 0..) |*b, i| b.* = @truncate(i);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = input, .data = data });
+    var store = try Store.open(a, std.testing.io, root);
+    defer store.deinit();
+    const config: chunker.Config = .{ .algorithm = .fixed_v1, .min = 4096, .avg = 8192, .max = 16384 };
+    const id = try store.putFile(input, config);
+    try store.exportFile(id, output);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, output, a, .limited(data.len));
+    defer a.free(bytes);
+    try std.testing.expectEqualSlices(u8, data, bytes);
+    var first: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(data[0..8192], &first, .{});
+    const locator = store.chunks.index.find(first).?;
+    const path = try std.fmt.allocPrint(a, "{s}/packs/pack-{d:0>8}.bin", .{root, locator.pack_id});
+    defer a.free(path);
+    try std.Io.Dir.cwd().deleteFile(std.testing.io, path);
+    try std.testing.expectError(error.FileNotFound, store.exportFile(id, output));
+    const preserved = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, output, a, .limited(data.len));
+    defer a.free(preserved);
+    try std.testing.expectEqualSlices(u8, data, preserved);
 }

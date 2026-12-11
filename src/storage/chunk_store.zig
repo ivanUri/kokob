@@ -11,6 +11,7 @@ pub const Store = struct {
     root: []const u8,
     index: Index,
     next_id: u64 = 1,
+    poisoned: bool = false,
 
     fn path(self: *const Store, id: u64) ![]u8 {
         return std.fmt.allocPrint(self.allocator, "{s}/packs/pack-{d:0>8}.bin", .{self.root, id});
@@ -59,7 +60,13 @@ pub const Store = struct {
         var digest: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(data, &digest, .{});
         if (data.len == 0 or data.len > pack.max_chunk) return error.InvalidChunkLength;
-        if (self.index.find(digest) != null) return digest;
+        if (self.poisoned) return error.WriterPoisoned;
+        if (self.index.find(digest) != null) {
+            const existing = try self.get(digest);
+            defer self.allocator.free(existing);
+            if (!std.mem.eql(u8, existing, data)) return error.InvalidChunkLocator;
+            return digest;
+        }
         if (self.next_id > Index.max_entries or self.index.entries.count() >= Index.max_entries) return error.IndexLimit;
         const bytes = try pack.encode(self.allocator, data);
         defer self.allocator.free(bytes);
@@ -70,6 +77,8 @@ pub const Store = struct {
         try self.index.entries.ensureUnusedCapacity(1);
         try atomic.file.writePositionalAll(self.io, bytes, 0);
         try atomic.file.sync(self.io);
+        // Namespace publication can succeed even when the operation reports an error.
+        errdefer self.poisoned = true;
         try atomic.link(self.io);
         durability.syncParentDirectory(self.allocator, p) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
         self.index.entries.putAssumeCapacity(digest, .{ .pack_id = self.next_id, .offset = 0, .length = @intCast(data.len) });
@@ -81,8 +90,13 @@ pub const Store = struct {
         const locator = self.index.find(digest) orelse return error.MissingChunk;
         const p = try self.path(locator.pack_id);
         defer self.allocator.free(p);
-        const bytes = try std.Io.Dir.cwd().readFileAlloc(self.io, p, self.allocator, .limited(max_pack_bytes));
+        const file = try std.Io.Dir.cwd().openFile(self.io, p, .{ .allow_directory = false, .follow_symlinks = false });
+        defer file.close(self.io);
+        const size = (try file.stat(self.io)).size;
+        if (size > max_pack_bytes) return error.InvalidPackInventory;
+        const bytes = try self.allocator.alloc(u8, @intCast(size));
         defer self.allocator.free(bytes);
+        if (try file.readPositionalAll(self.io, bytes, 0) != bytes.len) return error.InvalidPackInventory;
         const record = try pack.decode(bytes, @intCast(locator.offset));
         if (!std.mem.eql(u8, &record.digest, &digest) or record.data.len != locator.length) return error.InvalidChunkLocator;
         return self.allocator.dupe(u8, record.data);
