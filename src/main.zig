@@ -109,7 +109,7 @@ fn usage() void {
         \\  kokob version <store> <command> [arguments...]
         \\  version commands: namespace, namespaces, put, put-loose, delete, objects,
         \\    history, head, revision, get, get-revision, restore-revision, snapshot,
-        \\    snapshot-set, snapshots, restore, tag, untag, tags, diff, diff-snapshots,
+        \\    snapshot-set, snapshots, snapshot-info, restore, tag, untag, tags, diff, diff-snapshots,
         \\    export, import
         \\
         \\Default store: .kokob

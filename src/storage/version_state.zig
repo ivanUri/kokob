@@ -181,12 +181,17 @@ pub const State = struct {
         return obj.last;
     }
     pub fn history(self: *const State, a: A, object: ids.ObjectId) ![]ids.RevisionId {
-        if (!self.objects.contains(object.bytes)) return error.ObjectNotFound;
+        const obj = self.objects.get(object.bytes) orelse return error.ObjectNotFound;
         var list: std.ArrayList(ids.RevisionId) = .empty; defer list.deinit(a);
-        for (self.revision_order.items) |id| {
-            const rev = self.revisions.get(id.bytes).?;
-            if (std.mem.eql(u8, &rev.object.bytes, &object.bytes)) try list.append(a, id);
+        var cursor = obj.last;
+        while (cursor) |id| {
+            if (list.items.len >= self.revisions.count()) return error.InvalidVersionJournal;
+            const rev = self.revisions.get(id.bytes) orelse return error.InvalidVersionJournal;
+            if (!std.mem.eql(u8, &rev.object.bytes, &object.bytes)) return error.InvalidVersionJournal;
+            try list.append(a, id);
+            cursor = rev.parent;
         }
+        std.mem.reverse(ids.RevisionId, list.items);
         return list.toOwnedSlice(a);
     }
     pub fn capture(self: *const State, a: A, ns: ids.NamespaceId) ![]ev.Item {
@@ -230,6 +235,51 @@ pub const State = struct {
         result.removed += x.count() - i; result.added += y.count() - j;
         return result;
     }
+    /// Check both immutable journal and materialized indexes. Comparing only
+    /// journal bytes would miss a damaged in-memory projection.
+    pub fn equivalent(self: *const State, other: *const State) bool {
+        if (self.namespaces.count() != other.namespaces.count() or self.objects.count() != other.objects.count() or
+            self.revisions.count() != other.revisions.count() or self.snapshots.count() != other.snapshots.count() or
+            self.tags.count() != other.tags.count() or self.events.items.len != other.events.items.len or
+            self.journal_bytes != other.journal_bytes or self.revision_order.items.len != other.revision_order.items.len) return false;
+        for (self.events.items, other.events.items) |x, y| if (!std.mem.eql(u8, x, y)) return false;
+        for (self.revision_order.items, other.revision_order.items) |x, y| if (!std.mem.eql(u8, &x.bytes, &y.bytes)) return false;
+        var namespaces_it = self.namespaces.iterator();
+        while (namespaces_it.next()) |entry| {
+            const x = entry.value_ptr.*;
+            const y = other.namespaces.get(entry.key_ptr.*) orelse return false;
+            if (!std.meta.eql(x.id, y.id) or !std.mem.eql(u8, x.name, y.name)) return false;
+        }
+        var objects_it = self.objects.iterator();
+        while (objects_it.next()) |entry| {
+            const x = entry.value_ptr.*;
+            const y = other.objects.get(entry.key_ptr.*) orelse return false;
+            if (!std.meta.eql(x.id, y.id) or !std.meta.eql(x.namespace, y.namespace) or !std.meta.eql(x.head, y.head) or
+                !std.meta.eql(x.last, y.last) or !std.mem.eql(u8, x.name, y.name)) return false;
+        }
+        var revisions_it = self.revisions.iterator();
+        while (revisions_it.next()) |entry| {
+            const x = entry.value_ptr.*;
+            const y = other.revisions.get(entry.key_ptr.*) orelse return false;
+            if (!std.meta.eql(x.id, y.id) or !std.meta.eql(x.object, y.object) or !std.meta.eql(x.parent, y.parent) or
+                !std.meta.eql(x.blob, y.blob) or x.ordinal != y.ordinal or !std.mem.eql(u8, x.metadata, y.metadata)) return false;
+        }
+        var snapshots_it = self.snapshots.iterator();
+        while (snapshots_it.next()) |entry| {
+            const x = entry.value_ptr.*;
+            const y = other.snapshots.get(entry.key_ptr.*) orelse return false;
+            if (!std.meta.eql(x.id, y.id) or !std.meta.eql(x.namespace, y.namespace) or x.full != y.full or x.ordinal != y.ordinal or
+                !std.mem.eql(u8, x.name, y.name) or !std.mem.eql(u8, x.metadata, y.metadata) or !std.mem.eql(u8, x.items, y.items)) return false;
+        }
+        var tags_it = self.tags.iterator();
+        while (tags_it.next()) |entry| {
+            const x = entry.value_ptr.*;
+            const y = other.tags.get(entry.key_ptr.*) orelse return false;
+            if (!std.meta.eql(x.namespace, y.namespace) or !std.meta.eql(x.target, y.target) or !std.mem.eql(u8, x.name, y.name)) return false;
+        }
+        return true;
+    }
+
     pub fn encode(self: *const State) ![]u8 {
         const out = try self.allocator.alloc(u8, 12 + self.journal_bytes + 32);
         @memcpy(out[0..8], "KOVJ\x01\x00\x00\x00");

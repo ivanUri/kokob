@@ -726,7 +726,12 @@ pub const Engine = struct {
     };
 
     fn verifyReplayEquivalence(self: *Engine) !void {
-        if (self.log.committed_transactions == 0) return;
+        if (self.log.committed_transactions == 0) {
+            var empty_versions = version.State.init(self.allocator);
+            defer empty_versions.deinit();
+            if (!empty_versions.equivalent(&self.versions)) return error.VersionReplayMismatch;
+            return;
+        }
         var state = ReplayState{
             .catalog = Catalog.init(self.allocator),
             .registry = SnapshotRegistry.init(self.allocator),
@@ -746,11 +751,7 @@ pub const Engine = struct {
         const actual_registry = try self.registry.encode();
         defer self.allocator.free(actual_registry);
         if (!std.mem.eql(u8, expected_registry, actual_registry)) return error.SnapshotReplayMismatch;
-        const expected_versions = try state.versions.encode();
-        defer self.allocator.free(expected_versions);
-        const actual_versions = try self.versions.encode();
-        defer self.allocator.free(actual_versions);
-        if (!std.mem.eql(u8, expected_versions, actual_versions)) return error.VersionReplayMismatch;
+        if (!state.versions.equivalent(&self.versions)) return error.VersionReplayMismatch;
     }
 
     pub fn verify(self: *Engine) !usize {
@@ -1829,4 +1830,15 @@ test "version batch rejects invalid second event without publishing first" {
     try engine.transactVersions(&.{ first, second });
     try std.testing.expectEqual(@as(usize, 2), engine.versions.namespaces.count());
     try std.testing.expectEqual(before+1, engine.log.committed_transactions);
+}
+
+test "verify detects version projection divergence despite intact journal" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path}); defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root); defer engine.deinit();
+    const ns = try engine.createNamespace("demo");
+    const obj = engine.versions.namespaces.getPtr(ns.bytes).?;
+    obj.name = "tampered";
+    try std.testing.expectError(error.VersionReplayMismatch, engine.verifyInventory());
 }

@@ -49,7 +49,7 @@ pub fn run(init: std.process.Init, args: anytype) !void {
     const root = args[2]; const command = args[3]; const a = init.gpa;
     const read_only = eq(command, "namespaces") or eq(command, "objects") or eq(command, "history") or eq(command, "head") or
         eq(command, "revision") or eq(command, "get") or eq(command, "get-revision") or eq(command, "snapshots") or
-        eq(command, "tags") or eq(command, "diff") or eq(command, "diff-snapshots") or eq(command, "export");
+        eq(command, "tags") or eq(command, "snapshot-info") or eq(command, "diff") or eq(command, "diff-snapshots") or eq(command, "export");
     var engine = if (read_only) try Engine.openReadOnly(a, init.io, root) else try Engine.open(a, init.io, root);
     defer engine.deinit();
     if (eq(command, "namespace")) {
@@ -139,6 +139,19 @@ pub fn run(init: std.process.Init, args: anytype) !void {
         };
         std.mem.sort(Named, list.items, {}, lessName);
         try printJson(init, list.items);
+    } else if (eq(command, "snapshot-info")) {
+        if (args.len != 6) return error.InvalidArguments;
+        const snap = engine.versions.snapshots.get(ev.snapshotId(ev.namespaceId(args[4]), args[5]).bytes) orelse return error.SnapshotNotFound;
+        const Row = struct { object: [32]u8, revision: [32]u8 };
+        const items = try a.alloc(Row, snap.count()); defer a.free(items);
+        for (items, 0..) |*row, i| {
+            const item = snap.item(i);
+            row.* = .{ .object = std.fmt.bytesToHex(item.object.bytes, .lower), .revision = std.fmt.bytesToHex(item.revision.bytes, .lower) };
+        }
+        const meta = try a.alloc(u8, snap.metadata.len*2); defer a.free(meta);
+        const alphabet = "0123456789abcdef";
+        for (snap.metadata, 0..) |byte, i| { meta[i*2] = alphabet[byte >> 4]; meta[i*2+1] = alphabet[byte & 15]; }
+        try printJson(init, .{ .snapshot = std.fmt.bytesToHex(snap.id.bytes, .lower), .name = snap.name, .full = snap.full, .ordinal = snap.ordinal, .metadata_hex = meta, .items = items });
     } else if (eq(command, "restore")) {
         if (args.len != 6) return error.InvalidArguments;
         try engine.restoreVersionSnapshot(ev.snapshotId(ev.namespaceId(args[4]), args[5]));
