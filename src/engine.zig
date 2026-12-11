@@ -174,3 +174,34 @@ pub const Engine = struct {
         return self.log.checkpoint_valid;
     }
 };
+
+
+test "engine put is visible only after commit and survives close reopen" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try a.dupe(u8, try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/store", .{tmp.sub_path}));
+    defer a.free(root);
+    const input_path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/input.bin", .{tmp.sub_path});
+    defer a.free(input_path);
+    const output_path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/output.bin", .{tmp.sub_path});
+    defer a.free(output_path);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = input_path, .data = "durable engine payload" });
+
+    {
+        var engine = try Engine.open(a, std.testing.io, root);
+        try engine.putFile("sample", input_path);
+        try std.testing.expectEqual(@as(usize, 1), try engine.verify());
+        engine.deinit();
+    }
+    {
+        var reopened = try Engine.open(a, std.testing.io, root);
+        try std.testing.expectEqual(@as(usize, 1), try reopened.verify());
+        try reopened.getFile("sample", output_path);
+        const output = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, output_path, a, .limited(1024));
+        defer a.free(output);
+        try std.testing.expectEqualStrings("durable engine payload", output);
+        try std.testing.expect(reopened.checkpointValid());
+        reopened.deinit();
+    }
+}
