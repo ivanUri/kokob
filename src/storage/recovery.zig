@@ -11,6 +11,8 @@ pub const Summary = struct {
     ignored_incomplete_transactions: u64 = 0,
 };
 const Pending = struct { payload: []const u8 };
+pub const max_pending_operations: usize = 4096;
+pub const max_pending_payload_bytes: usize = 60 * 1024 * 1024;
 
 /// Applies only committed operations. apply(context, transaction_id, payload).
 pub fn recover(allocator: std.mem.Allocator, scan: *const segment.Scan, context: anytype, comptime apply: anytype) !Summary {
@@ -19,6 +21,7 @@ pub fn recover(allocator: std.mem.Allocator, scan: *const segment.Scan, context:
     var id: transaction.TransactionId = undefined;
     var pending: std.ArrayList(Pending) = .empty;
     defer pending.deinit(allocator);
+    var pending_payload_bytes: usize = 0;
     var hasher = std.crypto.hash.sha2.Sha256.init(.{});
 
     for (scan.records) |record| {
@@ -27,6 +30,7 @@ pub fn recover(allocator: std.mem.Allocator, scan: *const segment.Scan, context:
                 if (active or record.payload.len != 16) return error.InvalidTransactionSequence;
                 @memcpy(&id, record.payload);
                 pending.clearRetainingCapacity();
+                pending_payload_bytes = 0;
                 hasher = std.crypto.hash.sha2.Sha256.init(.{});
                 active = true;
             },
@@ -34,6 +38,9 @@ pub fn recover(allocator: std.mem.Allocator, scan: *const segment.Scan, context:
                 if (!active or record.payload.len < 16) return error.InvalidTransactionSequence;
                 if (!std.mem.eql(u8, record.payload[0..16], &id)) return error.TransactionIdMismatch;
                 const payload = record.payload[16..];
+                if (pending.items.len >= max_pending_operations) return error.TransactionOperationLimitExceeded;
+                pending_payload_bytes = std.math.add(usize, pending_payload_bytes, payload.len) catch return error.TransactionPayloadLimitExceeded;
+                if (pending_payload_bytes > max_pending_payload_bytes) return error.TransactionPayloadLimitExceeded;
                 hasher.update(payload);
                 try pending.append(allocator, .{ .payload = payload });
             },
@@ -52,6 +59,7 @@ pub fn recover(allocator: std.mem.Allocator, scan: *const segment.Scan, context:
                 result.last_committed_digest = record.digest;
                 active = false;
                 pending.clearRetainingCapacity();
+                pending_payload_bytes = 0;
             },
             .segment_footer => {},
             else => return error.UnexpectedRecordType,

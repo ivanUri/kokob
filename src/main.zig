@@ -49,6 +49,9 @@ fn run(init: std.process.Init) !void {
 
     var engine = try Engine.open(allocator, init.io, root);
     defer engine.deinit();
+    if (!Engine.directorySyncSupported()) {
+        std.debug.print("warning: this platform does not provide KokoB directory metadata sync; file contents are synced, but create/rename power-loss durability is not guaranteed\n", .{});
+    }
 
     if (std.mem.eql(u8, command, "init")) {
         std.debug.print("initialized KokoB store at {s}\n", .{root});
@@ -87,6 +90,8 @@ test {
     _ = @import("storage/transaction.zig");
     _ = @import("storage/recovery.zig");
     _ = @import("storage/checkpoint.zig");
+    _ = @import("storage/checkpoint_image.zig");
+    _ = @import("storage/durability.zig");
     _ = @import("storage/fault_simulator.zig");
     _ = @import("storage/backend.zig");
     _ = @import("storage/log_store.zig");

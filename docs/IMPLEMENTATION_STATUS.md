@@ -1,102 +1,127 @@
 # KokoB Implementation Status
 
-**Last updated:** 2026-12-11  
-**Branch:** main (PR #2 merged)  
+**Last updated:** 2026-12-12  
+**Branch:** feature/p0-recovery-hardening  
+**Base:** main at 8dc6ab9e04207ff77f17ecd42a7859ff5d20b7df  
 **Toolchain:** Zig 0.17.1  
-**Latest verified CI before final hardening:** PASS — commit \`1bc7978b5a9b7ce969183d47d1e4357399d1b717\` (build + tests; 21 tests). New backend-lock and fault-seam changes are awaiting CI.  
-**Purpose:** authoritative handoff log. Update this file in every implementation batch.
+**CI:** Linux build, unit tests and process-kill test passed on commit 2acfb8c015db9d0effbbde80b438dbc0f98bf264. Latest commit a3fd83a222e2361e533bfc87521eb3a5550cb36e: Linux build/unit/cross-process lock/process-kill PASS; Windows build/unit PASS; macOS job queued.  
+**Purpose:** authoritative implementation handoff. Update this file in every implementation batch.
 
-## Product principles
-- General-purpose, embedded-first, versioned storage engine.
-- Opaque payloads; logical objects, revisions, snapshots and content identities.
-- No AI-agent, crawler, SQL, vector DB or web-archive specialization in the core.
-- Learn engineering principles from TigerBeetle; do not clone its financial model, VSR or fixed-record workload.
-- Correctness, deterministic recovery, bounded resources and fault testing before performance claims.
+## Product and architecture invariants
+- General-purpose, embedded-first storage engine; payloads are opaque.
+- WAL is the authority for committed mutations. Catalog/checkpoint images are derived state.
+- One writer per store; multiple shared-lock read-only views. A writer waits until readers close.
+- Transactions are Begin → Operation* → Commit. Commit is durable before state is published.
+- Bounded resources and deterministic recovery take priority over throughput claims.
+- Zig 0.17.1 is the project toolchain.
 
-## Implemented in this batch
+## Implemented
 
-### Multi-segment log manager
-- [x] Segment files use monotonically increasing names under \`segments/\`.
-- [x] Global record sequence continues across segments.
-- [x] SHA-256 chain continues from the prior segment footer digest.
-- [x] Footer seals each full segment and binds sequence range, count and prior digest.
-- [x] Transactions reserve their complete footprint and never cross segment boundaries.
-- [x] Detects missing segment sequence gaps.
-- [x] Recovery scans segments in order and rejects sequence/hash-chain corruption.
-- [x] Reopens the last unsealed segment and resumes appending.
-- [x] Truncates torn final frames and removes a complete but uncommitted transaction tail before accepting new writes.
-- [x] A failed/partial write poisons the writer until reopen.
+### WAL and recovery
+- [x] Versioned 64-byte record header with bounded payload, CRC32 and SHA-256 previous-record chain.
+- [x] Multi-segment WAL with monotonically numbered segments, global sequence and footer-linked digest chain.
+- [x] Transaction reservation accounts for operation count, per-operation framing, payload bytes, commit frame and footer reserve.
+- [x] LogStore.commitBatch commits 1–4,096 operations in one WAL transaction; aggregate payload is bounded by the segment budget.
+- [x] Engine.transact supports replace-state, put-reference and snapshot mutations.
+- [x] Engine validates and stages the next catalog before commit; after durable Commit, one state-pointer swap publishes the whole catalog generation.
+- [x] Writer is poisoned after partial write/sync failure; caller must close and reopen.
+- [x] Recovery validates transaction ID, operation count and SHA-256 operation digest before applying.
+- [x] Torn/incomplete final transaction is removed by writable recovery. Read-only recovery fails closed instead of modifying files.
+- [x] Full integrity scan validates every segment, global chain, transaction digest and each catalog-referenced object.
 
-### Storage backend interface and fault injection
-- [x] LogStore depends on a backend contract: \`readAll\`, \`create\`, \`writeAt\`, \`truncate\`, \`sync\`, \`acquireLock\`, \`releaseLock\`.
-- [x] Filesystem backend implements the contract with Zig std.Io.
-- [x] In-memory fault backend implements the same contract and is used by LogStore tests.
-- [x] Actual LogStore tests exercise short writes, write failure, sync failure, crash and reopen.
-- [x] Filesystem backend holds a store-wide exclusive writer lock for the Engine lifetime.
-- [ ] Platform-specific directory metadata sync and crash guarantees remain to be verified.
+### Checkpoint and publication
+- [x] Alternating CRC-protected WAL checkpoint slots.
+- [x] Versioned CRC-protected catalog checkpoint image bound to generation, sequence, transaction/operation counts and WAL digest.
+- [x] Valid image restores catalog and applies only the committed suffix; prefix bytes are still scanned for global chain validation.
+- [x] Missing/corrupt/stale image falls back to full WAL replay.
+- [x] Atomic publication for blobs, snapshots, checkpoint slots and catalog images.
+- [x] Parent-directory fsync on Linux, macOS and FreeBSD after directory-entry changes.
+- [x] POSIX directory-sync failures are surfaced; unsupported platform capability is explicitly distinguished.
 
-### Checkpoint and recovery integration
-- [x] Engine writes alternating, versioned, CRC-protected checkpoint slots after durable commits.
-- [x] Startup selects the highest valid checkpoint and verifies its sequence, record digest, committed transaction count and operation count against the WAL.
-- [x] Invalid/stale checkpoint is ignored; full WAL replay remains authoritative.
-- [x] Recovery replays committed records across all segments.
-- [ ] Checkpoint does not yet contain a materialized catalog image, so it validates a prefix but does not skip replay. Full replay is deliberately retained for correctness.
-- [ ] Checkpoint + committed suffix fast recovery remains future work.
+### Concurrency
+- [x] Exclusive writer lock.
+- [x] Shared read locks and Engine.openReadOnly.
+- [x] Multiple read-only Engine instances can coexist.
+- [x] Read-only Engine rejects put, snapshot, restore and transaction mutations.
+- [x] Lock test proves two shared readers coexist and a nonblocking writer cannot acquire an exclusive lock until readers release.
+- [ ] Dedicated cross-process lock contention integration test. Current lock test exercises OS file locks from separate file handles within one test process.
 
-### Engine integration
-- [x] \`putFile\` stores and syncs immutable blob content before WAL commit.
-- [x] Put metadata mutation is a compact per-key WAL operation (key + content digest), not a full manifest rewrite; in-memory state is published only after Commit sync succeeds.
-- [x] \`getFile\` resolves from recovered committed state.
-- [x] Snapshot creation is a committed WAL operation; recovery recreates the snapshot file if it was missing after a crash.
-- [x] Restore is a committed state replacement.
-- [x] Legacy \`working.manifest\` is imported once when no committed WAL transactions exist; new writes no longer mutate it.
-- [x] Engine close/reopen test verifies committed put, recovered catalog and blob readback.
-- [ ] Legacy manifest is retained as read-only migration input; explicit migration-complete marker/retirement is not implemented.
+### Fault tests and resource bounds
+- [x] Deterministic MemoryFault backend runs the actual LogStore code.
+- [x] Short-write, write-failure, sync-failure and crash/reopen tests.
+- [x] Exhaustive representative transaction byte-cut matrix: 289 byte cut positions.
+- [x] Seeded deterministic write-cut matrix: 64 seeds.
+- [x] Bit-flip detection matrix: 32 seeds.
+- [x] Record reordering rejection.
+- [x] Truncated commit tail is discarded and never replayed as committed.
+- [x] Corrupt catalog checkpoint image falls back to authoritative WAL replay.
+- [x] Directory-sync failures are injected through the Storage Backend interface; failed atomic publication preserves the previous durable image in MemoryFault.
+- [x] Directory-sync failure during segment creation/rotation fails closed and poisons a partially rotated writer.
+- [x] Recovery pending transaction bound: 4,096 operations / 60 MiB payload.
+- [x] Batch bound: 4,096 operations / aggregate payload capped at 60 MiB and segment reservation.
+- [x] Segment reads are capped at 64 MiB; individual object reads remain capped at 1 GiB.
 
-## Important durability limitations — do not claim production-grade P0 complete
-1. Directory entry durability is not yet verified with directory fsync on each supported OS/filesystem. Blob file contents and WAL/checkpoint files are synced, but power-loss guarantees depend on filesystem metadata semantics.
-2. Checkpoint validates the committed log prefix but does not yet persist a catalog image or accelerate replay.
-3. Only one writer is supported. Reader concurrency and snapshot isolation semantics are not implemented.
-4. Transaction reservation currently models one operation payload for the Engine path. General multi-operation callers must reserve sufficient space or handle \`TransactionTooLarge\`; a public batch transaction API is not yet exposed.
-5. Fault backend tests cover deterministic short writes, failed writes, failed sync, incomplete transaction recovery and crash/reopen. Randomized seeded fault schedules and bit-flip/reorder matrices remain.
-6. Blob objects are synced before commit, but object directory metadata durability still needs platform-specific directory sync validation.
-7. Legacy snapshots remain manifest files. Snapshot operation replay repairs missing files, but snapshot publication has not been tested against every filesystem crash point.
-8. No claim of power-loss durability across all OS/filesystems until directory sync and real process-kill tests pass.
+### Process crash and CI
+- [x] Linux process-kill integration interrupts a real CLI object-ingestion process, reopens the store, verifies integrity and checks committed-object visibility.
+- [x] Linux CI build, unit tests and process-kill test passed on commit 2acfb8c015db9d0effbbde80b438dbc0f98bf264.
+- [ ] Process-kill at every WAL write, Commit sync, checkpoint publication and directory-sync boundary.
+- [x] Latest Linux build, unit, cross-process lock and process-kill jobs pass.
+- [x] Latest Windows build and unit tests pass.
+- [ ] Latest macOS job is still queued; require a green result before merge.
 
-## P0 exit criteria
-- [x] Transactions visible all-or-nothing through public Engine put/get path.
-- [x] Torn tail and incomplete transaction cannot be replayed as committed.
-- [x] Committed transaction survives Engine close/reopen test.
-- [x] Global sequence and hash chain across multiple segments.
-- [x] Corrupt complete records fail recovery.
-- [x] Fault injection runs through the same LogStore implementation used by filesystem backend.
-- [ ] Checkpoint materialized-state fast recovery plus suffix replay.
-- [ ] Directory metadata durability verified on Windows, macOS and Linux.
-- [ ] Real process termination at each write/sync/commit/checkpoint boundary.
-- [ ] General multi-operation transaction API with bounded batch limits.
-- [ ] Cross-process lock contention test.
-- [ ] Full CI on final branch head after latest backend-lock and fault tests.
+## Explicit limitations — do not claim Phase 1 fully closed yet
+1. Windows directory metadata flush is not implemented. Windows file sync is available, but namespace durability after create/rename is not claimed. The backend currently treats DirectorySyncUnsupported as an explicit platform limitation so ordinary use can continue.
+2. macOS and Windows matrix jobs have been added but are not yet verified green. Linux process-kill is the only real process-crash CI path.
+3. The process-kill script interrupts object ingestion; WAL byte-cut and corruption behavior is tested through the same LogStore implementation against MemoryFault, not yet by killing a child at every filesystem durability boundary.
+4. Cross-process lock contention is not yet tested end-to-end. The current lock test uses multiple OS file handles in one process.
+5. Incremental recovery skips prefix transaction application but still reads/scans the WAL prefix to validate the global sequence/hash chain.
+6. Engine.putFile and getFile still materialize whole objects in memory (read limit 1 GiB). Streaming reader/writer belongs to Phase 2 and is not yet implemented.
+7. The in-memory catalog is still a text manifest representation. A dedicated rebuildable index is a later content/index phase.
+8. Snapshot files are derived from WAL operations and atomically published; crash injection at every snapshot publication boundary remains to be added.
 
-## Next implementation order
-1. Wait for CI on the final PR head; fix every build/test regression.
-2. Add directory fsync abstraction and verify supported platform semantics.
-3. Add deterministic seeded fault schedule: truncate, bit flip, failed sync, failed write at every byte boundary.
-4. Persist checkpoint catalog image and replay only the committed suffix after verifying its log anchor.
-5. Add process-level crash/reopen tests, including child process termination.
-6. Add public batch transaction API and transaction-size reservation.
-7. Add cross-process writer lock test and reader visibility contract.
-8. Only then mark local durability P0 complete.
+## Remaining Phase 1 work — ordered
+1. Wait for and fix the latest Linux/macOS/Windows CI matrix and cross-process lock job.
+2. Add child-process crash tests around WAL append, Commit sync, checkpoint slot/image publication and directory sync.
+4. Decide and document the Windows durability contract; implement a real directory metadata flush if the platform supports a reliable primitive, otherwise expose the limitation through a public capability/status API and CLI warning.
+5. Add seeded fault schedules for sync failures, checkpoint publication and directory metadata failures.
+6. Reconcile this status and roadmap after all tests pass; only then mark Phase 1 complete.
 
-## Deferred
-- FastCDC/fixed chunk benchmark, pack storage, content index, Zstandard, delta encoding.
-- LSM/B+Tree selection, GC, compaction and read cache.
-- Multi-writer MVCC, distributed replication, server and language bindings.
-- Application-specific adapters.
+## Deferred to Phase 2
+- Streaming reader/writer and bounded I/O buffers for 1 GiB objects.
+- Fixed-size vs FastCDC benchmark.
+- Chunk storage and append-only pack files.
+- Rebuildable content index, compression and cross-revision deduplication.
 
 ## Handoff protocol
-1. Read this file first.
-2. Inspect latest main SHA, PR head and CI result.
-3. Read ARCHITECTURE.md, ROADMAP.md and ADRS.md before persistence changes.
-4. Update this file with completed, incomplete, deferred and next actions.
-5. Run exact Zig 0.17.1 CI.
-6. Never mark a feature complete because code exists; require behavior tests.
+1. Read this file and docs/ROADMAP.md.
+2. Inspect latest main SHA, open PR head and current CI before changing persistence code.
+3. Read docs/ARCHITECTURE.md and docs/ADRS.md before changing formats or durability order.
+4. Do not mark a task complete because code exists; require behavior tests and green CI.
+5. Preserve explicit limitations; never claim Windows power-loss durability without a verified directory metadata flush.
+
+## Architecture correctness batch — 2026-12-12
+- Commits 0ca239fa6ffcb58ea7b1d0c8b2d2006c0b2c1003 and 29869e7d406547f017da4da72bdbbe0c0edcdc15 validate replacement/snapshot references and make segment enumeration authoritative.
+- Regression coverage rejects malformed replacement/snapshot and missing blob references before commit.
+- CI for this batch: UNVERIFIED. P0 remains open.
+- Hash catalog migration, snapshot authority/replay consistency, full integrity inventory, and boundary crash tests remain open.
+
+## Owned hash catalog migration
+- Engine now uses Catalog as its in-memory state, with owned keys and fixed-size digest values.
+- Transaction preparation clones once per batch; WAL replay mutates the catalog directly.
+- Checkpoints and snapshots serialize sorted keys in the existing manifest format; no persistent format bump.
+- Serialized metadata capped at 60 MiB; actual heap overhead is higher.
+- Full catalog clone and checkpoint serialization remain O(n); no performance claim until benchmarked.
+- Code commits a3fc68a, f290430, 6304549. Build and tests UNVERIFIED; P0 exit gate remains open.
+
+## WAL-derived snapshot registry
+- Snapshot names and contents are derived exclusively from committed WAL operations; legacy standalone snapshot files are no longer consulted by Engine. Pre-WAL standalone snapshots require explicit migration (not implemented).
+- Registry is staged before commit and published without allocation or filesystem I/O after commit. Same-name replacement preserves existing WAL semantics.
+- Registry serialized payload budget is 60 MiB; snapshots are full copies for now.
+- Checkpoint recovery reconstructs registry from full WAL and applies catalog suffix separately; extra scan cost is intentional until checkpoint format includes registry.
+- Verification checks current and snapshot references. Orphan inventory remains pending.
+- Regression test covers checkpoint reopen, read-only access and restore. CI UNVERIFIED.
+
+## Checkpoint V2 — combined catalog and snapshot image
+- V2 encodes deterministic snapshot registry after the catalog, under the existing image checksum and WAL anchor. V1 remains readable.
+- V2 recovery restores both structures and applies committed suffix; invalid image falls back to full replay. WAL prefix still scanned.
+- Combined image capped at 60 MiB; larger state falls back to WAL recovery. CI UNVERIFIED. P0 exit gate remains open; P1 not started.

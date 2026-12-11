@@ -304,3 +304,62 @@ This is intentionally not yet a checkpoint fast-recovery implementation: no mate
 Blob contents are synced before their references can commit. WAL Commit and checkpoint files are synced before success is returned. The filesystem backend also holds a writer lock for the lifetime of the store.
 
 Directory-entry durability and power-loss guarantees still require platform-specific directory sync and process-kill testing. Do not describe the current implementation as proven power-loss safe on every filesystem.
+
+
+## 19. P0.3 durability implementation
+
+### Publication order
+1. Immutable blob bytes are written to an unnamed atomic file, synced, then atomically linked into the content-addressed path.
+2. The containing directory is fsynced on POSIX before a WAL transaction can reference the object.
+3. WAL operation and Commit frames are appended; Commit is synced before Engine catalog state is published.
+4. Checkpoint anchor is written using atomic replacement and synced.
+5. The matching catalog image is encoded with generation, WAL anchor, transaction/operation counts, state length and CRC32; it is synced and atomically replaced.
+6. Parent directories are fsynced after POSIX create/rename/link operations.
+
+### Recovery
+- Startup validates the checkpoint anchor against the WAL.
+- A catalog image is trusted only if generation, last sequence, transaction count, operation count and SHA-256 anchor match the validated checkpoint.
+- If valid, Engine restores the catalog image and applies only committed transactions after the anchor.
+- If missing, corrupt or stale, Engine performs full WAL replay.
+- Both paths scan segment frames to validate global sequence and hash-chain continuity. Incremental replay currently saves transaction decoding/catalog application work, not all prefix reads.
+
+### Platform contract
+- Directory fsync is implemented through POSIX libc for Linux, macOS and FreeBSD.
+- Windows currently reports directory-sync unsupported internally; callers preserve functionality but cannot claim directory-entry power-loss durability.
+- CI must be green before the P0.3 branch is merged. Linux process-kill testing is included; boundary-specific crash testing remains incomplete.
+
+
+## 19. Reliable local store concurrency and transaction contract
+
+### Multi-operation transactions
+- A batch reserves the complete encoded footprint before Begin: Begin frame, each Operation frame and transaction ID, Commit frame, and footer reserve.
+- Operation count and aggregate payload bytes are bounded before the first WAL byte is written.
+- Commit is rejected unless exactly the reserved number of operations and payload bytes have been appended.
+- Engine mutation APIs stage the resulting catalog separately, write and sync the WAL Commit, then publish the catalog with one pointer swap.
+- Snapshot files are derived materializations. If their publication fails after Commit, the Engine is poisoned and must be reopened; WAL replay repairs the materialization.
+
+### Reader/writer isolation
+- Exactly one exclusive writer lock is held for the lifetime of a writable Engine.
+- Read-only Engine instances hold shared locks; several readers may coexist.
+- An exclusive writer cannot open while any shared reader is active. Readers observe the committed state loaded at open and do not follow later commits.
+- Read-only recovery never truncates or repairs storage. If the store needs recovery, open it writable first so recovery can repair the tail.
+- Multi-writer MVCC and concurrent read/write operation are intentionally deferred.
+
+### Resource bounds
+- At most 4,096 operations per transaction.
+- Aggregate transaction payload is bounded to 60 MiB, subject to the selected segment size and framing overhead.
+- Recovery buffers at most 4,096 pending operations and 60 MiB of pending payload for a transaction.
+- Segment scan is bounded by the 64 MiB segment limit.
+- Object API currently materializes data up to 1 GiB; streaming is Phase 2.
+
+### Durability platform contract
+- POSIX parent-directory fsync is implemented on Linux, macOS and FreeBSD.
+- Windows directory metadata flush is not implemented; file sync does not imply durable directory-entry publication.
+- Process-kill testing currently covers Linux object ingestion. WAL byte-cut/corruption cases use the same LogStore implementation against MemoryFault.
+
+
+### Storage backend durability seam
+- The backend contract includes file sync, atomic publication, directory sync and parent-directory sync.
+- FileSystem delegates directory sync to the platform durability layer.
+- MemoryFault injects directory-sync failure through the same backend calls used by LogStore atomic publication and segment creation/rotation.
+- A failed namespace sync is a failed publication. Callers must not advance the committed state or continue using a poisoned writer.

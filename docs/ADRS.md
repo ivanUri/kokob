@@ -216,3 +216,95 @@ Build a controllable storage backend for tests and run the actual record, transa
 - Alternating checkpoint slots store generation, last committed sequence, digest and transaction/operation counts.
 - Startup validates the checkpoint anchor against the WAL.
 - Until a materialized catalog image is persisted and atomically tied to the checkpoint, startup performs full replay. Correctness takes priority over faster recovery.
+
+
+## ADR-021 — Atomic publication and directory durability
+
+**Status:** Implemented on POSIX; Windows directory flush deferred.
+
+- Publish immutable objects and checkpoint/snapshot files through temporary atomic files.
+- Sync file contents before link/replace.
+- Sync the containing directory after namespace changes on Linux, macOS and FreeBSD.
+- Windows directory metadata flush is not claimed by this implementation.
+
+## ADR-022 — Catalog checkpoint image
+
+**Status:** Implemented; CI pending.
+
+- Catalog image is a versioned, bounded binary payload with CRC32.
+- Image stores the exact WAL checkpoint anchor and materialized catalog bytes.
+- On open, image is accepted only when every anchor field matches the validated checkpoint.
+- Recovery applies only the committed suffix after the checkpoint; missing or invalid image triggers full replay.
+- Segment prefix is still scanned for hash-chain integrity.
+
+
+## ADR-023 — Bounded multi-operation transaction API
+
+**Status:** Implemented.
+
+- Reserve the full transaction footprint before writing Begin.
+- Bound operation count to 4,096 and aggregate payload to 60 MiB (also constrained by segment size).
+- Reject commit if actual operation count or payload bytes differ from the reservation.
+- Engine validates and stages all catalog mutations before WAL commit, then publishes the resulting state with one pointer swap after durable Commit.
+- Snapshot files are derived materializations; a failed post-commit publication poisons the Engine so reopen/replay can repair it.
+
+## ADR-024 — Shared readers and exclusive writer
+
+**Status:** Implemented; cross-process integration test pending.
+
+- A writable Engine holds an exclusive lock for its lifetime.
+- Read-only Engine instances hold shared locks and may coexist.
+- Writers cannot acquire the lock while readers are active; readers see a stable committed view loaded at open.
+- Read-only recovery never mutates or repairs the store.
+- Concurrent read/write and multi-writer MVCC remain deferred.
+
+## ADR-025 — Bounded recovery resources
+
+**Status:** Implemented.
+
+- Recovery holds at most 4,096 pending operations and 60 MiB of aggregate transaction payload.
+- Batch operation count is capped at 4,096; aggregate payload is capped at 60 MiB and further constrained by segment reservation.
+- Segment reads are bounded by the 64 MiB segment size.
+- Whole-object in-memory APIs remain capped at 1 GiB and will be replaced by streaming APIs in Phase 2.
+
+
+## ADR-026 — Directory metadata sync is part of the backend contract
+
+**Status:** Implemented on POSIX; Windows capability explicitly unsupported.
+
+- Storage backend exposes directory and parent-directory sync operations alongside file sync.
+- Atomic publication and segment creation/rotation must sync namespace metadata before reporting durable success.
+- MemoryFault can inject directory-sync failure through the same backend interface used by LogStore.
+- If directory sync fails, publication fails and the writer fails closed where the WAL may have advanced.
+- Windows currently reports directory sync unsupported. File sync alone is not described as full namespace power-loss durability; the library exposes capability and CLI emits a warning.
+
+## ADR-027 — Validate all catalog reference ingress before commit
+
+**Status:** Implemented, CI unverified.
+
+- Replacement catalogs and snapshot payloads must contain safe unique logical keys and existing digest-verified blobs before WAL append.
+- Bound staged catalog size independently of transaction payload size.
+- CommitOutcomeUnknown requires reopen before retry; CommittedRecoveryRequired means durable commit succeeded but derived publication failed.
+- Enumerated canonical segment inventory is authoritative; only the final segment may be repaired.
+- Preserve the current serialized manifest format until a separately tested hash catalog migration is ready.
+
+## Owned hash catalog migration
+- Engine now uses Catalog as its in-memory state, with owned keys and fixed-size digest values.
+- Transaction preparation clones once per batch; WAL replay mutates the catalog directly.
+- Checkpoints and snapshots serialize sorted keys in the existing manifest format; no persistent format bump.
+- Serialized metadata capped at 60 MiB; actual heap overhead is higher.
+- Full catalog clone and checkpoint serialization remain O(n); no performance claim until benchmarked.
+- Code commits a3fc68a, f290430, 6304549. Build and tests UNVERIFIED; P0 exit gate remains open.
+
+## WAL-derived snapshot registry
+- Snapshot names and contents are derived exclusively from committed WAL operations; legacy standalone snapshot files are no longer consulted by Engine. Pre-WAL standalone snapshots require explicit migration (not implemented).
+- Registry is staged before commit and published without allocation or filesystem I/O after commit. Same-name replacement preserves existing WAL semantics.
+- Registry serialized payload budget is 60 MiB; snapshots are full copies for now.
+- Checkpoint recovery reconstructs registry from full WAL and applies catalog suffix separately; extra scan cost is intentional until checkpoint format includes registry.
+- Verification checks current and snapshot references. Orphan inventory remains pending.
+- Regression test covers checkpoint reopen, read-only access and restore. CI UNVERIFIED.
+
+## Checkpoint V2 — combined catalog and snapshot image
+- V2 encodes deterministic snapshot registry after the catalog, under the existing image checksum and WAL anchor. V1 remains readable.
+- V2 recovery restores both structures and applies committed suffix; invalid image falls back to full replay. WAL prefix still scanned.
+- Combined image capped at 60 MiB; larger state falls back to WAL recovery. CI UNVERIFIED. P0 exit gate remains open; P1 not started.

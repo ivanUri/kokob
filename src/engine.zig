@@ -2,12 +2,14 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const layout = @import("storage/layout.zig");
+const Catalog = @import("storage/catalog.zig").Catalog;
 const manifest = @import("storage/manifest.zig");
 const objects = @import("storage/object_store.zig");
-const snapshots = @import("storage/snapshot_store.zig");
+const SnapshotRegistry = @import("storage/snapshot_registry.zig").Registry;
 const key = @import("core/key.zig");
 const backend_mod = @import("storage/backend.zig");
 const log_mod = @import("storage/log_store.zig");
+const checkpoint_image = @import("storage/checkpoint_image.zig");
 const Log = log_mod.LogStore(backend_mod.FileSystem, log_mod.segment_limit);
 
 const state_operation: u8 = 1;
@@ -15,29 +17,95 @@ const snapshot_operation: u8 = 2;
 const put_operation: u8 = 3;
 const max_state_bytes: usize = 60 * 1024 * 1024;
 
+pub const Mutation = union(enum) {
+    replace_state: []const u8,
+    put_reference: struct { key: []const u8, digest: [64]u8 },
+    snapshot: struct { name: []const u8, state: []const u8 },
+};
+
 pub const Engine = struct {
     allocator: Allocator,
     io: std.Io,
     root: []const u8,
     log: Log,
-    state: []u8,
+    catalog: Catalog,
+    registry: SnapshotRegistry,
+    read_only: bool = false,
 
     pub fn open(allocator: Allocator, io: std.Io, root: []const u8) !Engine {
-        try layout.ensure(allocator, io, root);
-        var log = try Log.init(allocator, .{ .allocator = allocator, .io = io }, root);
+        return openMode(allocator, io, root, false);
+    }
+
+    /// Opens a stable read-only view. Multiple readers may coexist; a writer
+    /// cannot acquire the store lock until every reader closes.
+    pub fn openReadOnly(allocator: Allocator, io: std.Io, root: []const u8) !Engine {
+        return openMode(allocator, io, root, true);
+    }
+
+    fn openMode(allocator: Allocator, io: std.Io, root: []const u8, read_only: bool) !Engine {
+        if (!read_only) try layout.ensure(allocator, io, root);
+        var log = if (read_only)
+            try Log.initReadOnly(allocator, .{ .allocator = allocator, .io = io }, root)
+        else
+            try Log.init(allocator, .{ .allocator = allocator, .io = io }, root);
         errdefer log.deinit();
         var self = Engine{
             .allocator = allocator,
             .io = io,
             .root = try allocator.dupe(u8, root),
             .log = log,
-            .state = try allocator.dupe(u8, ""),
+            .catalog = Catalog.init(allocator),
+            .registry = SnapshotRegistry.init(allocator),
+            .read_only = read_only,
         };
         errdefer {
             allocator.free(self.root);
-            allocator.free(self.state);
+            self.catalog.deinit();
+            self.registry.deinit();
         }
-        _ = try self.log.replay(&self, Engine.applyRecoveredOperation);
+        var restored_checkpoint = false;
+        var restored_registry = false;
+        if (self.log.checkpoint_valid) {
+            const image_path = try allocator.print("{s}/state/catalog-{d}.bin", .{ root, self.log.generation % 2 });
+            defer allocator.free(image_path);
+            const image_bytes = std.Io.Dir.cwd().readFileAlloc(io, image_path, allocator, .limited(checkpoint_image.max_image_bytes)) catch null;
+            if (image_bytes) |owned| {
+                defer allocator.free(owned);
+                if (checkpoint_image.decode(owned)) |image| {
+                    if (image.generation == self.log.generation and
+                        image.last_sequence == self.log.checkpoint_sequence and
+                        image.committed_transactions == self.log.checkpoint_transactions and
+                        image.committed_operations == self.log.checkpoint_operations and
+                        std.mem.eql(u8, &image.log_digest, &self.log.checkpoint_digest))
+                    {
+                        if (Catalog.decode(allocator, image.state)) |restored| {
+                            self.catalog.deinit();
+                            self.catalog = restored;
+                            restored_checkpoint = true;
+                            if (image.registry) |bytes| {
+                                if (SnapshotRegistry.decode(allocator, bytes)) |registry| {
+                                    self.registry.deinit();
+                                    self.registry = registry;
+                                    restored_registry = true;
+                                } else |_| {
+                                    restored_checkpoint = false;
+                                }
+                            }
+                        } else |_| {}
+                    }
+                } else |_| {}
+            }
+        }
+        if (restored_checkpoint and restored_registry) {
+            _ = try self.log.replayAfterCheckpoint(&self, Engine.applyRecoveredOperation);
+        } else if (restored_checkpoint) {
+            _ = try self.log.replay(&self, Engine.recoverSnapshotOnly);
+            _ = try self.log.replayAfterCheckpoint(&self, Engine.recoverCatalogOnly);
+        } else {
+            self.catalog.deinit();
+            self.catalog = Catalog.init(allocator);
+            _ = try self.log.replay(&self, Engine.applyRecoveredOperation);
+        }
 
         // One-time migration: the old text manifest is read only when the WAL
         // contains no committed transactions. It is never written by new code.
@@ -45,11 +113,17 @@ pub const Engine = struct {
             const legacy = try manifest.read(allocator, io, root, "state/working.manifest");
             defer allocator.free(legacy);
             if (legacy.len != 0) {
-                const payload = try allocator.alloc(u8, legacy.len + 1);
-                defer allocator.free(payload);
-                payload[0] = state_operation;
-                @memcpy(payload[1..], legacy);
-                try self.commitOperation(payload);
+                if (read_only) {
+                    const restored = try Catalog.decode(allocator, legacy);
+                    self.catalog.deinit();
+                    self.catalog = restored;
+                } else {
+                    const payload = try allocator.alloc(u8, legacy.len + 1);
+                    defer allocator.free(payload);
+                    payload[0] = state_operation;
+                    @memcpy(payload[1..], legacy);
+                    try self.commitOperation(payload);
+                }
             }
         }
         return self;
@@ -57,16 +131,22 @@ pub const Engine = struct {
 
     pub fn deinit(self: *Engine) void {
         self.log.deinit();
-        self.allocator.free(self.state);
+        self.registry.deinit();
+        self.catalog.deinit();
         self.allocator.free(self.root);
     }
 
-    fn transactionId(self: *Engine, payload: []const u8) [16]u8 {
+    fn transactionIdForOperations(self: *Engine, operations: []const []const u8) [16]u8 {
         var hasher = std.crypto.hash.sha2.Sha256.init(.{});
         var seq: [8]u8 = undefined;
         std.mem.writeInt(u64, &seq, self.log.next_sequence, .little);
         hasher.update(&seq);
-        hasher.update(payload);
+        for (operations) |payload| {
+            var len: [8]u8 = undefined;
+            std.mem.writeInt(u64, &len, payload.len, .little);
+            hasher.update(&len);
+            hasher.update(payload);
+        }
         var digest: [32]u8 = undefined;
         hasher.final(&digest);
         var id: [16]u8 = undefined;
@@ -74,115 +154,252 @@ pub const Engine = struct {
         return id;
     }
 
-    fn commitOperation(self: *Engine, payload: []const u8) !void {
-        if (payload.len > max_state_bytes + 258) return error.StateTooLarge;
-        const id = self.transactionId(payload);
-        try self.log.beginReserved(id, payload.len);
-        errdefer self.log.abort();
-        try self.log.operation(payload);
-        try self.log.commit();
-        // The commit record is durable. Publish in-memory state only afterwards.
-        try self.applyRecoveredOperation(id, payload);
-        self.log.checkpoint() catch |err| {
-            std.debug.print("kokob: checkpoint deferred: {s}\n", .{@errorName(err)});
-        };
-    }
-
-    fn applyRecoveredOperation(self: *Engine, _: [16]u8, payload: []const u8) !void {
+    fn applyCatalogMutation(current: *Catalog, payload: []const u8) !void {
         if (payload.len == 0) return error.InvalidOperation;
         switch (payload[0]) {
             state_operation => {
-                const next = try self.allocator.dupe(u8, payload[1..]);
-                self.allocator.free(self.state);
-                self.state = next;
+                const next = try Catalog.decode(current.allocator, payload[1..]);
+                current.deinit();
+                current.* = next;
             },
             put_operation => {
                 if (payload.len < 3 + 64) return error.InvalidOperation;
                 const key_len = std.mem.readInt(u16, payload[1..3], .little);
                 if (key_len == 0 or key_len > 180 or payload.len != 3 + key_len + 64) return error.InvalidOperation;
                 const logical_key = payload[3 .. 3 + key_len];
-                const digest = payload[3 + key_len ..];
                 if (!key.isSafeName(logical_key)) return error.InvalidKey;
-                const next = try manifest.upsert(self.allocator, self.state, logical_key, digest);
-                self.allocator.free(self.state);
-                self.state = next;
+                try current.put(logical_key, payload[3 + key_len ..]);
             },
             snapshot_operation => {
                 if (payload.len < 3) return error.InvalidOperation;
                 const name_len = std.mem.readInt(u16, payload[1..3], .little);
-                if (name_len == 0 or payload.len < 3 + name_len) return error.InvalidOperation;
-                const name = payload[3 .. 3 + name_len];
-                if (!key.isSafeName(name)) return error.InvalidSnapshotName;
-                const data = payload[3 + name_len ..];
-                const path = try self.allocator.print("{s}/snapshots/{s}.manifest", .{ self.root, name });
-                defer self.allocator.free(path);
-                try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = path, .data = data });
+                if (name_len == 0 or name_len > 180 or payload.len < 3 + name_len) return error.InvalidOperation;
+                if (!key.isSafeName(payload[3 .. 3 + name_len])) return error.InvalidSnapshotName;
+                return;
             },
             else => return error.UnknownOperation,
         }
     }
 
+    // Validate externally supplied catalog images before writing any WAL bytes.
+    fn validateReferences(self: *Engine, state: []const u8) !void {
+        if (state.len > max_state_bytes) return error.StateTooLarge;
+        var seen = std.StringHashMap(void).init(self.allocator);
+        defer seen.deinit();
+        var lines = std.mem.splitScalar(u8, state, '\n');
+        while (lines.next()) |line| {
+            if (line.len == 0) continue;
+            const tab = std.mem.indexOfScalar(u8, line, '\t') orelse return error.InvalidManifest;
+            const logical_key = line[0..tab];
+            if (!key.isSafeName(logical_key) or logical_key.len > 180) return error.InvalidKey;
+            const entry = try seen.getOrPut(logical_key);
+            if (entry.found_existing) return error.DuplicateCatalogKey;
+            try objects.verify(self.allocator, self.io, self.root, line[tab + 1 ..]);
+        }
+    }
+
+    fn commitOperations(self: *Engine, operations: []const []const u8) !void {
+        if (self.read_only) return error.ReadOnly;
+        if (self.log.poisoned) return error.WriterPoisoned;
+        if (operations.len == 0 or operations.len > Log.max_batch_operations) return error.InvalidBatchOperationCount;
+        var total_bytes: usize = 0;
+        for (operations) |payload| {
+            if (payload.len > @import("core/format.zig").max_record_payload - 16) return error.PayloadTooLarge;
+            total_bytes = std.math.add(usize, total_bytes, payload.len) catch return error.TransactionTooLarge;
+            if (total_bytes > max_state_bytes) return error.TransactionTooLarge;
+        }
+
+        var staged_registry = try self.registry.clone();
+        var registry_owned = true;
+        errdefer if (registry_owned) staged_registry.deinit();
+        var staged_state = try self.catalog.clone();
+        var staged_state_owned = true;
+        errdefer if (staged_state_owned) staged_state.deinit();
+        for (operations) |payload| {
+            if (payload.len == 0) return error.InvalidOperation;
+            if (payload[0] == state_operation) try self.validateReferences(payload[1..]);
+            if (payload[0] == snapshot_operation) {
+                if (payload.len < 3) return error.InvalidOperation;
+                const name_len = std.mem.readInt(u16, payload[1..3], .little);
+                if (payload.len < 3 + @as(usize, name_len)) return error.InvalidOperation;
+                try self.validateReferences(payload[3 + @as(usize, name_len)..]);
+            }
+            try applyCatalogMutation(&staged_state, payload);
+            if (payload[0] == snapshot_operation) try staged_registry.apply(payload);
+        }
+
+        const id = self.transactionIdForOperations(operations);
+        try self.log.beginReservedBatch(id, operations.len, total_bytes);
+        errdefer self.log.abort();
+        for (operations) |payload| try self.log.operation(payload);
+        self.log.commit() catch {
+            self.log.poisoned = true;
+            return error.CommitOutcomeUnknown;
+        };
+
+        self.catalog.deinit();
+        self.catalog = staged_state;
+        staged_state_owned = false;
+        self.registry.deinit();
+        self.registry = staged_registry;
+        registry_owned = false;
+
+        self.log.checkpoint() catch |err| {
+            std.debug.print("kokob: checkpoint deferred: {s}\n", .{@errorName(err)});
+            return;
+        };
+        const serialized = self.catalog.encode() catch return;
+        defer self.allocator.free(serialized);
+        const registry_bytes = self.registry.encode() catch return;
+        defer self.allocator.free(registry_bytes);
+        const image = checkpoint_image.encode(self.allocator, .{
+            .generation = self.log.generation,
+            .last_sequence = self.log.checkpoint_sequence,
+            .committed_transactions = self.log.checkpoint_transactions,
+            .committed_operations = self.log.checkpoint_operations,
+            .log_digest = self.log.checkpoint_digest,
+            .state = serialized,
+            .registry = registry_bytes,
+        }) catch |err| {
+            std.debug.print("kokob: catalog checkpoint image deferred: {s}\n", .{@errorName(err)});
+            return;
+        };
+        defer self.allocator.free(image);
+        const image_path = self.allocator.print("{s}/state/catalog-{d}.bin", .{ self.root, self.log.generation % 2 }) catch |err| {
+            std.debug.print("kokob: catalog checkpoint path deferred: {s}\n", .{@errorName(err)});
+            return;
+        };
+        defer self.allocator.free(image_path);
+        self.log.backend.atomicWrite(image_path, image) catch |err| {
+            std.debug.print("kokob: catalog checkpoint image deferred: {s}\n", .{@errorName(err)});
+        };
+    }
+
+    pub fn transact(self: *Engine, mutations: []const Mutation) !void {
+        if (self.read_only) return error.ReadOnly;
+        if (mutations.len == 0 or mutations.len > Log.max_batch_operations) return error.InvalidBatchOperationCount;
+        const encoded = try self.allocator.alloc([]u8, mutations.len);
+        var initialized: usize = 0;
+        defer {
+            for (encoded[0..initialized]) |payload| self.allocator.free(payload);
+            self.allocator.free(encoded);
+        }
+        const views = try self.allocator.alloc([]const u8, mutations.len);
+        defer self.allocator.free(views);
+        for (mutations, 0..) |mutation, i| {
+            encoded[i] = switch (mutation) {
+                .replace_state => |data| blk: {
+                    if (data.len > max_state_bytes) return error.StateTooLarge;
+                    const payload = try self.allocator.alloc(u8, data.len + 1);
+                    payload[0] = state_operation;
+                    @memcpy(payload[1..], data);
+                    break :blk payload;
+                },
+                .put_reference => |put| blk: {
+                    if (!key.isSafeName(put.key) or put.key.len > 180) return error.InvalidKey;
+                    try objects.verify(self.allocator, self.io, self.root, &put.digest);
+                    const payload = try self.allocator.alloc(u8, 3 + put.key.len + 64);
+                    payload[0] = put_operation;
+                    std.mem.writeInt(u16, payload[1..3], @intCast(put.key.len), .little);
+                    @memcpy(payload[3 .. 3 + put.key.len], put.key);
+                    @memcpy(payload[3 + put.key.len ..], &put.digest);
+                    break :blk payload;
+                },
+                .snapshot => |snap| blk: {
+                    if (!key.isSafeName(snap.name) or snap.name.len > 180) return error.InvalidSnapshotName;
+                    if (snap.state.len > max_state_bytes) return error.StateTooLarge;
+                    const payload = try self.allocator.alloc(u8, 3 + snap.name.len + snap.state.len);
+                    payload[0] = snapshot_operation;
+                    std.mem.writeInt(u16, payload[1..3], @intCast(snap.name.len), .little);
+                    @memcpy(payload[3 .. 3 + snap.name.len], snap.name);
+                    @memcpy(payload[3 + snap.name.len ..], snap.state);
+                    break :blk payload;
+                },
+            };
+            initialized += 1;
+            views[i] = encoded[i];
+        }
+        try self.commitOperations(views);
+    }
+
+    fn commitOperation(self: *Engine, payload: []const u8) !void {
+        const operations = [_][]const u8{payload};
+        return self.commitOperations(&operations);
+    }
+
+    fn recoverSnapshotOnly(self: *Engine, _: [16]u8, payload: []const u8) !void {
+        if (payload.len == 0) return error.InvalidOperation;
+        if (payload[0] == snapshot_operation) try self.registry.apply(payload);
+    }
+
+    fn recoverCatalogOnly(self: *Engine, _: [16]u8, payload: []const u8) !void {
+        try applyCatalogMutation(&self.catalog, payload);
+    }
+
+    fn applyRecoveredOperation(self: *Engine, id: [16]u8, payload: []const u8) !void {
+        try self.recoverSnapshotOnly(id, payload);
+        try self.recoverCatalogOnly(id, payload);
+    }
+
     pub fn putFile(self: *Engine, logical_key: []const u8, input_path: []const u8) !void {
+        if (self.read_only) return error.ReadOnly;
         if (!key.isSafeName(logical_key)) return error.InvalidKey;
         const data = try std.Io.Dir.cwd().readFileAlloc(self.io, input_path, self.allocator, .limited(objects.max_object_bytes));
         defer self.allocator.free(data);
         const digest = try objects.put(self.allocator, self.io, self.root, data);
-        const payload = try self.allocator.alloc(u8, 3 + logical_key.len + digest.len);
-        defer self.allocator.free(payload);
-        payload[0] = put_operation;
-        std.mem.writeInt(u16, payload[1..3], @intCast(logical_key.len), .little);
-        @memcpy(payload[3 .. 3 + logical_key.len], logical_key);
-        @memcpy(payload[3 + logical_key.len ..], &digest);
-        try self.commitOperation(payload);
+        try self.transact(&.{.{ .put_reference = .{ .key = logical_key, .digest = digest } }});
         std.debug.print("stored {s} ({d} bytes, sha256:{s})\n", .{ logical_key, data.len, &digest });
     }
 
     pub fn getFile(self: *Engine, logical_key: []const u8, output_path: []const u8) !void {
-        const digest = manifest.find(self.state, logical_key) orelse return error.KeyNotFound;
-        const data = try objects.get(self.allocator, self.io, self.root, digest);
+        if (self.log.poisoned) return error.WriterPoisoned;
+        const digest = self.catalog.find(logical_key) orelse return error.KeyNotFound;
+        const data = try objects.get(self.allocator, self.io, self.root, &digest);
         defer self.allocator.free(data);
         try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = output_path, .data = data });
     }
 
     pub fn snapshot(self: *Engine, name: []const u8) !void {
-        if (!key.isSafeName(name) or name.len > 255) return error.InvalidSnapshotName;
-        const payload = try self.allocator.alloc(u8, 3 + name.len + self.state.len);
-        defer self.allocator.free(payload);
-        payload[0] = snapshot_operation;
-        std.mem.writeInt(u16, payload[1..3], @intCast(name.len), .little);
-        @memcpy(payload[3 .. 3 + name.len], name);
-        @memcpy(payload[3 + name.len ..], self.state);
-        try self.commitOperation(payload);
+        if (self.read_only) return error.ReadOnly;
+        if (!key.isSafeName(name) or name.len > 180) return error.InvalidSnapshotName;
+        const serialized = try self.catalog.encode();
+        defer self.allocator.free(serialized);
+        try self.transact(&.{.{ .snapshot = .{ .name = name, .state = serialized } }});
     }
 
     pub fn restore(self: *Engine, name: []const u8) !void {
-        const data = try snapshots.read(self.allocator, self.io, self.root, name);
-        defer self.allocator.free(data);
-        const payload = try self.allocator.alloc(u8, data.len + 1);
-        defer self.allocator.free(payload);
-        payload[0] = state_operation;
-        @memcpy(payload[1..], data);
-        try self.commitOperation(payload);
+        if (self.read_only) return error.ReadOnly;
+        if (self.log.poisoned) return error.WriterPoisoned;
+        const data = self.registry.entries.get(name) orelse return error.SnapshotNotFound;
+        try self.transact(&.{.{ .replace_state = data }});
     }
 
     pub fn listSnapshots(self: *Engine) !void {
-        try snapshots.list(self.allocator, self.io, self.root);
+        if (self.log.poisoned) return error.WriterPoisoned;
+        var it = self.registry.entries.keyIterator();
+        while (it.next()) |name| std.debug.print("{s}\n", .{name.*});
     }
 
     pub fn verify(self: *Engine) !usize {
+        if (self.log.poisoned) return error.WriterPoisoned;
+        try self.log.verifyIntegrity();
         var checked: usize = 0;
-        var lines = std.mem.splitScalar(u8, self.state, '\n');
-        while (lines.next()) |line| {
-            if (line.len == 0) continue;
-            const tab = std.mem.indexOfScalar(u8, line, '\t') orelse return error.InvalidManifest;
-            try objects.verify(self.allocator, self.io, self.root, line[tab + 1 ..]);
+        var it = self.catalog.entries.valueIterator();
+        while (it.next()) |digest| {
+            try objects.verify(self.allocator, self.io, self.root, digest);
             checked += 1;
         }
+        var snapshots_it = self.registry.entries.valueIterator();
+        while (snapshots_it.next()) |state| try self.validateReferences(state.*);
         return checked;
     }
 
     pub fn checkpointValid(self: *const Engine) bool {
         return self.log.checkpoint_valid;
+    }
+
+    pub fn directorySyncSupported() bool {
+        return @import("storage/durability.zig").directorySyncSupported();
     }
 };
 
@@ -215,4 +432,135 @@ test "engine put is visible only after commit and survives close reopen" {
         try std.testing.expect(reopened.checkpointValid());
         reopened.deinit();
     }
+}
+
+
+test "multiple read-only engines share a stable committed view" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/readonly-store", .{tmp.sub_path});
+    defer a.free(root);
+    const input = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/readonly-input", .{tmp.sub_path});
+    defer a.free(input);
+    const output = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/readonly-output", .{tmp.sub_path});
+    defer a.free(output);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = input, .data = "reader-visible-commit" });
+    {
+        var writer = try Engine.open(a, std.testing.io, root);
+        try writer.putFile("visible", input);
+        writer.deinit();
+    }
+    var reader_a = try Engine.openReadOnly(a, std.testing.io, root);
+    defer reader_a.deinit();
+    var reader_b = try Engine.openReadOnly(a, std.testing.io, root);
+    defer reader_b.deinit();
+    try std.testing.expect(reader_a.read_only);
+    try std.testing.expect(reader_b.read_only);
+    try reader_a.getFile("visible", output);
+    const actual = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, output, a, .limited(1024));
+    defer a.free(actual);
+    try std.testing.expectEqualStrings("reader-visible-commit", actual);
+    try std.testing.expectError(error.ReadOnly, reader_a.putFile("blocked", input));
+    try std.testing.expectError(error.ReadOnly, reader_b.snapshot("blocked"));
+}
+
+
+test "engine transact publishes a multi-mutation batch as one catalog generation" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/batch-engine", .{tmp.sub_path});
+    defer a.free(root);
+    {
+        var engine = try Engine.open(a, std.testing.io, root);
+        try engine.transact(&.{.{ .replace_state = "" }});
+        const before = engine.log.committed_transactions;
+        try std.testing.expectError(error.InvalidKey, engine.transact(&.{
+            .{ .replace_state = "" },
+            .{ .put_reference = .{ .key = "../invalid", .digest = @splat('0') } },
+        }));
+        try std.testing.expectEqual(before, engine.log.committed_transactions);
+        try std.testing.expectEqual(@as(usize, 0), engine.catalog.entries.count());
+
+        try engine.transact(&.{
+            .{ .replace_state = "" },
+            .{ .replace_state = "" },
+        });
+        try std.testing.expectEqual(@as(usize, 0), engine.catalog.entries.count());
+        try std.testing.expectEqual(before + 1, engine.log.committed_transactions);
+        try std.testing.expectEqual(@as(u64, 3), engine.log.committed_operations);
+        engine.deinit();
+    }
+    var reopened = try Engine.openReadOnly(a, std.testing.io, root);
+    defer reopened.deinit();
+    try std.testing.expectEqual(@as(usize, 0), reopened.catalog.entries.count());
+}
+
+
+test "corrupt catalog checkpoint image falls back to authoritative WAL replay" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/corrupt-image-store", .{tmp.sub_path});
+    defer a.free(root);
+    {
+        var engine = try Engine.open(a, std.testing.io, root);
+        const digest = try objects.put(a, std.testing.io, root, "authoritative-wal-state");
+        try engine.transact(&.{.{ .put_reference = .{ .key = "sample", .digest = digest } }});
+        engine.deinit();
+    }
+    const image_path = try std.fmt.allocPrint(a, "{s}/state/catalog-1.bin", .{root});
+    defer a.free(image_path);
+    const image = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, image_path, a, .limited(1024 * 1024));
+    defer a.free(image);
+    try std.testing.expect(image.len > 80);
+    image[80] ^= 0x80;
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = image_path, .data = image });
+
+    var recovered = try Engine.open(a, std.testing.io, root);
+    defer recovered.deinit();
+    try std.testing.expectEqual(@as(usize, 1), try recovered.verify());
+}
+
+test "missing blob reference cannot commit" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/missing-blob", .{tmp.sub_path});
+    defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root);
+    defer engine.deinit();
+    const before = engine.log.committed_transactions;
+    try std.testing.expectError(error.FileNotFound, engine.transact(&.{.{ .put_reference = .{ .key = "missing", .digest = @splat('0') } }}));
+    try std.testing.expectError(error.InvalidManifest, engine.transact(&.{.{ .replace_state = "invalid" }}));
+    try std.testing.expectError(error.InvalidManifest, engine.transact(&.{.{ .snapshot = .{ .name = "bad", .state = "invalid" } }}));
+    try std.testing.expectEqual(before, engine.log.committed_transactions);
+}
+
+test "snapshot registry survives checkpoint reopen without manifest files" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/snapshot-registry", .{tmp.sub_path});
+    defer a.free(root);
+    const digest = blk: {
+        var engine = try Engine.open(a, std.testing.io, root);
+        defer engine.deinit();
+        const d = try objects.put(a, std.testing.io, root, "snapshot-only content");
+        try engine.transact(&.{.{ .put_reference = .{ .key = "sample", .digest = d } }});
+        try engine.snapshot("saved");
+        try engine.transact(&.{.{ .replace_state = "" }});
+        break :blk d;
+    };
+    {
+        var reader = try Engine.openReadOnly(a, std.testing.io, root);
+        defer reader.deinit();
+        try std.testing.expect(reader.registry.entries.contains("saved"));
+        try std.testing.expectEqual(@as(usize, 0), try reader.verify());
+    }
+    var writer = try Engine.open(a, std.testing.io, root);
+    defer writer.deinit();
+    try writer.restore("saved");
+    try std.testing.expectEqual(digest, writer.catalog.find("sample").?);
 }

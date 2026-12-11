@@ -23,19 +23,38 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
         committed_operations: u64 = 0,
         generation: u64 = 0,
         checkpoint_valid: bool = false,
+        checkpoint_sequence: u64 = 0,
+        checkpoint_transactions: u64 = 0,
+        checkpoint_operations: u64 = 0,
+        checkpoint_digest: [format.digest_size]u8 = segment.zero_digest,
         poisoned: bool = false,
         current_path: []const u8 = "",
         segment_first_sequence: u64 = 0,
         segment_last_sequence: u64 = 0,
         segment_record_count: u64 = 0,
+        read_only: bool = false,
+        reserved_operation_count: usize = 0,
+        reserved_payload_bytes: usize = 0,
+        appended_payload_bytes: usize = 0,
 
         pub fn init(allocator: std.mem.Allocator, backend: Backend, root: []const u8) !Self {
-            var self = Self{ .allocator = allocator, .backend = backend, .root = try allocator.dupe(u8, root) };
+            return initMode(allocator, backend, root, false);
+        }
+        pub fn initReadOnly(allocator: std.mem.Allocator, backend: Backend, root: []const u8) !Self {
+            return initMode(allocator, backend, root, true);
+        }
+        fn initMode(allocator: std.mem.Allocator, backend: Backend, root: []const u8, read_only: bool) !Self {
+            var self = Self{ .allocator = allocator, .backend = backend, .root = try allocator.dupe(u8, root), .read_only = read_only };
             errdefer allocator.free(self.root);
-            try self.backend.acquireLock(root);
+            errdefer if (self.current_path.len != 0) allocator.free(self.current_path);
+            if (read_only) try self.backend.acquireReadLock(root) else try self.backend.acquireLock(root);
             errdefer self.backend.releaseLock();
-            try self.recoverSegments();
-            if (self.segment_number == 0) try self.createNextSegment();
+            if (read_only) {
+                try self.recoverSegmentsReadOnly();
+            } else {
+                try self.recoverSegments();
+                if (self.segment_number == 0) try self.createNextSegment();
+            }
             try self.validateCheckpoint();
             return self;
         }
@@ -59,23 +78,17 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             self.segment_record_count = 0;
         }
         fn recoverSegments(self: *Self) !void {
+            const count = try self.backend.segmentCount(self.root);
             var number: u64 = 1;
-            while (true) : (number += 1) {
+            while (number <= count) : (number += 1) {
                 const path = try self.segmentPath(number);
                 defer self.allocator.free(path);
-                const maybe = try self.backend.readAll(path);
-                if (maybe == null) {
-                    const later_path = try self.segmentPath(number + 1);
-                    defer self.allocator.free(later_path);
-                    const later = try self.backend.readAll(later_path);
-                    if (later) |owned| {
-                        self.allocator.free(owned);
-                        return error.SegmentSequenceGap;
-                    }
-                    break;
-                }
-                const bytes = maybe.?;
-                var scan = segment.scanBytesFrom(self.allocator, bytes, true, self.next_sequence, self.previous_digest) catch return error.CorruptSegment;
+                const bytes = try self.backend.readAll(path) orelse return error.SegmentSequenceGap;
+                var scan = segment.scanBytesFrom(self.allocator, bytes, number == count, self.next_sequence, self.previous_digest) catch {
+                    self.allocator.free(bytes);
+                    return error.CorruptSegment;
+                };
+                defer scan.deinit(self.allocator);
                 // A transaction is never allowed to cross a segment boundary. If the
                 // process died before Commit, remove the entire transaction, not just
                 // a torn final frame, before accepting new appends.
@@ -94,14 +107,17 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                         else => if (pending_begin != null) return error.CorruptSegment,
                     }
                 }
+                if (number < count and (!scan.sealed or pending_begin != null)) return error.UnsealedNonFinalSegment;
                 if (pending_begin) |begin_offset| {
                     try self.backend.truncate(path, @intCast(begin_offset));
-                    self.allocator.free(scan.bytes);
-                    self.allocator.free(scan.records);
                     const repaired = try self.backend.readAll(path) orelse return error.CorruptSegment;
-                    scan = try segment.scanBytesFrom(self.allocator, repaired, false, self.next_sequence, self.previous_digest);
+                    const repaired_scan = segment.scanBytesFrom(self.allocator, repaired, false, self.next_sequence, self.previous_digest) catch |err| {
+                        self.allocator.free(repaired);
+                        return err;
+                    };
+                    scan.deinit(self.allocator);
+                    scan = repaired_scan;
                 }
-                defer scan.deinit(self.allocator);
                 if (scan.valid_length != scan.bytes.len) {
                     try self.backend.truncate(path, scan.valid_length);
                     try self.backend.sync(path);
@@ -114,13 +130,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 self.segment_last_sequence = scan.last_sequence;
                 self.segment_record_count = scan.record_count;
                 if (scan.sealed) {
-                    const next_path = try self.segmentPath(number + 1);
-                    defer self.allocator.free(next_path);
-                    const next = try self.backend.readAll(next_path);
-                    if (next) |owned| {
-                        self.allocator.free(owned);
-                        continue;
-                    }
+                    if (number < count) continue;
                     try self.createNextSegment();
                     return;
                 }
@@ -128,6 +138,48 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 return;
             }
         }
+        fn recoverSegmentsReadOnly(self: *Self) !void {
+            var number: u64 = 1;
+            const count = try self.backend.segmentCount(self.root);
+            if (count == 0) return error.StoreNotInitialized;
+            while (number <= count) : (number += 1) {
+                const path = try self.segmentPath(number);
+                defer self.allocator.free(path);
+                const bytes = try self.backend.readAll(path) orelse return error.SegmentSequenceGap;
+                const scan = segment.scanBytesFrom(self.allocator, bytes, false, self.next_sequence, self.previous_digest) catch |err| {
+                    self.allocator.free(bytes);
+                    return err;
+                };
+                defer scan.deinit(self.allocator);
+                var transaction_open = false;
+                for (scan.records) |record| {
+                    switch (record.header.record_type) {
+                        .transaction_begin => {
+                            if (transaction_open) return error.CorruptSegment;
+                            transaction_open = true;
+                        },
+                        .transaction_operation => if (!transaction_open) return error.CorruptSegment,
+                        .transaction_commit => {
+                            if (!transaction_open) return error.CorruptSegment;
+                            transaction_open = false;
+                        },
+                        else => if (transaction_open) return error.CorruptSegment,
+                    }
+                }
+                if (transaction_open) return error.StoreNeedsRecovery;
+                if (number < count and !scan.sealed) return error.UnsealedNonFinalSegment;
+                self.segment_number = number;
+                self.offset = scan.valid_length;
+                self.next_sequence = scan.next_sequence;
+                self.previous_digest = scan.last_digest;
+                self.segment_first_sequence = scan.first_sequence;
+                self.segment_last_sequence = scan.last_sequence;
+                self.segment_record_count = scan.record_count;
+                if (number < count) continue;
+                return;
+            }
+        }
+
         pub fn replay(self: *Self, context: anytype, comptime apply: anytype) !@import("recovery.zig").Summary {
             const recovery = @import("recovery.zig");
             var total: recovery.Summary = .{};
@@ -138,13 +190,18 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 const path = try self.segmentPath(number);
                 defer self.allocator.free(path);
                 const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
-                const scan = try segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous);
+                const scan = segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous) catch |err| {
+                    self.allocator.free(bytes);
+                    return err;
+                };
                 defer scan.deinit(self.allocator);
                 const part = try recovery.recover(self.allocator, &scan, context, apply);
                 total.committed_transactions += part.committed_transactions;
                 total.committed_operations += part.committed_operations;
-                total.last_committed_sequence = part.last_committed_sequence;
-                total.last_committed_digest = part.last_committed_digest;
+                if (part.committed_transactions != 0) {
+                    total.last_committed_sequence = part.last_committed_sequence;
+                    total.last_committed_digest = part.last_committed_digest;
+                }
                 total.ignored_incomplete_transactions += part.ignored_incomplete_transactions;
                 sequence = scan.next_sequence;
                 previous = scan.last_digest;
@@ -152,6 +209,80 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             self.committed_transactions = total.committed_transactions;
             self.committed_operations = total.committed_operations;
             return total;
+        }
+
+        /// Restore from a validated catalog checkpoint and apply only committed
+        /// operations after its WAL anchor. The prefix is still scanned for chain
+        /// integrity; only transaction decoding/application is skipped.
+        pub fn replayAfterCheckpoint(self: *Self, context: anytype, comptime apply: anytype) !@import("recovery.zig").Summary {
+            if (!self.checkpoint_valid) return self.replay(context, apply);
+            const recovery = @import("recovery.zig");
+            var total: recovery.Summary = .{
+                .committed_transactions = self.checkpoint_transactions,
+                .committed_operations = self.checkpoint_operations,
+                .last_committed_sequence = self.checkpoint_sequence,
+                .last_committed_digest = self.checkpoint_digest,
+            };
+            var number: u64 = 1;
+            var sequence: u64 = 1;
+            var previous = segment.zero_digest;
+            while (number <= self.segment_number) : (number += 1) {
+                const path = try self.segmentPath(number);
+                defer self.allocator.free(path);
+                const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
+                const scan = segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous) catch |err| {
+                    self.allocator.free(bytes);
+                    return err;
+                };
+                defer scan.deinit(self.allocator);
+                var first_suffix: usize = 0;
+                while (first_suffix < scan.records.len and scan.records[first_suffix].header.sequence <= self.checkpoint_sequence) : (first_suffix += 1) {}
+                if (first_suffix < scan.records.len) {
+                    var suffix = scan;
+                    suffix.records = scan.records[first_suffix..];
+                    const part = try recovery.recover(self.allocator, &suffix, context, apply);
+                    total.committed_transactions += part.committed_transactions;
+                    total.committed_operations += part.committed_operations;
+                    if (part.committed_transactions != 0) {
+                        total.last_committed_sequence = part.last_committed_sequence;
+                        total.last_committed_digest = part.last_committed_digest;
+                    }
+                    total.ignored_incomplete_transactions += part.ignored_incomplete_transactions;
+                }
+                sequence = scan.next_sequence;
+                previous = scan.last_digest;
+            }
+            self.committed_transactions = total.committed_transactions;
+            self.committed_operations = total.committed_operations;
+            return total;
+        }
+
+        /// Re-scan every segment, validate the global hash chain and validate
+        /// every transaction digest without mutating the Engine catalog.
+        pub fn verifyIntegrity(self: *Self) !void {
+            const recovery = @import("recovery.zig");
+            const Noop = struct {
+                pub fn apply(_: *@This(), _: [16]u8, _: []const u8) !void {}
+            };
+            var number: u64 = 1;
+            var sequence: u64 = 1;
+            var previous = segment.zero_digest;
+            while (number <= self.segment_number) : (number += 1) {
+                const path = try self.segmentPath(number);
+                defer self.allocator.free(path);
+                const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
+                const scan = segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous) catch |err| {
+                    self.allocator.free(bytes);
+                    return err;
+                };
+                defer scan.deinit(self.allocator);
+                if (number < self.segment_number and !scan.sealed) return error.UnsealedNonFinalSegment;
+                var context: Noop = .{};
+                const summary = try recovery.recover(self.allocator, &scan, &context, Noop.apply);
+                if (summary.ignored_incomplete_transactions != 0) return error.IncompleteTransaction;
+                sequence = scan.next_sequence;
+                previous = scan.last_digest;
+            }
         }
 
         fn validateCheckpoint(self: *Self) !void {
@@ -169,6 +300,10 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 self.generation = cp.generation;
                 if (cp.last_sequence == 0 and std.mem.eql(u8, &cp.log_digest, &segment.zero_digest)) {
                     self.checkpoint_valid = true;
+                    self.checkpoint_sequence = cp.last_sequence;
+                    self.checkpoint_transactions = cp.committed_transactions;
+                    self.checkpoint_operations = cp.committed_operations;
+                    self.checkpoint_digest = cp.log_digest;
                     return;
                 }
                 var sequence: u64 = 1;
@@ -181,7 +316,10 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                     const path = try self.segmentPath(number);
                     defer self.allocator.free(path);
                     const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
-                    const scan = try segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous);
+                    const scan = segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous) catch |err| {
+                        self.allocator.free(bytes);
+                        return err;
+                    };
                     defer scan.deinit(self.allocator);
                     for (scan.records) |record| {
                         if (record.header.sequence > cp.last_sequence) break;
@@ -199,6 +337,12 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 self.checkpoint_valid = found and
                     committed_transactions == cp.committed_transactions and
                     committed_operations == cp.committed_operations;
+                if (self.checkpoint_valid) {
+                    self.checkpoint_sequence = cp.last_sequence;
+                    self.checkpoint_transactions = cp.committed_transactions;
+                    self.checkpoint_operations = cp.committed_operations;
+                    self.checkpoint_digest = cp.log_digest;
+                }
             }
         }
 
@@ -224,11 +368,12 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 self.poisoned = true;
                 return err;
             };
-            self.allocator.free(self.current_path);
-            self.segment_number += 1;
-            const next_path = try self.segmentPath(self.segment_number);
+            errdefer self.poisoned = true;
+            const next_path = try self.segmentPath(self.segment_number + 1);
             errdefer self.allocator.free(next_path);
             try self.backend.create(next_path);
+            self.allocator.free(self.current_path);
+            self.segment_number += 1;
             self.current_path = next_path;
             self.offset = 0;
             self.segment_first_sequence = 0;
@@ -257,22 +402,51 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
         pub fn begin(self: *Self, id: [16]u8) !void {
             return self.beginReserved(id, 0);
         }
+        pub const max_batch_operations: usize = 4096;
+        pub const max_batch_payload_bytes: usize = if (max_bytes > 404) @min(max_bytes - 404, 60 * 1024 * 1024) else 0;
+
         pub fn beginReserved(self: *Self, id: [16]u8, operation_payload_bytes: usize) !void {
+            return self.beginReservedBatch(id, 1, operation_payload_bytes);
+        }
+        pub fn beginReservedBatch(self: *Self, id: [16]u8, operation_count: usize, operation_payload_bytes: usize) !void {
+            if (self.read_only) return error.ReadOnly;
             if (self.active_transaction) return error.TransactionAlreadyActive;
             if (self.poisoned) return error.WriterPoisoned;
-            const required = 4 * format.header_size + 32 + operation_payload_bytes + 56 + segment.footer_payload_size;
+            if (operation_count == 0 or operation_count > max_batch_operations) return error.InvalidBatchOperationCount;
+            if (operation_payload_bytes > max_batch_payload_bytes) return error.TransactionTooLarge;
+            const per_operation = format.header_size + 16;
+            const operation_headers = std.math.mul(usize, operation_count, per_operation) catch return error.TransactionTooLarge;
+            const required = (format.header_size + 16) + operation_headers + operation_payload_bytes +
+                (format.header_size + 56) + (format.header_size + segment.footer_payload_size);
             if (required > max_bytes) return error.TransactionTooLarge;
             if (self.offset + required > max_bytes) try self.rotate();
             self.transaction_id = id;
             self.operation_count = 0;
+            self.reserved_operation_count = operation_count;
+            self.reserved_payload_bytes = operation_payload_bytes;
+            self.appended_payload_bytes = 0;
             self.transaction_hash = std.crypto.hash.sha2.Sha256.init(.{});
             try self.appendRecord(.transaction_begin, &id);
             self.active_transaction = true;
         }
+        pub fn commitBatch(self: *Self, id: [16]u8, operations: []const []const u8) !void {
+            if (operations.len == 0 or operations.len > max_batch_operations) return error.InvalidBatchOperationCount;
+            var total_bytes: usize = 0;
+            for (operations) |payload| {
+                if (payload.len > format.max_record_payload - 16) return error.PayloadTooLarge;
+                total_bytes = std.math.add(usize, total_bytes, payload.len) catch return error.TransactionTooLarge;
+            }
+            try self.beginReservedBatch(id, operations.len, total_bytes);
+            errdefer self.abort();
+            for (operations) |payload| try self.operation(payload);
+            try self.commit();
+        }
         pub fn operation(self: *Self, payload: []const u8) !void {
             if (!self.active_transaction) return error.TransactionNotActive;
             if (self.poisoned) return error.WriterPoisoned;
+            if (self.operation_count >= self.reserved_operation_count) return error.TransactionReservationExceeded;
             if (payload.len > format.max_record_payload - 16) return error.PayloadTooLarge;
+            if (payload.len > self.reserved_payload_bytes - self.appended_payload_bytes) return error.TransactionReservationExceeded;
             const bytes = try self.allocator.alloc(u8, 16 + payload.len);
             defer self.allocator.free(bytes);
             @memcpy(bytes[0..16], &self.transaction_id);
@@ -280,10 +454,12 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             try self.appendRecord(.transaction_operation, bytes);
             self.transaction_hash.update(payload);
             self.operation_count += 1;
+            self.appended_payload_bytes += payload.len;
         }
         pub fn commit(self: *Self) !void {
             if (!self.active_transaction) return error.TransactionNotActive;
             if (self.poisoned) return error.WriterPoisoned;
+            if (self.operation_count != self.reserved_operation_count or self.appended_payload_bytes != self.reserved_payload_bytes) return error.TransactionReservationIncomplete;
             var payload: [56]u8 = @splat(0);
             @memcpy(payload[0..16], &self.transaction_id);
             std.mem.writeInt(u64, payload[16..24], self.operation_count, .little);
@@ -296,15 +472,24 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 return err;
             };
             self.active_transaction = false;
+            self.reserved_operation_count = 0;
+            self.reserved_payload_bytes = 0;
+            self.appended_payload_bytes = 0;
             self.committed_transactions += 1;
             self.committed_operations += self.operation_count;
         }
         pub fn abort(self: *Self) void {
             if (self.active_transaction) self.poisoned = true;
             self.active_transaction = false;
+            self.reserved_operation_count = 0;
+            self.reserved_payload_bytes = 0;
+            self.appended_payload_bytes = 0;
         }
         pub fn checkpoint(self: *Self) !void {
+            if (self.read_only) return error.ReadOnly;
             const checkpoint_mod = @import("checkpoint.zig");
+            if (self.poisoned) return error.WriterPoisoned;
+            if (self.active_transaction) return error.TransactionAlreadyActive;
             self.generation += 1;
             const value = checkpoint_mod.Checkpoint{
                 .generation = self.generation,
@@ -315,17 +500,13 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             };
             const path = try self.allocator.print("{s}/state/checkpoint-{d}.bin", .{ self.root, self.generation % 2 });
             defer self.allocator.free(path);
-            const existing = try self.backend.readAll(path);
-            if (existing) |old| {
-                self.allocator.free(old);
-                try self.backend.truncate(path, 0);
-            } else {
-                try self.backend.create(path);
-            }
             const bytes = checkpoint_mod.encode(value);
-            try self.backend.writeAt(path, 0, &bytes);
-            try self.backend.sync(path);
+            try self.backend.atomicWrite(path, &bytes);
             self.checkpoint_valid = true;
+            self.checkpoint_sequence = value.last_sequence;
+            self.checkpoint_transactions = value.committed_transactions;
+            self.checkpoint_operations = value.committed_operations;
+            self.checkpoint_digest = value.log_digest;
         }
     };
 }
@@ -437,4 +618,224 @@ test "write failure injected beneath LogStore poisons writer" {
     backend.fail_after_bytes = 10;
     try std.testing.expectError(error.InjectedWriteFailure, log.beginReserved(@splat(4), "failure".len));
     try std.testing.expect(log.poisoned);
+}
+
+
+test "every transaction write cut preserves the previous durable commit" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
+    const Context = struct {
+        count: usize = 0,
+        pub fn apply(self: *@This(), _: [16]u8, payload: []const u8) !void {
+            try std.testing.expectEqualStrings("baseline", payload);
+            self.count += 1;
+        }
+        fn attempt(writer: *TestLog) !void {
+            try writer.beginReserved(@splat(2), "candidate".len);
+            try writer.operation("candidate");
+            try writer.commit();
+        }
+    };
+    const footprint = 3 * format.header_size + 32 + "candidate".len + 56;
+    for (0..footprint) |cut| {
+        var backend = backend_mod.MemoryFault.init(a);
+        defer backend.deinit();
+        {
+            var log = try TestLog.init(a, &backend, "cut-store");
+            defer log.deinit();
+            try log.beginReserved(@splat(1), "baseline".len);
+            try log.operation("baseline");
+            try log.commit();
+            backend.fail_after_bytes = backend.written + cut;
+            try std.testing.expectError(error.InjectedWriteFailure, Context.attempt(&log));
+        }
+        try backend.crash();
+        backend.fail_after_bytes = null;
+        var reopened = try TestLog.init(a, &backend, "cut-store");
+        defer reopened.deinit();
+        var ctx: Context = .{};
+        const summary = try reopened.replay(&ctx, Context.apply);
+        try std.testing.expectEqual(@as(u64, 1), summary.committed_transactions);
+        try std.testing.expectEqual(@as(usize, 1), ctx.count);
+    }
+}
+
+
+test "validated checkpoint restores prefix and replays only committed suffix" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
+    {
+        var log = try TestLog.init(a, &backend, "incremental-store");
+        try log.beginReserved(@splat(11), "prefix".len);
+        try log.operation("prefix");
+        try log.commit();
+        try log.checkpoint();
+        try log.beginReserved(@splat(12), "suffix".len);
+        try log.operation("suffix");
+        try log.commit();
+        log.deinit();
+    }
+    try backend.crash();
+    {
+        var reopened = try TestLog.init(a, &backend, "incremental-store");
+        try std.testing.expect(reopened.checkpoint_valid);
+        const Context = struct {
+            count: usize = 0,
+            pub fn apply(self: *@This(), _: [16]u8, payload: []const u8) !void {
+                try std.testing.expectEqualStrings("suffix", payload);
+                self.count += 1;
+            }
+        };
+        var context: Context = .{};
+        const summary = try reopened.replayAfterCheckpoint(&context, Context.apply);
+        try std.testing.expectEqual(@as(u64, 2), summary.committed_transactions);
+        try std.testing.expectEqual(@as(u64, 2), summary.committed_operations);
+        try std.testing.expectEqual(@as(usize, 1), context.count);
+        reopened.deinit();
+    }
+}
+
+
+test "seeded fault matrix preserves committed prefix across reopen" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
+    const footprint = 3 * format.header_size + 32 + "seeded-candidate".len + 56;
+    for (0..64) |seed| {
+        {
+            var backend = backend_mod.MemoryFault.init(a);
+            defer backend.deinit();
+            {
+                var log = try TestLog.init(a, &backend, "seeded-matrix");
+                try log.beginReserved(@splat(31), "stable".len);
+                try log.operation("stable");
+                try log.commit();
+                backend.setSeededWriteFailure(seed, footprint);
+                const result = log.beginReserved(@splat(32), "seeded-candidate".len);
+                if (result) |_| {
+                    const op_result = log.operation("seeded-candidate");
+                    if (op_result) |_| {
+                        _ = log.commit() catch {};
+                    } else |_| {}
+                } else |_| {}
+                log.deinit();
+            }
+            try backend.crash();
+            backend.clearFaults();
+            var reopened = try TestLog.init(a, &backend, "seeded-matrix");
+            const Context = struct {
+                count: usize = 0,
+                pub fn apply(self: *@This(), _: [16]u8, payload: []const u8) !void {
+                    try std.testing.expectEqualStrings("stable", payload);
+                    self.count += 1;
+                }
+            };
+            var context: Context = .{};
+            const summary = try reopened.replay(&context, Context.apply);
+            try std.testing.expectEqual(@as(u64, 1), summary.committed_transactions);
+            try std.testing.expectEqual(@as(usize, 1), context.count);
+            reopened.deinit();
+        }
+    }
+}
+
+
+test "bounded batch transaction commits multiple operations atomically" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
+    const operations = [_][]const u8{ "object-a", "object-b", "revision-a" };
+    {
+        var log = try TestLog.init(a, &backend, "batch-store");
+        try log.commitBatch(@splat(0x44), &operations);
+        try std.testing.expectEqual(@as(u64, 1), log.committed_transactions);
+        try std.testing.expectEqual(@as(u64, 3), log.committed_operations);
+        log.deinit();
+    }
+    try backend.crash();
+    {
+        var reopened = try TestLog.init(a, &backend, "batch-store");
+        const Context = struct {
+            count: usize = 0,
+            pub fn apply(self: *@This(), _: [16]u8, payload: []const u8) !void {
+                const expected = [_][]const u8{ "object-a", "object-b", "revision-a" };
+                try std.testing.expectEqualStrings(expected[self.count], payload);
+                self.count += 1;
+            }
+        };
+        var context: Context = .{};
+        const summary = try reopened.replay(&context, Context.apply);
+        try std.testing.expectEqual(@as(u64, 1), summary.committed_transactions);
+        try std.testing.expectEqual(@as(u64, 3), summary.committed_operations);
+        try std.testing.expectEqual(@as(usize, 3), context.count);
+        reopened.deinit();
+    }
+}
+
+test "batch reservation rejects missing and excess operations" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
+    var log = try TestLog.init(a, &backend, "batch-reservation-store");
+    defer log.deinit();
+
+    try log.beginReservedBatch(@splat(0x51), 2, 6);
+    try log.operation("one");
+    try std.testing.expectError(error.TransactionReservationIncomplete, log.commit());
+    log.abort();
+    try std.testing.expect(log.poisoned);
+
+    var clean_backend = backend_mod.MemoryFault.init(a);
+    defer clean_backend.deinit();
+    var clean_log = try TestLog.init(a, &clean_backend, "batch-excess-store");
+    defer clean_log.deinit();
+    try clean_log.beginReservedBatch(@splat(0x52), 1, 3);
+    try clean_log.operation("one");
+    try std.testing.expectError(error.TransactionReservationExceeded, clean_log.operation("two"));
+    clean_log.abort();
+}
+
+
+test "directory sync failure during segment creation fails closed" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    backend.fail_directory_sync = true;
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
+    try std.testing.expectError(error.InjectedDirectorySyncFailure, TestLog.init(a, &backend, "dirsync-create-store"));
+}
+
+test "directory sync failure during rotation poisons writer" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    const TestLog = LogStore(*backend_mod.MemoryFault, 768);
+    var log = try TestLog.init(a, &backend, "dirsync-rotate-store");
+    defer log.deinit();
+    const payload: [180]u8 = @splat('a');
+    try log.beginReserved(@splat(0x71), payload.len);
+    try log.operation(&payload);
+    try log.commit();
+    backend.fail_directory_sync = true;
+    try std.testing.expectError(error.InjectedDirectorySyncFailure, log.beginReserved(@splat(0x72), payload.len));
+    try std.testing.expect(log.poisoned);
+}
+
+test "segment enumeration rejects distant missing segment" {
+    const a = std.testing.allocator;
+    const B = @import("backend.zig").MemoryFault;
+    var backend = B.init(a);
+    defer backend.deinit();
+    try backend.create("gap/segments/segment-00000004.log");
+    try std.testing.expectError(error.SegmentSequenceGap, LogStore(*B, segment_limit).init(a, &backend, "gap"));
 }
