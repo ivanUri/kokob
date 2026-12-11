@@ -305,7 +305,10 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 const path = try self.segmentPath(number);
                 defer self.allocator.free(path);
                 const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
-                const scan = try segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous);
+                const scan = segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous) catch |err| {
+                    self.allocator.free(bytes);
+                    return err;
+                };
                 defer scan.deinit(self.allocator);
                 if (number < self.segment_number and !scan.sealed) return error.UnsealedNonFinalSegment;
                 var context: Noop = .{};
