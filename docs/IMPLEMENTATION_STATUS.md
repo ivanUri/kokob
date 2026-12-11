@@ -1,9 +1,9 @@
 # KokoB Implementation Status
 
 **Last updated:** 2026-12-11  
-**Branch:** feature/p0-durable-storage-engine (PR #1)  
+**Branch:** main  
 **Toolchain:** Zig 0.17.1  
-**Latest CI:** PASS — commit `4bf99e5467e003c000095365ba98f244c596b8bd` (Zig version check, build, unit tests)  
+**Latest CI:** PASS — merged main commit `73f146214ee7e5592d63a66563e6d430a5b6ba55` (Zig 0.17.1 version check, build, unit tests)  
 **Purpose:** authoritative handoff log. Update this file in every implementation batch.
 
 ## Product principles
