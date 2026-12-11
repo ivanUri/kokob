@@ -570,7 +570,7 @@ pub const Engine = struct {
         var physical = std.StringHashMap(void).init(self.allocator);
         defer {
             var physical_keys = physical.keyIterator();
-            while (physical_keys.next()) |key| self.allocator.free(key.*);
+            while (physical_keys.next()) |physical_key| self.allocator.free(physical_key.*);
             physical.deinit();
         }
 
