@@ -968,6 +968,7 @@ test "inventory rejects symlink object entries without following them" {
     defer a.free(outside_path);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = outside_path, .data = "expected-object" });
     try std.Io.Dir.cwd().symLink(std.testing.io, outside_path, object_path, .{});
+    try std.testing.expectError(error.SymLinkLoop, objects.verify(a, std.testing.io, root, &digest));
 
     const report = try engine.verifyInventory();
     try std.testing.expectEqual(@as(usize, 1), report.missing_objects);
