@@ -145,7 +145,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
         fn validateCheckpoint(self: *Self) !void {
             const checkpoint_mod = @import("checkpoint.zig");
             var candidate: ?checkpoint_mod.Checkpoint = null;
-            inline for (.{ 0, 1 }) |slot| {
+            for ([_]u8{ 0, 1 }) |slot| {
                 const path = try self.allocator.print("{s}/state/checkpoint-{d}.bin", .{ self.root, slot });
                 defer self.allocator.free(path);
                 const bytes = try self.backend.readAll(path) orelse continue;
