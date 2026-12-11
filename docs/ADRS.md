@@ -308,3 +308,73 @@ Build a controllable storage backend for tests and run the actual record, transa
 - V2 encodes deterministic snapshot registry after the catalog, under the existing image checksum and WAL anchor. V1 remains readable.
 - V2 recovery restores both structures and applies committed suffix; invalid image falls back to full replay. WAL prefix still scanned.
 - Combined image capped at 60 MiB; larger state falls back to WAL recovery. CI UNVERIFIED. P0 exit gate remains open; P1 not started.
+
+
+## ADR-028 — Bounded integrity diagnostics and persistence-boundary crash hooks
+
+**Status:** Accepted for P0 implementation; exact-head CI PASS on `d123802c3818dd788dc12f27d62d2459c612b940` (run 48871517429). MemoryFault namespace-model work remains open.
+
+### Decision
+- Read-only inventory must continue after detecting a missing or corrupt referenced object and return a bounded structured diagnostic report.
+- The verifier recognizes KokoB's known state/object namespaces and Zig File.Atomic's 16-hex temporary basenames. It reports stale temporary files but never removes them.
+- Process-crash hooks are compiled only with `-Dcrash-hooks=true`. They expose the actual atomic file publication and segment-rotation boundaries to the Linux SIGSTOP/SIGKILL test harness.
+- The crash-hook build may use a reduced segment size to make real rotation deterministic; production builds retain the normal segment limit.
+- Multi-operation crash tests must prove all-old or all-new visibility, never a partially applied transaction.
+
+### Consequences
+- Inventory can distinguish missing referenced objects from corrupt bytes and unrelated temporary/unexpected entries without mutating the store.
+- Diagnostic memory is bounded; when the cap is reached, the report explicitly indicates truncation.
+- Process-kill recovery evidence is not power-loss evidence. Platform namespace durability must be evaluated separately.
+- Orphan classification is informational and is not permission to delete data.
+- Exact-head build/test/CI is required before these additions are considered verified. Run 48871517429 confirms Linux/Windows/macOS build and unit tests plus the Linux expanded crash matrix; this ADR does not close the overall P0 exit gate.
+
+
+## ADR-029 — Integrity reachability roots and orphan semantics
+
+**Status:** Accepted.
+
+### Decision
+- The integrity roots are the current catalog and named snapshots in the committed snapshot registry.
+- Historical references appearing only in superseded WAL operations are not reachability roots. WAL remains authoritative for the latest committed state and recovery, but KokoB does not promise arbitrary historical catalog/object restoration from WAL alone.
+- A physical object outside current roots is an orphan for inventory purposes.
+- Orphan classification is informational. No automatic deletion or garbage collection is authorized by the verifier.
+
+### Consequences
+- Verification can report objects no longer reachable from the current catalog/snapshot set without treating historical WAL references as permanent retention roots.
+- Garbage collection remains deferred until a separate retention policy, mark phase, sweep safety checks and crash-recovery design are specified.
+- Snapshot-only objects remain reachable even when absent from the current catalog.
+
+## ADR-030 — Platform directory metadata durability contract
+
+**Status:** Accepted.
+
+### Decision
+- POSIX directory metadata sync is supported on Linux and macOS.
+- Windows directory metadata flush is currently unsupported and is explicitly excluded from the supported namespace-durability contract.
+- The integrity report exposes `directory_sync_supported`; Windows returns `false`.
+- `verify` reports `degraded` (exit code 4) when directory sync is unsupported. File sync is not represented as a guarantee that namespace changes survive power loss.
+
+### Consequences
+- The platform limitation is visible to API/CLI callers rather than silently overstated.
+- Process-kill recovery tests do not constitute power-loss evidence.
+- A future Windows directory-sync implementation can change the capability only after dedicated durability tests.
+
+## ADR-031 — Read-only verification result semantics
+
+**Status:** Accepted.
+
+### Decision
+The read-only verifier emits one of five statuses:
+
+| Status | Exit | Meaning |
+|---|---:|---|
+| `healthy` | 0 | No integrity, recovery or degraded findings |
+| `operational_error` | 1 | I/O, permission or operational failure |
+| `recovery_required` | 2 | Recoverable torn/incomplete final WAL tail; verifier does not repair |
+| `corrupt` | 3 | Authoritative WAL/object corruption, missing reachable data or unexpected namespace entries |
+| `degraded` | 4 | Stale atomic temp, invalid derived checkpoint/fallback or unsupported directory sync capability |
+
+### Consequences
+- Invalid derived checkpoints are distinguishable from authoritative WAL corruption; WAL replay can recover the catalog.
+- Read-only verify never truncates WAL, rewrites checkpoints or deletes temporary files.
+- Writable open is the recovery path for supported final-tail recovery.

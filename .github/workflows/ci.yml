@@ -24,10 +24,14 @@ jobs:
         run: zig build
       - name: Test
         run: zig build test
-      - name: Cross-process writer lock test
-        if: runner.os == 'Linux'
+      - name: Cross-process writer lock test (POSIX)
+        if: runner.os == 'Linux' || runner.os == 'macOS'
         shell: bash
         run: bash scripts/test-cross-process-lock.sh
+      - name: Cross-process writer lock test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/test-cross-process-lock.ps1
       - name: Process-kill crash/reopen test
         if: runner.os == 'Linux'
         shell: bash

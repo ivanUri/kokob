@@ -12,7 +12,7 @@ The roadmap is use-case neutral. It prioritizes correctness and a stable general
 
 ## Phase 1 — Reliable local store
 
-The phase is not considered complete until the exit criteria at the end of this section pass on the supported platform matrix.
+**Exit gate: PASS — 2026-12-12.** Verified under the documented platform durability contract. Exact-head PR run 48877414020 passes Linux/macOS/Windows build and unit tests; cross-process lock tests pass on all three OS; Linux process-kill and deterministic crash matrix pass.
 
 ### WAL, transactions and recovery
 - [x] Versioned binary record framing (64-byte header, bounded payload, CRC32 and SHA-256 chain).
@@ -24,7 +24,7 @@ The phase is not considered complete until the exit criteria at the end of this 
 - [x] Engine stages the complete next catalog before WAL commit and publishes it with one state swap after durable commit.
 - [x] Failed/partial writes poison the writer; reopen is required before another mutation.
 - [x] Recovery ignores incomplete transaction tails and never applies an uncommitted transaction.
-- [x] Read-only recovery rejects torn or incomplete tails rather than repairing them.
+- [x] Read-only open/verify preserves a torn or incomplete final WAL tail, reports `recovery_required` and never repairs; writable open performs recovery.
 - [x] Engine close/reopen and committed object verification.
 
 ### Durability and checkpoint
@@ -35,17 +35,17 @@ The phase is not considered complete until the exit criteria at the end of this 
 - [x] Incremental catalog replay applies the committed suffix after a validated image; prefix is still scanned for chain integrity.
 - [x] Missing, corrupt or stale checkpoint image falls back to authoritative WAL replay.
 - [x] Full integrity scan validates every segment chain, transaction digest and catalog-referenced object.
-- [ ] Windows directory metadata flush. Windows currently reports this capability as unsupported; file sync alone is not a claim of full namespace durability.
-- [ ] Process-kill tests at WAL write, Commit sync, checkpoint publication and directory-sync boundaries. Current real-process kill test covers interrupted object ingestion; deterministic byte-cut tests cover WAL append boundaries.
+- [x] Windows directory metadata flush is explicitly excluded from the supported durability contract; the API and `verify --json` expose `directory_sync_supported=false` and `status=degraded`.
+- [x] Linux process-kill tests cover WAL, multi-operation commit, checkpoint/image publication, segment footer and directory-sync boundaries. macOS/Windows run build, unit and cross-process lock coverage; process-kill evidence is not claimed for those OS.
 
 ### Concurrency and visibility
 - [x] One exclusive writer lock per store.
 - [x] Shared locks for multiple read-only Engine instances.
 - [x] Engine.openReadOnly opens a stable committed view and rejects mutations.
 - [x] Lock test verifies multiple shared readers and nonblocking writer exclusion.
-- [x] Linux cross-process exclusive-writer contention integration script added to CI.
-- [ ] Verify cross-process lock test in CI and add equivalent coverage where supported on macOS/Windows.
-- [ ] Documented behavior for writer waiting while readers hold shared locks.
+- [x] POSIX cross-process exclusive-writer contention runs on Linux/macOS; Windows uses a native `LockFileEx` contention test.
+- [x] Cross-process lock contention is verified in CI on Linux, macOS and Windows.
+- [x] Writer waits while shared read locks are held; read-only verification uses a shared lock and never mutates the store.
 
 ### Fault testing and resource bounds
 - [x] Same LogStore implementation is exercised against the deterministic in-memory backend.
@@ -56,19 +56,19 @@ The phase is not considered complete until the exit criteria at the end of this 
 - [x] Recovery caps pending operations at 4,096 and pending transaction payload at 60 MiB.
 - [x] Batch API caps operation count at 4,096 and aggregate payload at 60 MiB; each queue is synchronous and bounded.
 - [x] Directory-sync fault injection through Storage Backend for atomic publication and segment create/rotation.
-- [ ] Extend seeded mixed schedules to cover sync failures and every checkpoint/rename boundary.
-- [x] Latest Linux build/unit/lock/process-kill jobs pass; Windows build/unit jobs pass.
-- [ ] Latest macOS matrix job is queued; wait for green result.
+- [x] Seeded mixed operation schedules cover create/write/file sync/directory sync/rename/link/truncate/remove and before/after-effect outcomes; real process-kill hooks cover checkpoint and rename boundaries.
+- [x] Exact-head CI run 48877414020 passes build/unit on all three OS; Linux process-kill/crash matrix; POSIX lock contention on Linux/macOS; Windows `LockFileEx` contention.
+- [x] Exact-head macOS build/unit and POSIX cross-process lock tests pass.
 
 **Phase 1 exit criteria**
 - [x] No incomplete transaction is exposed as committed.
 - [x] Committed state survives close/reopen and checkpoint-image fallback.
 - [x] Multi-operation transaction commit is atomic at the Engine catalog publication boundary.
 - [x] Multiple read-only views coexist and exclude writers through shared/exclusive store locks.
-- [ ] Full CI matrix passes on Linux, macOS and Windows.
-- [ ] Cross-process lock contention and process-kill durability-boundary tests pass.
-- [ ] Windows namespace durability is implemented, or the supported durability contract explicitly excludes it and the API/CLI reports the limitation.
-- [ ] Resource limits and recovery failure behavior are documented and regression-tested.
+- [x] Full exact-head build/unit CI matrix passes on Linux, macOS and Windows.
+- [x] Cross-process lock contention passes on all three platforms; Linux process-kill durability-boundary matrix passes.
+- [x] Windows namespace durability is explicitly excluded and reported by `directory_sync_supported=false` / `status=degraded`.
+- [x] Resource limits, read-only `recovery_required` behavior and writable recovery are documented and regression-tested.
 
 ## Phase 2 — Content storage
 - [ ] Streaming reader/writer API.

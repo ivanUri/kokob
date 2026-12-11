@@ -23,6 +23,8 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
         committed_operations: u64 = 0,
         generation: u64 = 0,
         checkpoint_valid: bool = false,
+        invalid_checkpoint_slots: u64 = 0,
+        invalid_checkpoint_slot_mask: u8 = 0,
         checkpoint_sequence: u64 = 0,
         checkpoint_transactions: u64 = 0,
         checkpoint_operations: u64 = 0,
@@ -33,6 +35,8 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
         segment_last_sequence: u64 = 0,
         segment_record_count: u64 = 0,
         read_only: bool = false,
+        needs_recovery: bool = false,
+        incomplete_transactions: u64 = 0,
         reserved_operation_count: usize = 0,
         reserved_payload_bytes: usize = 0,
         appended_payload_bytes: usize = 0,
@@ -148,7 +152,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 const path = try self.segmentPath(number);
                 defer self.allocator.free(path);
                 const bytes = try self.backend.readAll(path) orelse return error.SegmentSequenceGap;
-                const scan = segment.scanBytesFrom(self.allocator, bytes, false, self.next_sequence, self.previous_digest) catch |err| {
+                const scan = segment.scanBytesFrom(self.allocator, bytes, number == count, self.next_sequence, self.previous_digest) catch |err| {
                     self.allocator.free(bytes);
                     return err;
                 };
@@ -168,7 +172,14 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                         else => if (transaction_open) return error.CorruptSegment,
                     }
                 }
-                if (transaction_open) return error.StoreNeedsRecovery;
+                if (transaction_open) {
+                    if (number < count) return error.CorruptSegment;
+                    self.needs_recovery = true;
+                }
+                if (scan.valid_length != scan.bytes.len) {
+                    if (number < count) return error.CorruptSegment;
+                    self.needs_recovery = true;
+                }
                 if (number < count and !scan.sealed) return error.UnsealedNonFinalSegment;
                 self.segment_number = number;
                 self.offset = scan.valid_length;
@@ -192,7 +203,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 const path = try self.segmentPath(number);
                 defer self.allocator.free(path);
                 const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
-                const scan = segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous) catch |err| {
+                const scan = segment.scanBytesFrom(self.allocator, bytes, self.read_only and number == self.segment_number, sequence, previous) catch |err| {
                     self.allocator.free(bytes);
                     return err;
                 };
@@ -232,7 +243,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 const path = try self.segmentPath(number);
                 defer self.allocator.free(path);
                 const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
-                const scan = segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous) catch |err| {
+                const scan = segment.scanBytesFrom(self.allocator, bytes, self.read_only and number == self.segment_number, sequence, previous) catch |err| {
                     self.allocator.free(bytes);
                     return err;
                 };
@@ -266,6 +277,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             const Noop = struct {
                 pub fn apply(_: *@This(), _: [16]u8, _: []const u8) !void {}
             };
+            self.incomplete_transactions = 0;
             var number: u64 = 1;
             var sequence: u64 = 1;
             var previous = segment.zero_digest;
@@ -273,15 +285,17 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 const path = try self.segmentPath(number);
                 defer self.allocator.free(path);
                 const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
-                const scan = segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous) catch |err| {
+                const scan = segment.scanBytesFrom(self.allocator, bytes, self.read_only and number == self.segment_number, sequence, previous) catch |err| {
                     self.allocator.free(bytes);
                     return err;
                 };
                 defer scan.deinit(self.allocator);
+                if (scan.valid_length != scan.bytes.len) self.needs_recovery = true;
                 if (number < self.segment_number and !scan.sealed) return error.UnsealedNonFinalSegment;
                 var context: Noop = .{};
                 const summary = try recovery.recover(self.allocator, &scan, &context, Noop.apply);
-                if (summary.ignored_incomplete_transactions != 0) return error.IncompleteTransaction;
+                self.incomplete_transactions += summary.ignored_incomplete_transactions;
+                if (summary.ignored_incomplete_transactions != 0) self.needs_recovery = true;
                 sequence = scan.next_sequence;
                 previous = scan.last_digest;
             }
@@ -289,14 +303,24 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
 
         fn validateCheckpoint(self: *Self) !void {
             const checkpoint_mod = @import("checkpoint.zig");
+            self.invalid_checkpoint_slots = 0;
+            self.invalid_checkpoint_slot_mask = 0;
             var candidates: [2]?checkpoint_mod.Checkpoint = .{ null, null };
             for ([_]u8{ 0, 1 }) |slot| {
                 const path = try self.allocator.print("{s}/state/checkpoint-{d}.bin", .{ self.root, slot });
                 defer self.allocator.free(path);
                 const bytes = try self.backend.readAll(path) orelse continue;
                 defer self.allocator.free(bytes);
-                const decoded = checkpoint_mod.decode(bytes) catch continue;
-                if (decoded.generation % 2 != slot) continue;
+                const decoded = checkpoint_mod.decode(bytes) catch {
+                    self.invalid_checkpoint_slots += 1;
+                    self.invalid_checkpoint_slot_mask |= if (slot == 0) 1 else 2;
+                    continue;
+                };
+                if (decoded.generation % 2 != slot) {
+                    self.invalid_checkpoint_slots += 1;
+                    self.invalid_checkpoint_slot_mask |= if (slot == 0) 1 else 2;
+                    continue;
+                }
                 candidates[slot] = decoded;
             }
             if (candidates[1] != null and (candidates[0] == null or candidates[1].?.generation > candidates[0].?.generation)) std.mem.swap(?checkpoint_mod.Checkpoint, &candidates[0], &candidates[1]);
@@ -322,7 +346,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                     const path = try self.segmentPath(number);
                     defer self.allocator.free(path);
                     const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
-                    const scan = segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous) catch |err| {
+                    const scan = segment.scanBytesFrom(self.allocator, bytes, self.read_only and number == self.segment_number, sequence, previous) catch |err| {
                         self.allocator.free(bytes);
                         return err;
                     };
@@ -351,6 +375,8 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                     self.generation = cp.generation;
                     return;
                 }
+                self.invalid_checkpoint_slots += 1;
+                self.invalid_checkpoint_slot_mask |= if (cp.generation % 2 == 0) 1 else 2;
             }
         }
 
@@ -369,6 +395,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 self.poisoned = true;
                 return err;
             };
+            @import("crash_hook.zig").hit("segment-footer-written");
             self.offset += encoded.len;
             self.previous_digest = format.frameDigest(encoded[0..format.header_size], &payload);
             self.next_sequence += 1;
@@ -376,6 +403,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 self.poisoned = true;
                 return err;
             };
+            @import("crash_hook.zig").hit("segment-footer-synced");
             errdefer self.poisoned = true;
             const next_path = try self.segmentPath(self.segment_number + 1);
             errdefer self.allocator.free(next_path);

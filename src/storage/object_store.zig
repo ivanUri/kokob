@@ -89,9 +89,9 @@ fn putSource(allocator: Allocator, io: std.Io, root: []const u8, source: Source)
     @import("crash_hook.zig").hit("blob-synced");
     atomic.link(io) catch |err| switch (err) {
         error.PathAlreadyExists => {
-            try verify(allocator, io, root, &digest);
-            const existing = try cwd.openFile(io, target, .{ .mode = .read_write });
+            const existing = try cwd.openFile(io, target, .{ .mode = .read_write, .allow_directory = false, .follow_symlinks = false });
             defer existing.close(io);
+            try verifyFile(io, existing, &digest);
             try existing.sync(io);
         },
         else => return err,
@@ -106,7 +106,7 @@ pub fn exportFile(allocator: Allocator, io: std.Io, root: []const u8, digest: []
     const path = try objectPath(allocator, root, digest);
     defer allocator.free(path);
     const cwd = std.Io.Dir.cwd();
-    const file = try cwd.openFile(io, path, .{});
+    const file = try cwd.openFile(io, path, .{ .allow_directory = false, .follow_symlinks = false });
     defer file.close(io);
     const source: Source = .{ .file = file };
     var atomic = try cwd.createFileAtomic(io, output_path, .{ .replace = true });
@@ -115,19 +115,27 @@ pub fn exportFile(allocator: Allocator, io: std.Io, root: []const u8, digest: []
     if (!std.mem.eql(u8, &actual, digest)) return error.IntegrityCheckFailed;
     try atomic.file.sync(io);
     try atomic.replace(io);
+    durability.syncParentDirectory(allocator, output_path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
 }
 
 pub fn get(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u8) ![]u8 {
     const p = try objectPath(allocator, root, digest);
     defer allocator.free(p);
-    return try std.Io.Dir.cwd().readFileAlloc(io, p, allocator, .limited(max_object_bytes));
+    const file = try std.Io.Dir.cwd().openFile(io, p, .{ .allow_directory = false, .follow_symlinks = false });
+    defer file.close(io);
+    const size = (try file.stat(io)).size;
+    if (size > max_object_bytes) return error.ObjectTooLarge;
+    const bytes = try allocator.alloc(u8, @intCast(size));
+    errdefer allocator.free(bytes);
+    if (try file.readPositionalAll(io, bytes, 0) != bytes.len) return error.UnexpectedEndOfFile;
+    if ((try file.stat(io)).size != size) return error.IntegrityCheckFailed;
+    // Hash the actual returned bytes instead of verifying a prior read.
+    const actual = try transfer(io, .{ .memory = bytes }, size, null);
+    if (!std.mem.eql(u8, &actual, digest)) return error.IntegrityCheckFailed;
+    return bytes;
 }
 
-pub fn verify(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u8) !void {
-    const path = try objectPath(allocator, root, digest);
-    defer allocator.free(path);
-    const file = try std.Io.Dir.cwd().openFile(io, path, .{});
-    defer file.close(io);
+pub fn verifyFile(io: std.Io, file: std.Io.File, digest: []const u8) !void {
     const size = (try file.stat(io)).size;
     if (size > max_object_bytes) return error.ObjectTooLarge;
     var buffer: [64 * 1024]u8 = undefined;
@@ -143,4 +151,12 @@ pub fn verify(allocator: Allocator, io: std.Io, root: []const u8, digest: []cons
     hasher.final(&raw);
     const actual = std.fmt.bytesToHex(raw, .lower);
     if (!std.mem.eql(u8, &actual, digest)) return error.IntegrityCheckFailed;
+}
+
+pub fn verify(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u8) !void {
+    const path = try objectPath(allocator, root, digest);
+    defer allocator.free(path);
+    const file = try std.Io.Dir.cwd().openFile(io, path, .{ .allow_directory = false, .follow_symlinks = false });
+    defer file.close(io);
+    try verifyFile(io, file, digest);
 }

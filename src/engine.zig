@@ -1,5 +1,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const build_options = @import("build_options");
 
 const layout = @import("storage/layout.zig");
 const Catalog = @import("storage/catalog.zig").Catalog;
@@ -8,9 +9,13 @@ const objects = @import("storage/object_store.zig");
 const SnapshotRegistry = @import("storage/snapshot_registry.zig").Registry;
 const key = @import("core/key.zig");
 const backend_mod = @import("storage/backend.zig");
+const durability = @import("storage/durability.zig");
 const log_mod = @import("storage/log_store.zig");
 const checkpoint_image = @import("storage/checkpoint_image.zig");
-const Log = log_mod.LogStore(backend_mod.FileSystem, log_mod.segment_limit);
+// Production stores retain the 64 MiB segment limit. The Linux crash-hook
+// binary uses a small limit to exercise real segment rotation deterministically.
+const engine_segment_limit: usize = if (build_options.crash_hooks) 4096 else log_mod.segment_limit;
+const Log = log_mod.LogStore(backend_mod.FileSystem, engine_segment_limit);
 
 const state_operation: u8 = 1;
 const snapshot_operation: u8 = 2;
@@ -31,6 +36,7 @@ pub const Engine = struct {
     catalog: Catalog,
     registry: SnapshotRegistry,
     read_only: bool = false,
+    checkpoint_image_fallback: bool = false,
 
     pub fn open(allocator: Allocator, io: std.Io, root: []const u8) !Engine {
         return openMode(allocator, io, root, false);
@@ -90,11 +96,20 @@ pub const Engine = struct {
                                     restored_registry = true;
                                 } else |_| {
                                     restored_checkpoint = false;
+                                    self.checkpoint_image_fallback = true;
                                 }
                             }
-                        } else |_| {}
+                        } else |_| {
+                            self.checkpoint_image_fallback = true;
+                        }
+                    } else {
+                        self.checkpoint_image_fallback = true;
                     }
-                } else |_| {}
+                } else |_| {
+                    self.checkpoint_image_fallback = true;
+                }
+            } else {
+                self.checkpoint_image_fallback = true;
             }
         }
         if (restored_checkpoint and restored_registry) {
@@ -270,6 +285,7 @@ pub const Engine = struct {
         defer self.allocator.free(image_path);
         self.log.backend.atomicWrite(image_path, image) catch |err| {
             std.debug.print("kokob: catalog checkpoint image deferred: {s}\n", .{@errorName(err)});
+            return;
         };
         @import("storage/crash_hook.zig").hit("image-published");
     }
@@ -278,6 +294,29 @@ pub const Engine = struct {
         if (self.read_only) return error.ReadOnly;
         if (self.log.poisoned) return error.WriterPoisoned;
         if (mutations.len == 0 or mutations.len > Log.max_batch_operations) return error.InvalidBatchOperationCount;
+        // Enforce the aggregate encoded budget before allocating payload copies
+        // or reading referenced blobs. A large slice may reuse the same input.
+        var total_bytes: usize = 0;
+        for (mutations) |mutation| {
+            const payload_len: usize = switch (mutation) {
+                .replace_state => |data| blk: {
+                    if (data.len > max_state_bytes) return error.StateTooLarge;
+                    break :blk data.len + 1;
+                },
+                .put_reference => |put| blk: {
+                    if (!key.isSafeName(put.key) or put.key.len > 180) return error.InvalidKey;
+                    break :blk 3 + put.key.len + 64;
+                },
+                .snapshot => |snap| blk: {
+                    if (!key.isSafeName(snap.name) or snap.name.len > 180) return error.InvalidSnapshotName;
+                    if (snap.state.len > max_state_bytes) return error.StateTooLarge;
+                    break :blk 3 + snap.name.len + snap.state.len;
+                },
+            };
+            if (payload_len > @import("core/format.zig").max_record_payload - 16) return error.PayloadTooLarge;
+            total_bytes = std.math.add(usize, total_bytes, payload_len) catch return error.TransactionTooLarge;
+            if (total_bytes > Log.max_batch_payload_bytes) return error.TransactionTooLarge;
+        }
         const encoded = try self.allocator.alloc([]u8, mutations.len);
         var initialized: usize = 0;
         defer {
@@ -424,15 +463,96 @@ pub const Engine = struct {
         return checked;
     }
 
+    pub const IntegrityDiagnosticKind = enum { missing_object, corrupt_object, stale_temporary, invalid_checkpoint_slot, unexpected_entry };
+
+    pub const IntegrityDiagnostic = struct {
+        kind: IntegrityDiagnosticKind = .unexpected_entry,
+        path: [256]u8 = @splat(0),
+        path_len: u16 = 0,
+    };
+
+    pub const max_integrity_diagnostics: usize = 128;
     pub const IntegrityReport = struct {
         current_references: usize = 0,
         unique_reachable: usize = 0,
         physical_objects: usize = 0,
         orphan_objects: usize = 0,
         stale_temporary: usize = 0,
+        invalid_checkpoint_slots: u64 = 0,
+        missing_objects: usize = 0,
         corrupt_objects: usize = 0,
+        recovery_required: bool = false,
+        incomplete_transactions: u64 = 0,
         unexpected_entries: usize = 0,
+        checkpoint_image_fallback: bool = false,
+        directory_sync_supported: bool = true,
+        diagnostic_count: usize = 0,
+        diagnostics_truncated: bool = false,
+        diagnostics: [max_integrity_diagnostics]IntegrityDiagnostic = undefined,
     };
+
+    fn addIntegrityDiagnostic(report: *IntegrityReport, kind: IntegrityDiagnosticKind, path: []const u8) void {
+        if (report.diagnostic_count >= report.diagnostics.len) {
+            report.diagnostics_truncated = true;
+            return;
+        }
+        const diagnostic = &report.diagnostics[report.diagnostic_count];
+        diagnostic.kind = kind;
+        const length = @min(path.len, diagnostic.path.len);
+        @memcpy(diagnostic.path[0..length], path[0..length]);
+        diagnostic.path_len = @intCast(length);
+        report.diagnostic_count += 1;
+    }
+
+    fn isAtomicTemporaryName(name: []const u8) bool {
+        if (std.mem.endsWith(u8, name, ".atomic-tmp") or std.mem.indexOf(u8, name, ".atomic-tmp-") != null) return true;
+        // Zig File.Atomic fallback uses a same-directory temporary basename
+        // made from a random u64 rendered as 16 lowercase hexadecimal digits.
+        return name.len == 16 and isHex(name);
+    }
+
+    fn isKnownStateEntry(name: []const u8) bool {
+        return std.mem.eql(u8, name, "writer.lock") or
+            std.mem.eql(u8, name, "working.manifest") or
+            std.mem.eql(u8, name, "checkpoint-0.bin") or
+            std.mem.eql(u8, name, "checkpoint-1.bin") or
+            std.mem.eql(u8, name, "catalog-0.bin") or
+            std.mem.eql(u8, name, "catalog-1.bin");
+    }
+
+    fn scanStateDirectory(self: *Engine, report: *IntegrityReport) !void {
+        const path = try self.allocator.print("{s}/state", .{self.root});
+        defer self.allocator.free(path);
+        var dir = try std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true, .follow_symlinks = false });
+        defer dir.close(self.io);
+        var it = dir.iterate();
+        while (try it.next(self.io)) |entry| {
+            const diagnostic_path = try self.allocator.print("state/{s}", .{entry.name});
+            defer self.allocator.free(diagnostic_path);
+            if (entry.kind == .file and isAtomicTemporaryName(entry.name)) {
+                report.stale_temporary += 1;
+                addIntegrityDiagnostic(report, .stale_temporary, diagnostic_path);
+            } else if (entry.kind != .file or !isKnownStateEntry(entry.name)) {
+                report.unexpected_entries += 1;
+                addIntegrityDiagnostic(report, .unexpected_entry, diagnostic_path);
+            }
+        }
+    }
+
+    fn scanSegmentsDirectory(self: *Engine, report: *IntegrityReport) !void {
+        const path = try self.allocator.print("{s}/segments", .{self.root});
+        defer self.allocator.free(path);
+        var dir = try std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true, .follow_symlinks = false });
+        defer dir.close(self.io);
+        var it = dir.iterate();
+        while (try it.next(self.io)) |entry| {
+            if (entry.kind == .file and std.mem.startsWith(u8, entry.name, "segment-") and std.mem.endsWith(u8, entry.name, ".log")) continue;
+            const diagnostic_path = try self.allocator.print("segments/{s}", .{entry.name});
+            defer self.allocator.free(diagnostic_path);
+            report.unexpected_entries += 1;
+            addIntegrityDiagnostic(report, .unexpected_entry, diagnostic_path);
+        }
+    }
 
     fn markCatalog(self: *Engine, reachable: *std.StringHashMap(void), catalog: *const Catalog) !void {
         var it = catalog.entries.valueIterator();
@@ -453,7 +573,23 @@ pub const Engine = struct {
     }
 
     pub fn verifyInventory(self: *Engine) !IntegrityReport {
-        var report: IntegrityReport = .{ .current_references = try self.verify() };
+        if (self.log.poisoned) return error.WriterPoisoned;
+        // WAL and independent replay remain authoritative. Missing/corrupt
+        // objects are diagnostics and must not abort the rest of the inventory.
+        try self.log.verifyIntegrity();
+        try self.verifyReplayEquivalence();
+
+        var report: IntegrityReport = .{
+            .current_references = self.catalog.entries.count(),
+            .invalid_checkpoint_slots = self.log.invalid_checkpoint_slots,
+            .recovery_required = self.log.needs_recovery,
+            .incomplete_transactions = self.log.incomplete_transactions,
+            .checkpoint_image_fallback = self.checkpoint_image_fallback,
+            .directory_sync_supported = durability.directorySyncSupported(),
+        };
+        if ((self.log.invalid_checkpoint_slot_mask & 1) != 0) addIntegrityDiagnostic(&report, .invalid_checkpoint_slot, "state/checkpoint-0.bin");
+        if ((self.log.invalid_checkpoint_slot_mask & 2) != 0) addIntegrityDiagnostic(&report, .invalid_checkpoint_slot, "state/checkpoint-1.bin");
+
         var reachable = std.StringHashMap(void).init(self.allocator);
         defer {
             var keys = reachable.keyIterator();
@@ -468,35 +604,79 @@ pub const Engine = struct {
             try self.markCatalog(&reachable, &catalog);
         }
         report.unique_reachable = reachable.count();
+
+        try self.scanStateDirectory(&report);
+        try self.scanSegmentsDirectory(&report);
+
+        // Consume reachable digests as canonical regular files are verified.
+        // Memory therefore scales with reachable references (bounded by the
+        // manifest limit), not with every orphan object in the store.
+
         const path = try self.allocator.print("{s}/objects", .{self.root});
         defer self.allocator.free(path);
-        var dir = try std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true });
+        var dir = try std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true, .follow_symlinks = false });
         defer dir.close(self.io);
         var shards = dir.iterate();
         while (try shards.next(self.io)) |shard| {
             if (shard.kind != .directory or shard.name.len != 2 or !isHex(shard.name)) {
+                const diagnostic_path = try self.allocator.print("objects/{s}", .{shard.name});
+                defer self.allocator.free(diagnostic_path);
                 report.unexpected_entries += 1;
+                addIntegrityDiagnostic(&report, .unexpected_entry, diagnostic_path);
                 continue;
             }
-            var sub = try dir.openDir(self.io, shard.name, .{ .iterate = true });
+            var sub = try dir.openDir(self.io, shard.name, .{ .iterate = true, .follow_symlinks = false });
             defer sub.close(self.io);
             var files = sub.iterate();
             while (try files.next(self.io)) |entry| {
-                if (entry.kind == .file and std.mem.endsWith(u8, entry.name, ".atomic-tmp")) {
+                const diagnostic_path = try self.allocator.print("objects/{s}/{s}", .{ shard.name, entry.name });
+                defer self.allocator.free(diagnostic_path);
+                if (entry.kind == .file and isAtomicTemporaryName(entry.name)) {
                     report.stale_temporary += 1;
+                    addIntegrityDiagnostic(&report, .stale_temporary, diagnostic_path);
                     continue;
                 }
                 if (entry.kind != .file or entry.name.len != 64 or !isHex(entry.name) or !std.mem.eql(u8, entry.name[0..2], shard.name)) {
                     report.unexpected_entries += 1;
+                    addIntegrityDiagnostic(&report, .unexpected_entry, diagnostic_path);
                     continue;
                 }
-                objects.verify(self.allocator, self.io, self.root, entry.name) catch |err| switch (err) {
-                    error.IntegrityCheckFailed, error.ObjectTooLarge => { report.corrupt_objects += 1; },
+                // Open relative to the already-open shard and refuse symlink
+                // traversal. This closes the enumerate-then-open TOCTOU window.
+                const file = sub.openFile(self.io, entry.name, .{ .allow_directory = false, .follow_symlinks = false }) catch |err| switch (err) {
+                    error.SymLinkLoop, error.IsDir => {
+                        report.unexpected_entries += 1;
+                        addIntegrityDiagnostic(&report, .unexpected_entry, diagnostic_path);
+                        continue;
+                    },
                     else => return err,
                 };
+                const was_reachable = reachable.fetchRemove(entry.name);
+                if (was_reachable) |found| {
+                    self.allocator.free(found.key);
+                } else {
+                    report.orphan_objects += 1;
+                }
                 report.physical_objects += 1;
-                if (!reachable.contains(entry.name)) report.orphan_objects += 1;
+                const verification = blk: {
+                    defer file.close(self.io);
+                    break :blk objects.verifyFile(self.io, file, entry.name);
+                };
+                verification catch |err| switch (err) {
+                    error.IntegrityCheckFailed, error.ObjectTooLarge => {
+                        report.corrupt_objects += 1;
+                        addIntegrityDiagnostic(&report, .corrupt_object, diagnostic_path);
+                    },
+                    else => return err,
+                };
             }
+        }
+
+        // Any reachable digest left in the set had no canonical regular file.
+        var missing = reachable.keyIterator();
+        while (missing.next()) |digest| {
+            report.missing_objects += 1;
+            addIntegrityDiagnostic(&report, .missing_object, digest.*);
         }
         return report;
     }
@@ -627,7 +807,42 @@ test "corrupt catalog checkpoint image falls back to authoritative WAL replay" {
 
     var recovered = try Engine.open(a, std.testing.io, root);
     defer recovered.deinit();
-    try std.testing.expectEqual(@as(usize, 1), try recovered.verify());
+    const report = try recovered.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 1), report.current_references);
+    try std.testing.expect(report.checkpoint_image_fallback);
+    try std.testing.expectEqual(@as(usize, 0), report.invalid_checkpoint_slots);
+}
+
+test "invalid newest checkpoint slot is reported while older slot replays suffix" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/invalid-checkpoint-slot", .{tmp.sub_path});
+    defer a.free(root);
+    {
+        var writer = try Engine.open(a, std.testing.io, root);
+        const first = try objects.put(a, std.testing.io, root, "first-checkpoint");
+        try writer.transact(&.{.{ .put_reference = .{ .key = "first", .digest = first } }});
+        const second = try objects.put(a, std.testing.io, root, "second-checkpoint");
+        try writer.transact(&.{.{ .put_reference = .{ .key = "second", .digest = second } }});
+        const slot = writer.log.generation % 2;
+        const checkpoint_path = try std.fmt.allocPrint(a, "{s}/state/checkpoint-{d}.bin", .{ root, slot });
+        defer a.free(checkpoint_path);
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, checkpoint_path, a, .limited(1024 * 1024));
+        defer a.free(bytes);
+        try std.testing.expect(bytes.len > 0);
+        bytes[0] ^= 0x80;
+        try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = checkpoint_path, .data = bytes });
+        writer.deinit();
+    }
+
+    var recovered = try Engine.open(a, std.testing.io, root);
+    defer recovered.deinit();
+    const report = try recovered.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 2), report.current_references);
+    try std.testing.expectEqual(@as(u64, 1), report.invalid_checkpoint_slots);
+    try std.testing.expect(!report.checkpoint_image_fallback);
+    try std.testing.expectEqual(@as(usize, 0), report.missing_objects);
 }
 
 test "missing blob reference cannot commit" {
@@ -727,6 +942,266 @@ test "inventory distinguishes snapshot reachability from orphan objects" {
     try std.testing.expectEqual(@as(usize, 1), report.orphan_objects);
 }
 
+test "inventory reports missing snapshot roots and corrupt orphan objects" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/inventory-snapshot-missing", .{tmp.sub_path});
+    defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root);
+    defer engine.deinit();
+
+    const snapshot_digest = try objects.put(a, std.testing.io, root, "snapshot-only-content");
+    const orphan_digest = try objects.put(a, std.testing.io, root, "orphan-corrupt-content");
+    try engine.transact(&.{.{ .put_reference = .{ .key = "snapshot-key", .digest = snapshot_digest } }});
+    try engine.snapshot("saved");
+    try engine.transact(&.{.{ .replace_state = "" }});
+
+    const snapshot_path = try objects.objectPath(a, root, &snapshot_digest);
+    defer a.free(snapshot_path);
+    try std.Io.Dir.cwd().deleteFile(std.testing.io, snapshot_path);
+
+    const orphan_path = try objects.objectPath(a, root, &orphan_digest);
+    defer a.free(orphan_path);
+    const orphan_file = try std.Io.Dir.cwd().openFile(std.testing.io, orphan_path, .{ .mode = .read_write });
+    defer orphan_file.close(std.testing.io);
+    try orphan_file.writePositionalAll(std.testing.io, "X", 0);
+    try orphan_file.sync(std.testing.io);
+
+    const report = try engine.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 0), report.current_references);
+    try std.testing.expectEqual(@as(usize, 1), report.unique_reachable);
+    try std.testing.expectEqual(@as(usize, 1), report.missing_objects);
+    try std.testing.expectEqual(@as(usize, 1), report.orphan_objects);
+    try std.testing.expectEqual(@as(usize, 1), report.corrupt_objects);
+}
+
+test "inventory reports missing and corrupt referenced objects" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/inventory-diagnostics", .{tmp.sub_path});
+    defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root);
+    defer engine.deinit();
+
+    const missing = try objects.put(a, std.testing.io, root, "missing-content");
+    const corrupt = try objects.put(a, std.testing.io, root, "corrupt-content");
+    try engine.transact(&.{
+        .{ .put_reference = .{ .key = "missing", .digest = missing } },
+        .{ .put_reference = .{ .key = "corrupt", .digest = corrupt } },
+    });
+
+    const missing_path = try objects.objectPath(a, root, &missing);
+    defer a.free(missing_path);
+    try std.Io.Dir.cwd().deleteFile(std.testing.io, missing_path);
+
+    const corrupt_path = try objects.objectPath(a, root, &corrupt);
+    defer a.free(corrupt_path);
+    const corrupt_file = try std.Io.Dir.cwd().openFile(std.testing.io, corrupt_path, .{ .mode = .read_write });
+    defer corrupt_file.close(std.testing.io);
+    try corrupt_file.writePositionalAll(std.testing.io, "X", 0);
+    try corrupt_file.sync(std.testing.io);
+
+    const report = try engine.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 2), report.current_references);
+    try std.testing.expectEqual(@as(usize, 2), report.unique_reachable);
+    try std.testing.expectEqual(@as(usize, 1), report.missing_objects);
+    try std.testing.expectEqual(@as(usize, 1), report.corrupt_objects);
+    try std.testing.expectEqual(@as(usize, 2), report.diagnostic_count);
+    var saw_missing = false;
+    var saw_corrupt = false;
+    for (report.diagnostics[0..report.diagnostic_count]) |diagnostic| {
+        if (diagnostic.kind == .missing_object) saw_missing = true;
+        if (diagnostic.kind == .corrupt_object) saw_corrupt = true;
+    }
+    try std.testing.expect(saw_missing);
+    try std.testing.expect(saw_corrupt);
+}
+
+test "inventory reports invalid checkpoint slots after WAL fallback" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/invalid-checkpoint-slots", .{tmp.sub_path});
+    defer a.free(root);
+
+    var writer = try Engine.open(a, std.testing.io, root);
+    const digest = try objects.put(a, std.testing.io, root, "checkpoint fallback payload");
+    try writer.transact(&.{.{ .put_reference = .{ .key = "sample", .digest = digest } }});
+    try writer.log.checkpoint();
+    try writer.log.checkpoint();
+    writer.deinit();
+
+    for (0..2) |slot| {
+        const checkpoint_path = try std.fmt.allocPrint(a, "{s}/state/checkpoint-{d}.bin", .{ root, slot });
+        defer a.free(checkpoint_path);
+        try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = checkpoint_path, .data = "invalid-checkpoint" });
+    }
+
+    var reader = try Engine.openReadOnly(a, std.testing.io, root);
+    defer reader.deinit();
+    try std.testing.expect(!reader.log.checkpoint_valid);
+    const report = try reader.verifyInventory();
+    try std.testing.expectEqual(@as(u64, 2), report.invalid_checkpoint_slots);
+    try std.testing.expect(!report.recovery_required);
+    var invalid_slots: usize = 0;
+    for (report.diagnostics[0..report.diagnostic_count]) |diagnostic| {
+        if (diagnostic.kind == .invalid_checkpoint_slot) invalid_slots += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 2), invalid_slots);
+    try std.testing.expectEqual(digest, reader.catalog.find("sample").?);
+}
+
+test "inventory reports malformed object shards and filenames" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/invalid-object-namespace", .{tmp.sub_path});
+    defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root);
+    defer engine.deinit();
+    const digest = try objects.put(a, std.testing.io, root, "valid-object");
+    try engine.transact(&.{.{ .put_reference = .{ .key = "valid", .digest = digest } }});
+
+    const malformed_shard = try std.fmt.allocPrint(a, "{s}/objects/not-a-shard", .{root});
+    defer a.free(malformed_shard);
+    try std.Io.Dir.cwd().createDirPath(std.testing.io, malformed_shard);
+    const malformed_file = try std.fmt.allocPrint(a, "{s}/objects/{s}/not-a-digest", .{ root, digest[0..2] });
+    defer a.free(malformed_file);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = malformed_file, .data = "unexpected" });
+
+    const report = try engine.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 1), report.unique_reachable);
+    try std.testing.expectEqual(@as(usize, 1), report.physical_objects);
+    try std.testing.expectEqual(@as(usize, 2), report.unexpected_entries);
+    try std.testing.expectEqual(@as(usize, 0), report.missing_objects);
+    try std.testing.expectEqual(@as(usize, 0), report.corrupt_objects);
+}
+
+test "inventory rejects symlink object entries without following them" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/inventory-symlink", .{tmp.sub_path});
+    defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root);
+    defer engine.deinit();
+
+    const digest = try objects.put(a, std.testing.io, root, "expected-object");
+    try engine.transact(&.{.{ .put_reference = .{ .key = "linked", .digest = digest } }});
+    const object_path = try objects.objectPath(a, root, &digest);
+    defer a.free(object_path);
+    try std.Io.Dir.cwd().deleteFile(std.testing.io, object_path);
+
+    const outside_path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/outside-object", .{tmp.sub_path});
+    defer a.free(outside_path);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = outside_path, .data = "expected-object" });
+    try std.Io.Dir.cwd().symLink(std.testing.io, outside_path, object_path, .{});
+    try std.testing.expectError(error.SymLinkLoop, objects.verify(a, std.testing.io, root, &digest));
+    try std.testing.expectError(error.SymLinkLoop, objects.get(a, std.testing.io, root, &digest));
+    const export_path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/symlink-export", .{tmp.sub_path});
+    defer a.free(export_path);
+    try std.testing.expectError(error.SymLinkLoop, objects.exportFile(a, std.testing.io, root, &digest, export_path));
+
+    const report = try engine.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 1), report.missing_objects);
+    try std.testing.expectEqual(@as(usize, 1), report.unexpected_entries);
+    try std.testing.expectEqual(@as(usize, 0), report.corrupt_objects);
+}
+
+test "inventory recognizes Zig atomic temporary basenames" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/inventory-temporary", .{tmp.sub_path});
+    defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root);
+    defer engine.deinit();
+
+    const shard = try std.fmt.allocPrint(a, "{s}/objects/ab", .{root});
+    defer a.free(shard);
+    try std.Io.Dir.cwd().createDirPath(std.testing.io, shard);
+    const temporary = try std.fmt.allocPrint(a, "{s}/0123456789abcdef", .{shard});
+    defer a.free(temporary);
+    const file = try std.Io.Dir.cwd().createFile(std.testing.io, temporary, .{});
+    file.close(std.testing.io);
+
+    const report = try engine.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 1), report.stale_temporary);
+    try std.testing.expectEqual(@as(usize, 0), report.unexpected_entries);
+}
+
+test "read-only inventory reports incomplete final transaction without repairing it" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/readonly-incomplete", .{tmp.sub_path});
+    defer a.free(root);
+
+    var writer = try Engine.open(a, std.testing.io, root);
+    const digest = try objects.put(a, std.testing.io, root, "baseline");
+    try writer.transact(&.{.{ .put_reference = .{ .key = "baseline", .digest = digest } }});
+    const transaction_id: [16]u8 = @splat(7);
+    try writer.log.beginReservedBatch(transaction_id, 1, "partial".len);
+    try writer.log.operation("partial");
+    const wal_path = try a.dupe(u8, writer.log.current_path);
+    defer a.free(wal_path);
+    writer.deinit();
+
+    const before = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, wal_path, a, .limited(1024 * 1024));
+    defer a.free(before);
+    var reader = try Engine.openReadOnly(a, std.testing.io, root);
+    const report = try reader.verifyInventory();
+    try std.testing.expect(report.recovery_required);
+    try std.testing.expectEqual(@as(u64, 1), report.incomplete_transactions);
+    reader.deinit();
+
+    const after = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, wal_path, a, .limited(1024 * 1024));
+    defer a.free(after);
+    try std.testing.expectEqualSlices(u8, before, after);
+
+    var recovered = try Engine.open(a, std.testing.io, root);
+    defer recovered.deinit();
+    const healthy = try recovered.verifyInventory();
+    try std.testing.expect(!healthy.recovery_required);
+    try std.testing.expectEqual(@as(u64, 0), healthy.incomplete_transactions);
+}
+
+test "read-only inventory reports torn final frame without modifying the WAL" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/readonly-torn-tail", .{tmp.sub_path});
+    defer a.free(root);
+
+    var writer = try Engine.open(a, std.testing.io, root);
+    const digest = try objects.put(a, std.testing.io, root, "baseline");
+    try writer.transact(&.{.{ .put_reference = .{ .key = "baseline", .digest = digest } }});
+    try writer.log.backend.writeAt(writer.log.current_path, @intCast(writer.log.offset), "torn");
+    const wal_path = try a.dupe(u8, writer.log.current_path);
+    defer a.free(wal_path);
+    writer.deinit();
+
+    const before = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, wal_path, a, .limited(1024 * 1024));
+    defer a.free(before);
+    var reader = try Engine.openReadOnly(a, std.testing.io, root);
+    const report = try reader.verifyInventory();
+    try std.testing.expect(report.recovery_required);
+    try std.testing.expectEqual(@as(u64, 0), report.incomplete_transactions);
+    reader.deinit();
+
+    const after = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, wal_path, a, .limited(1024 * 1024));
+    defer a.free(after);
+    try std.testing.expectEqualSlices(u8, before, after);
+
+    var recovered = try Engine.open(a, std.testing.io, root);
+    defer recovered.deinit();
+    const healthy = try recovered.verifyInventory();
+    try std.testing.expect(!healthy.recovery_required);
+}
+
 test "verifier detects catalog divergence from authoritative WAL" {
     const a = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -739,4 +1214,36 @@ test "verifier detects catalog divergence from authoritative WAL" {
     try engine.transact(&.{.{ .put_reference = .{ .key = "a", .digest = digest } }});
     try engine.catalog.put("unexpected", &digest);
     try std.testing.expectError(error.CatalogReplayMismatch, engine.verify());
+}
+
+
+test "integrity report exposes platform directory namespace durability" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/directory-sync-capability", .{tmp.sub_path});
+    defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root);
+    defer engine.deinit();
+    const report = try engine.verifyInventory();
+    try std.testing.expectEqual(durability.directorySyncSupported(), report.directory_sync_supported);
+}
+
+
+test "oversized aggregate mutation input is rejected before payload copies or WAL writes" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/aggregate-budget", .{tmp.sub_path});
+    defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root);
+    defer engine.deinit();
+    const shared = try a.alloc(u8, 1024 * 1024);
+    defer a.free(shared);
+    @memset(shared, 0);
+    const mutations: [64]Mutation = @splat(.{ .replace_state = shared });
+    const before = engine.log.committed_transactions;
+    try std.testing.expectError(error.TransactionTooLarge, engine.transact(&mutations));
+    try std.testing.expectEqual(before, engine.log.committed_transactions);
+    try std.testing.expect(!engine.log.poisoned);
 }

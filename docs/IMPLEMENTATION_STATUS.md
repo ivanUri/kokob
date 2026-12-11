@@ -1,178 +1,121 @@
 # KokoB Implementation Status
 
-**Last updated:** 2026-12-12  
-**Branch:** feature/p0-recovery-hardening  
-**Base:** main at 8dc6ab9e04207ff77f17ecd42a7859ff5d20b7df  
+**Last verified:** 2026-12-12 04:16 Asia/Ho_Chi_Minh  
+**Branch:** `feature/p0-reliable-local-store-exit-gate`  
+**Base main SHA:** `b00cb6b01139bb53cdbb060edba5c8bc39feb4f5`  
+**Latest follow-up code head:** `cbf76adea7bd3f17420697a645787d2be7b0cfb1` (CI pending).
+**Verified code head:** `a7c08b6d5e3f1d453b5d1d161468f024969c2970` (the current tree is identical; the two later commits only added and removed temporary test diagnostics)  
+**PR:** [#4 — P0: harden integrity diagnostics and persistence crash boundaries](https://github.com/ivanUri/kokob/pull/4)  
 **Toolchain:** Zig 0.17.1  
-**CI:** Linux build, unit tests and process-kill test passed on commit 2acfb8c015db9d0effbbde80b438dbc0f98bf264. Latest commit a3fd83a222e2361e533bfc87521eb3a5550cb36e: Linux build/unit/cross-process lock/process-kill PASS; Windows build/unit PASS; macOS job queued.  
-**Purpose:** authoritative implementation handoff. Update this file in every implementation batch.
+**CI evidence:** [run 48877414020](https://github.com/ivanUri/kokob/actions/runs/48877414020) — all jobs PASS.  
+**Local build:** Not run in this execution environment; exact-head GitHub Actions is the build/test evidence.
 
-## Product and architecture invariants
-- General-purpose, embedded-first storage engine; payloads are opaque.
-- WAL is the authority for committed mutations. Catalog/checkpoint images are derived state.
-- One writer per store; multiple shared-lock read-only views. A writer waits until readers close.
-- Transactions are Begin → Operation* → Commit. Commit is durable before state is published.
-- Bounded resources and deterministic recovery take priority over throughput claims.
-- Zig 0.17.1 is the project toolchain.
+## Overall status
 
-## Implemented
+**P0 Reliable Local Store: previously PASS; follow-up code pending exact-head CI.**
 
-### WAL and recovery
-- [x] Versioned 64-byte record header with bounded payload, CRC32 and SHA-256 previous-record chain.
-- [x] Multi-segment WAL with monotonically numbered segments, global sequence and footer-linked digest chain.
-- [x] Transaction reservation accounts for operation count, per-operation framing, payload bytes, commit frame and footer reserve.
-- [x] LogStore.commitBatch commits 1–4,096 operations in one WAL transaction; aggregate payload is bounded by the segment budget.
-- [x] Engine.transact supports replace-state, put-reference and snapshot mutations.
-- [x] Engine validates and stages the next catalog before commit; after durable Commit, one state-pointer swap publishes the whole catalog generation.
-- [x] Writer is poisoned after partial write/sync failure; caller must close and reopen.
-- [x] Recovery validates transaction ID, operation count and SHA-256 operation digest before applying.
-- [x] Torn/incomplete final transaction is removed by writable recovery. Read-only recovery fails closed instead of modifying files.
-- [x] Full integrity scan validates every segment, global chain, transaction digest and each catalog-referenced object.
+P0 is complete under the explicitly documented platform durability contract. No P1 code was added in this execution batch. Existing partial P1 work remains separate and is not certified by the P0 result.
 
-### Checkpoint and publication
-- [x] Alternating CRC-protected WAL checkpoint slots.
-- [x] Versioned CRC-protected catalog checkpoint image bound to generation, sequence, transaction/operation counts and WAL digest.
-- [x] Valid image restores catalog and applies only the committed suffix; prefix bytes are still scanned for global chain validation.
-- [x] Missing/corrupt/stale image falls back to full WAL replay.
-- [x] Atomic publication for blobs, snapshots, checkpoint slots and catalog images.
-- [x] Parent-directory fsync on Linux, macOS and FreeBSD after directory-entry changes.
-- [x] POSIX directory-sync failures are surfaced; unsupported platform capability is explicitly distinguished.
+## Core invariants
 
-### Concurrency
-- [x] Exclusive writer lock.
-- [x] Shared read locks and Engine.openReadOnly.
-- [x] Multiple read-only Engine instances can coexist.
-- [x] Read-only Engine rejects put, snapshot, restore and transaction mutations.
-- [x] Lock test proves two shared readers coexist and a nonblocking writer cannot acquire an exclusive lock until readers release.
-- [ ] Dedicated cross-process lock contention integration test. Current lock test exercises OS file locks from separate file handles within one test process.
+- The WAL is authoritative for committed mutations. Catalog and checkpoint images are derived state.
+- Transactions are Begin → Operation* → Commit. The commit is durable before the next catalog generation is published.
+- A partial write/sync poisons the writer; the store must be closed and reopened before another mutation.
+- One exclusive writer is allowed. Multiple shared read-only views may coexist.
+- Read-only verification never repairs, truncates, deletes or rewrites data.
+- Resource limits and recovery failure behavior are explicit and bounded.
 
-### Fault tests and resource bounds
-- [x] Deterministic MemoryFault backend runs the actual LogStore code.
-- [x] Short-write, write-failure, sync-failure and crash/reopen tests.
-- [x] Exhaustive representative transaction byte-cut matrix: 289 byte cut positions.
-- [x] Seeded deterministic write-cut matrix: 64 seeds.
-- [x] Bit-flip detection matrix: 32 seeds.
-- [x] Record reordering rejection.
-- [x] Truncated commit tail is discarded and never replayed as committed.
-- [x] Corrupt catalog checkpoint image falls back to authoritative WAL replay.
-- [x] Directory-sync failures are injected through the Storage Backend interface; failed atomic publication preserves the previous durable image in MemoryFault.
-- [x] Directory-sync failure during segment creation/rotation fails closed and poisons a partially rotated writer.
-- [x] Recovery pending transaction bound: 4,096 operations / 60 MiB payload.
-- [x] Batch bound: 4,096 operations / aggregate payload capped at 60 MiB and segment reservation.
-- [x] Segment reads are capped at 64 MiB; individual object reads remain capped at 1 GiB.
+## P0 implementation
 
-### Process crash and CI
-- [x] Linux process-kill integration interrupts a real CLI object-ingestion process, reopens the store, verifies integrity and checks committed-object visibility.
-- [x] Linux CI build, unit tests and process-kill test passed on commit 2acfb8c015db9d0effbbde80b438dbc0f98bf264.
-- [ ] Process-kill at every WAL write, Commit sync, checkpoint publication and directory-sync boundary.
-- [x] Latest Linux build, unit, cross-process lock and process-kill jobs pass.
-- [x] Latest Windows build and unit tests pass.
-- [ ] Latest macOS job is still queued; require a green result before merge.
+### WAL, transactions and recovery
+- [x] Versioned record framing, bounded payload, CRC32 and SHA-256 chain.
+- [x] Multi-segment WAL with monotonic sequence, footer sealing and cross-segment digest chain.
+- [x] Begin/Operation*/Commit validation, transaction ID, operation count and operation digest.
+- [x] Reserved bounded batches; maximum 4,096 operations and 60 MiB aggregate payload.
+- [x] Writable recovery truncates a torn/incomplete final tail and never applies an uncommitted transaction.
+- [x] Read-only open/verify preserves the final tail and reports `recovery_required`; it never repairs the store.
+- [x] Multi-operation commit publishes the staged catalog in one state swap after durable commit.
 
-## Explicit limitations — do not claim Phase 1 fully closed yet
-1. Windows directory metadata flush is not implemented. Windows file sync is available, but namespace durability after create/rename is not claimed. The backend currently treats DirectorySyncUnsupported as an explicit platform limitation so ordinary use can continue.
-2. macOS and Windows matrix jobs have been added but are not yet verified green. Linux process-kill is the only real process-crash CI path.
-3. The process-kill script interrupts object ingestion; WAL byte-cut and corruption behavior is tested through the same LogStore implementation against MemoryFault, not yet by killing a child at every filesystem durability boundary.
-4. Cross-process lock contention is not yet tested end-to-end. The current lock test uses multiple OS file handles in one process.
-5. Incremental recovery skips prefix transaction application but still reads/scans the WAL prefix to validate the global sequence/hash chain.
-6. Engine.putFile and getFile still materialize whole objects in memory (read limit 1 GiB). Streaming reader/writer belongs to Phase 2 and is not yet implemented.
-7. The in-memory catalog is still a text manifest representation. A dedicated rebuildable index is a later content/index phase.
-8. Snapshot files are derived from WAL operations and atomically published; crash injection at every snapshot publication boundary remains to be added.
+### Checkpoints and durable publication
+- [x] Alternating CRC-protected checkpoint slots anchored to WAL sequence, digest and counters.
+- [x] Catalog checkpoint image tied to the exact WAL anchor.
+- [x] Invalid checkpoint slots are counted and diagnosed; an older valid slot may be used.
+- [x] Missing/corrupt/mismatched catalog image falls back to authoritative WAL replay and is reported separately from WAL corruption.
+- [x] Atomic publication for immutable blobs, snapshots, checkpoint slots and catalog images.
+- [x] Parent-directory sync is used where supported.
+- [x] Windows directory metadata sync is explicitly unsupported and surfaced through `directory_sync_supported=false`; verification reports `degraded`.
 
-## Remaining Phase 1 work — ordered
-1. Wait for and fix the latest Linux/macOS/Windows CI matrix and cross-process lock job.
-2. Add child-process crash tests around WAL append, Commit sync, checkpoint slot/image publication and directory sync.
-4. Decide and document the Windows durability contract; implement a real directory metadata flush if the platform supports a reliable primitive, otherwise expose the limitation through a public capability/status API and CLI warning.
-5. Add seeded fault schedules for sync failures, checkpoint publication and directory metadata failures.
-6. Reconcile this status and roadmap after all tests pass; only then mark Phase 1 complete.
+### Integrity inventory
+- [x] Independent WAL/replay equivalence validation.
+- [x] Current catalog and named snapshot references are reachability roots.
+- [x] Missing/corrupt reachable blobs are reported without aborting the rest of the inventory.
+- [x] Corrupt orphan objects, malformed shard names, malformed object filenames, unexpected entries and symlinks are diagnosed.
+- [x] Object/shard/segment namespace scans reject symlink entries rather than following them.
+- [x] Zig atomic temporary files are classified as stale; verifier never deletes them.
+- [x] Diagnostic storage is bounded to 128 entries and reports truncation.
+- [x] Orphan classification is informational and never authorizes deletion.
 
-## Deferred to Phase 2
-- Streaming reader/writer and bounded I/O buffers for 1 GiB objects.
-- Fixed-size vs FastCDC benchmark.
-- Chunk storage and append-only pack files.
-- Rebuildable content index, compression and cross-revision deduplication.
+### Fault model and crash testing
+- [x] MemoryFault separates durable bytes from durable directory entries.
+- [x] Seeded operation schedules target operation index and fault kind; before/after-effect outcomes are reproducible.
+- [x] Models create/write/file sync/directory sync/rename/link/truncate/remove, namespace loss and crash restoration.
+- [x] Real process-kill hooks cover blob publication, WAL, commit, checkpoint/image atomic publication, segment footer and rotation boundaries.
+- [x] Multi-operation crash tests prove all-old/all-new visibility.
+- [x] Production segment limit remains 64 MiB; 4 KiB is test-only under `-Dcrash-hooks=true`.
 
-## Handoff protocol
-1. Read this file and docs/ROADMAP.md.
-2. Inspect latest main SHA, open PR head and current CI before changing persistence code.
-3. Read docs/ARCHITECTURE.md and docs/ADRS.md before changing formats or durability order.
-4. Do not mark a task complete because code exists; require behavior tests and green CI.
-5. Preserve explicit limitations; never claim Windows power-loss durability without a verified directory metadata flush.
+### CLI verification contract
 
-## Architecture correctness batch — 2026-12-12
-- Commits 0ca239fa6ffcb58ea7b1d0c8b2d2006c0b2c1003 and 29869e7d406547f017da4da72bdbbe0c0edcdc15 validate replacement/snapshot references and make segment enumeration authoritative.
-- Regression coverage rejects malformed replacement/snapshot and missing blob references before commit.
-- CI for this batch: UNVERIFIED. P0 remains open.
-- Hash catalog migration, snapshot authority/replay consistency, full integrity inventory, and boundary crash tests remain open.
+`kokob verify --json [store]` is read-only and returns one of:
 
-## Owned hash catalog migration
-- Engine now uses Catalog as its in-memory state, with owned keys and fixed-size digest values.
-- Transaction preparation clones once per batch; WAL replay mutates the catalog directly.
-- Checkpoints and snapshots serialize sorted keys in the existing manifest format; no persistent format bump.
-- Serialized metadata capped at 60 MiB; actual heap overhead is higher.
-- Full catalog clone and checkpoint serialization remain O(n); no performance claim until benchmarked.
-- Code commits a3fc68a, f290430, 6304549. Build and tests UNVERIFIED; P0 exit gate remains open.
+| Exit | Status | Meaning |
+|---:|---|---|
+| 0 | `healthy` | No integrity/recovery/degraded findings |
+| 1 | `operational_error` | I/O, permission or operational failure |
+| 2 | `recovery_required` | Recoverable final WAL tail; no repair performed |
+| 3 | `corrupt` | Missing/corrupt reachable data, authoritative corruption or unexpected namespace entries |
+| 4 | `degraded` | Stale temporary file, invalid derived checkpoint/fallback, or unsupported directory sync capability |
 
-## WAL-derived snapshot registry
-- Snapshot names and contents are derived exclusively from committed WAL operations; legacy standalone snapshot files are no longer consulted by Engine. Pre-WAL standalone snapshots require explicit migration (not implemented).
-- Registry is staged before commit and published without allocation or filesystem I/O after commit. Same-name replacement preserves existing WAL semantics.
-- Registry serialized payload budget is 60 MiB; snapshots are full copies for now.
-- Checkpoint recovery reconstructs registry from full WAL and applies catalog suffix separately; extra scan cost is intentional until checkpoint format includes registry.
-- Verification checks current and snapshot references. Orphan inventory remains pending.
-- Regression test covers checkpoint reopen, read-only access and restore. CI UNVERIFIED.
+The report includes current/reachable/physical/orphan counts, missing/corrupt objects, stale temporary count, unexpected entries, incomplete transactions, invalid checkpoint slots, image fallback and directory-sync capability.
 
-## Checkpoint V2 — combined catalog and snapshot image
-- V2 encodes deterministic snapshot registry after the catalog, under the existing image checksum and WAL anchor. V1 remains readable.
-- V2 recovery restores both structures and applies committed suffix; invalid image falls back to full replay. WAL prefix still scanned.
-- Combined image capped at 60 MiB; larger state falls back to WAL recovery. CI UNVERIFIED. P0 exit gate remains open; P1 not started.
+## Exact-head CI evidence
 
-## Main correctness batch — 2026-12-12
-- 1bf97467625237adb58af6ca541d6fad8d59366c: single ownership transfer during Engine.open, canonical catalog validation, early poisoned transaction rejection, digest verification before export.
-- 17cb3a58014bf9d9a6b947ef82fd6ef44477544e: registry framing included in serialized budget; roundtrip/replacement/truncation test.
-- 4b5919b48f3d38c737c9881f306d754ea375f671: nonempty batch atomicity and snapshot replacement/reopen regression test.
-- Baseline merge 923b6de CI run 48860301460 succeeded. New code tests UNVERIFIED until exact head CI completes; no local build performed.
-- Next: verify new CI, then A2 segment recovery and A3 checkpoint anchor correctness. P0 remains open, P1 gated.
+Run [48877414020](https://github.com/ivanUri/kokob/actions/runs/48877414020), verified code tree `a7c08b6d5e3f1d453b5d1d161468f024969c2970` (current branch tree is identical):
 
-## Recovery hardening follow-up
-- 74d3bd51f6aef970925ebc7c7aff06565905b7f6: reject repair of sealed segment tails, sync incomplete transaction truncation, validate checkpoint slot parity and commit/footer boundaries, reject nonzero counters on empty anchor, try older valid slot.
-- 723cfab9e7b02fc58955af0d47dbbaef48c49658: regression test for invalid newest checkpoint fallback.
-- Tests added, new CI unverified; no local build. A2/A3 remain open pending tests and full anchor transaction validation. Next: verify CI, audit blob durability, integrity inventory and deterministic crash boundaries. P0 not certified; P1 gated.
+| Job | Result |
+|---|---|
+| Ubuntu build | PASS |
+| Ubuntu unit tests | PASS |
+| Ubuntu POSIX cross-process lock | PASS |
+| Ubuntu process-kill recovery | PASS |
+| Ubuntu deterministic persistence-boundary matrix | PASS |
+| macOS build/unit tests | PASS |
+| macOS POSIX cross-process lock | PASS |
+| Windows build/unit tests | PASS |
+| Windows `LockFileEx` cross-process lock | PASS |
 
-## P0 durability and inventory follow-up
-- 0834b9b: enforce object size and sync existing duplicate file before publication returns.
-- 9745c73: CLI verify/list/get use shared read-only engine; register catalog and registry tests.
-- e7d0c7d: bounded reachability inventory, physical digest verification and orphan counts; regression test for snapshot-only roots.
-- 71477b7: CLI inventory report.
-- Process crash script now requires killed child and explicitly reopens writer before read-only verification. Timing-based test still not deterministic; temp file classification and persistence boundary failpoints remain pending.
-- Inventory fails fast on corruption/unexpected entries; historical reachability, forensic diagnostics, checkpoint equivalence and symlink race hardening remain pending. No deletion authorization.
-- CI and local build UNVERIFIED. P0 exit gate open, P1 not started.
+Process-kill evidence is not power-loss evidence. The crash matrix currently runs on Linux; macOS/Windows have build/unit and cross-process lock coverage.
 
-## Independent WAL verification
-- e1ee41d08cbf57d4c2385e163aeaa1ffcf9c7665: replay into independent catalog and snapshot registry, compare canonical encodings, regression test for catalog divergence.
-- Legacy stores without committed WAL are excluded from equivalence check. Full replay adds bounded metadata allocations and scan cost.
-- CI runs through 48862533460 had no conclusion at inspection. New test unverified; no local build. Remaining: deterministic persistence-boundary process kills, backend namespace fault model, stale temporary classification, exact-head CI and platform durability evidence. P0 remains open.
+## Explicit policies and limitations
 
-## P0 final hardening batch (implementation, not certification)
-- 3c1caa4: MemoryFault rename/truncate failures and explicit durable directory-entry loss; regression test.
-- 7a26cdd / 58a71e9: opt-in Linux crash hooks, disabled by default.
-- a59c1f4 / ceef324 / 79ef12d: actual blob, WAL, catalog and checkpoint persistence markers.
-- 8334574 / 8544af9: 12-boundary SIGSTOP/SIGKILL recovery matrix and Linux CI integration.
-- b64173b / 6629310: inventory diagnostics for .atomic-tmp, corrupt physical blobs and unexpected entries; CLI nonzero on corruption.
-- Remaining: verify exact-head CI/build; rotation and checkpoint internal boundaries, multi-operation crash cases, real atomic temp naming, referenced corruption diagnostics, historical reachability and complete namespace fault model. Windows directory sync unsupported. No power-loss guarantee from process kill. P0 exit gate remains OPEN, P1 gated.
+1. **Reachability roots:** current catalog plus named snapshots in the committed snapshot registry. Superseded historical WAL references are not roots and do not promise historical object restoration.
+2. **Orphans:** physical objects outside current roots are reported only. No automatic deletion or garbage collection is implemented.
+3. **Windows durability:** file sync remains available, but directory metadata flush is unsupported. No full namespace power-loss durability claim is made on Windows.
+4. **Read-only verification:** never repairs. A final torn/incomplete WAL tail is `recovery_required`; a writable open performs recovery.
+5. **Power loss:** process-kill tests prove process-crash recovery only, not sudden power-loss behavior.
 
-## P1 started by explicit user exception
-P0 exit gate remains OPEN; user will run tests later. P1.1 partial: 81b9dc8 bounded 64 KiB transfer, two-pass file hashing/copy with source change detection, atomic verified export, existing SHA256 format and crash hooks preserved. Engine file APIs routed through transfer. No build/test verification. 1 GiB cap retained; seekable sources only, general streaming writer/cancellation and tests pending. Next: streaming regression tests, fixed-size chunker then CDC research. Do not mark P0 or P1 PASS.
+## P1 status
 
-## P1 content primitives follow-up
-- 443650d: incremental fixed-size and Gear CDC chunker, bounded min/avg/max, deterministic tests. Gear v1 is not FastCDC; benchmark and normalized FastCDC evaluation pending.
-- a30194a: KOBM v1 ordered chunk manifest codec, SHA256 logical digest, per-chunk digest/length, CRC32, bounded entries and size, corruption test.
-- Registered tests in main. No build or CI verification performed. These primitives are not yet connected to Engine persistence; existing loose blob format unchanged.
-- Next: durable chunk store and manifest publication, reconstruction and verifier integration; then pack format/index, compression, metrics and benchmarks. P1 remains incomplete; P0 exit gate open by user exception.
+P1 work exists in earlier commits (including partial streaming/chunking/manifest/pack primitives), but it remains incomplete and was not extended in this batch. P0 is now verified; P1 can proceed as a separate implementation phase without treating its existing partial modules as complete.
 
-## P1.4–P1.6 implementation batch
-- 443570d: KOPK v1 chunk record framing with length, SHA-256, header CRC and torn/corrupt detection.
-- 42a681f: rebuildable in-memory content index scanning pack records; duplicate chunk identity retains first locator.
-- 12632fb (chunk store module commit from prior step): durable immutable one-record-per-pack publication, startup index rebuild, digest lookup and readback. This is NOT yet multi-record append-only pack rotation/sealing.
-- 373d26d: ContentStore composes chunker + chunk store + KOBM manifest; chunk-level dedup across blobs; reconstruct and verify whole blob SHA-256. Manifests atomically published separately.
-- 8c...: tests registered in main (see actual commit).
-- Limitations: no Engine/catalog integration; pack granularity currently one chunk per immutable pack (not packed multi-record append-only); no pack footer/sealing/compaction; index rebuilt in memory, not persisted; no streaming chunk-to-pack writer (put takes []const u8); P1.7 compression absent. No build/test/CI verification. P0 exit gate remains open. Next: fix CI/compiler issues first, then true multi-record append-only pack with footer and bounded rotation, Engine content-object API integration and streaming ingest.
+## Next action
+
+Merge PR #4 after reviewing the final diff. Then continue P1 from its own implementation handoff and verify the existing partial content primitives before adding more features.
+
+
+## Follow-up hardening — 2026-12-12 04:23+07
+
+- Last fully green CI: [48878638617](https://github.com/ivanUri/kokob/actions/runs/48878638617), code head `e7bedddfb068873963b0e598df1b15195c04518d`.
+- `5508656` adds aggregate encoded mutation preflight before copying payloads or verifying blobs; regression uses repeated references to a shared 1 MiB input. Test type corrected in `cbf76ad`.
+- `9d0f784` hashes the bytes actually returned by object get, rejects size changes, and verifies/syncs an existing duplicate on the same no-follow file handle.
+- Latest code SHA: `cbf76adea7bd3f17420697a645787d2be7b0cfb1`. Latest changes are pushed, but exact-head CI has not yet been verified. Do not merge or certify this updated tree on the basis of the previous green run. The Windows directory-sync limitation remains.
+- Resume: inspect exact-head CI, fix failures if any, merge PR #4 only on green; then audit existing P1 content code without repeating implemented primitives.

@@ -4,7 +4,7 @@ Date: 2026-12-12
 Baseline merge: 923b6de7dfaa537f09a76969762fcb3707662515
 Repository: https://github.com/ivanUri/kokob
 Toolchain: Zig 0.17.1 (verify build.zig.zon and CI before work).
-Status: P0 OPEN; P1 NOT STARTED. Latest CI queued at handoff. Merge is not a release or durability certification.
+Status: P0 previously passed; follow-up hardening pending exact-head CI. Existing partial P1 work is not certified.
 
 ## 1. Resume instructions for Codex or any engineering agent
 Act as Principal Systems Engineer. Implement production code, behavior tests, documentation, commit and push. Do not stop at interfaces or plans. Read this file, IMPLEMENTATION_STATUS.md, ARCHITECTURE.md, ADRS.md, ROADMAP.md, README, build files and all relevant source/tests. Discover research files if present; do not assume they exist. Verify actual implementation against this handoff; source and reproducible tests take precedence over historical claims.
@@ -142,3 +142,104 @@ P0 exit gate remains OPEN; user will run tests later. P1.1 partial: 81b9dc8 boun
 - 373d26d: ContentStore composes chunker + chunk store + KOBM manifest; chunk-level dedup across blobs; reconstruct and verify whole blob SHA-256. Manifests atomically published separately.
 - 8c...: tests registered in main (see actual commit).
 - Limitations: no Engine/catalog integration; pack granularity currently one chunk per immutable pack (not packed multi-record append-only); no pack footer/sealing/compaction; index rebuilt in memory, not persisted; no streaming chunk-to-pack writer (put takes []const u8); P1.7 compression absent. No build/test/CI verification. P0 exit gate remains open. Next: fix CI/compiler issues first, then true multi-record append-only pack with footer and bounded rotation, Engine content-object API integration and streaming ingest.
+
+
+## P0 integrity and persistence-boundary execution — 2026-12-12
+
+**Execution branch:** `feature/p0-reliable-local-store-exit-gate`  
+**Base main SHA:** `b00cb6b01139bb53cdbb060edba5c8bc39feb4f5`
+
+This batch does not close P0 and does not authorize starting more P1 work.
+
+### Code changes
+- `9565da2283a5c8539d99d4c4a82f256fe8173863`: `verifyInventory` now verifies authoritative WAL/replay first, then reports missing/corrupt reachable blobs without aborting inventory. Added fixed-size bounded diagnostics and regression tests. Scans known state and segment namespaces; reports stale temporary and unexpected entries.
+- `9cc89a5550fba2f72fc9117e09d09f041e4bf7ef`: test-only failpoints inside actual filesystem atomic publication: temp write, temp file sync, rename and parent-directory sync for checkpoint slots and catalog images; segment create and directory-sync boundaries.
+- `235fc7343f644ca58fcc3d3483972d2881f4fa6e`: failpoints after segment footer write and footer sync.
+- `c2e34f1d9ad4b02040b9bd6d3ba4b27b0ccd3b1a`: CLI verify emits diagnostic kind/path and exits nonzero for missing/corrupt references.
+- `46e499ff685e882cf37f3634816f1cdf226159be`: expanded SIGSTOP/SIGKILL matrix for checkpoint internals, two-operation commit atomicity and segment rotation.
+- `b5b734651c62ad4112bfb392923e4d0f00d7f8ba`, `48d2abdf85eac9a44b1736c136ba8df544218afe`: state inventory compatibility and test type corrections.
+
+### Important implementation details
+- Zig `File.Atomic` fallback uses a 16-character lowercase hexadecimal temporary basename in the destination directory. Inventory recognizes that pattern only inside known KokoB state/object directories; it reports but never deletes temporary files.
+- The 4 KiB segment budget is compile-time restricted to `-Dcrash-hooks=true`; production builds continue to use the 64 MiB segment limit.
+- The hidden `crash-batch` command is compiled only in crash-hook builds and is not part of the normal CLI surface.
+- A process-kill test demonstrates process recovery, not power-loss durability. No power-loss claim is added.
+
+### Verification status
+- Initial PR head `e9ff9de3311f7cc742c0bfd8accb6ddebeaa860f` failed build because Zig 0.17.1 rejected the array-repeat initializer whitespace; corrected in `d123802c3818dd788dc12f27d62d2459c612b940` using `@splat`/undefined bounded storage.
+- Exact feature-head Actions run [48871517429](https://github.com/ivanUri/kokob/actions/runs/48871517429), head `d123802c3818dd788dc12f27d62d2459c612b940`: Ubuntu build/unit PASS; cross-process lock PASS; process-kill recovery PASS; expanded persistence-boundary crash matrix PASS. Windows build/unit PASS. macOS build/unit PASS.
+- Main baseline run [48866411990](https://github.com/ivanUri/kokob/actions/runs/48866411990): Linux, Windows and macOS build/unit PASS; Linux lock/crash matrix PASS.
+- Local build was not possible in the execution environment; exact-head GitHub Actions is the verification source.
+
+### Branch review
+- `feature/p0-recovery-hardening`: 0 commits ahead, 50 behind main; no unique commits to merge.
+- `feature/p0-durable-engine-integration`: 36 ahead and 152 behind, diverged.
+- `feature/p0-durable-storage-engine`: 9 ahead and 154 behind, diverged.
+- Do not merge the two diverged historical branches wholesale. Main already contains the merged implementation line; cherry-pick only after a separate source-level review proves a missing fix.
+
+### Next work — still P0
+1. Exact-head CI is green. Keep the expanded matrix enabled and rerun it on every follow-up P0 commit.
+2. Complete MemoryFault's independent durable-byte/durable-directory-entry model. Add deterministic fault scheduling keyed by seed, operation index and fault kind; model both possible outcomes after failed rename/directory sync, plus truncate/remove/lost-entry behavior.
+3. Review historical WAL references and explicitly document the orphan reachability policy. Orphans must never imply automatic deletion.
+4. Review diagnostics and temporary-file inventory on all three platforms; Windows namespace sync remains explicitly unsupported.
+5. Re-run the complete P0 exit gate (A–E) after the MemoryFault batch. Update this file, IMPLEMENTATION_STATUS, ROADMAP, ADRS and README only with verified outcomes. P0 remains OPEN; do not advance P1.
+
+
+## P0 exit-gate re-evaluation — 2026-12-12
+
+**Result: PASS under the documented platform durability contract.**  
+**Current branch head:** `4d8b1e9d8cc36a4e5d8de2e923ce65502ac78a02` (code tree identical to the tested head `a7c08b6d5e3f1d453b5d1d161468f024969c2970`)  
+**Exact-head CI evidence:** [run 48877414020](https://github.com/ivanUri/kokob/actions/runs/48877414020), all jobs PASS.  
+**PR:** [#4](https://github.com/ivanUri/kokob/pull/4), base `main` at `b00cb6b01139bb53cdbb060edba5c8bc39feb4f5`.
+
+### P0 closure evidence
+
+- WAL transaction framing, hash-chain, segment footer and recovery invariants are covered by unit tests and Linux process-kill tests.
+- Read-only open/verify can inspect a torn or incomplete final WAL tail without modifying it. It reports `recovery_required`; writable open performs recovery.
+- Invalid checkpoint slots are counted and diagnosed. An older valid slot can be selected. Missing/corrupt/mismatched catalog images fall back to WAL replay and are reported as derived-checkpoint fallback, not authoritative WAL corruption.
+- Inventory checks current catalog and named snapshot roots, verifies reachable physical blobs, detects corrupt orphans, malformed shards/filenames, stale temporary files and unexpected/symlink entries. It does not follow symlinked object/shard entries.
+- MemoryFault models durable bytes separately from durable directory entries, plus seeded operation-index/fault-kind schedules and before/after-effect outcomes for create/write/sync/directory-sync/rename/link/truncate/remove and namespace loss.
+- Crash hooks cover blob publication, WAL/commit, checkpoint and catalog-image atomic publication, segment footer and rotation boundaries. Multi-operation visibility is all-old/all-new.
+- Cross-process writer lock tests pass on Linux/macOS (POSIX) and Windows (`LockFileEx`). Exact-head build/unit tests pass on all three OS.
+- Linux process-kill recovery and deterministic persistence-boundary matrix pass.
+
+### Integrity reachability policy
+
+- Roots are the current catalog and named snapshots in the committed snapshot registry.
+- References found only in superseded historical WAL operations are history, not reachability roots. KokoB does not promise restoration of arbitrary historical catalog states from WAL alone.
+- An orphan is a physical object outside current roots. Orphan classification is diagnostic only; it is not deletion authorization. Garbage collection remains deferred until a separate retention and mark/sweep design exists.
+
+### Verification CLI contract
+
+`kokob verify --json [store]` is read-only. Status/exit codes:
+
+- `healthy` / 0
+- `operational_error` / 1
+- `recovery_required` / 2
+- `corrupt` / 3
+- `degraded` / 4
+
+Invalid derived checkpoints, checkpoint-image fallback and stale atomic temporary files are `degraded`, not authoritative WAL corruption. A recoverable final WAL tail is `recovery_required`. Missing/corrupt reachable data, WAL corruption and unexpected namespace entries are `corrupt`.
+
+### Platform contract
+
+Linux/macOS support directory metadata sync. Windows directory metadata flush remains unsupported; this is explicitly excluded from the supported durability contract and reported by `directory_sync_supported=false` and `status=degraded`. File sync alone is not represented as full namespace durability. Process-kill testing is not power-loss evidence.
+
+### Remaining limitations
+
+- No automatic orphan deletion or garbage collection.
+- No historical restore guarantee for superseded WAL-only references.
+- Process-kill crash matrix currently runs on Linux; macOS/Windows build/unit and cross-process lock tests pass.
+- No power-loss guarantee is claimed.
+- P1 content-engine work is separate; this batch did not advance it.
+
+P0 is ready for merge. Continue P1 only as a separate phase after the P0 merge and handoff review.
+
+
+## Follow-up hardening — 2026-12-12 04:23+07
+
+- Last fully green CI: [48878638617](https://github.com/ivanUri/kokob/actions/runs/48878638617), code head `e7bedddfb068873963b0e598df1b15195c04518d`.
+- `5508656` adds aggregate encoded mutation preflight before copying payloads or verifying blobs; regression uses repeated references to a shared 1 MiB input. Test type corrected in `cbf76ad`.
+- `9d0f784` hashes the bytes actually returned by object get, rejects size changes, and verifies/syncs an existing duplicate on the same no-follow file handle.
+- Latest code SHA: `cbf76adea7bd3f17420697a645787d2be7b0cfb1`. Latest changes are pushed, but exact-head CI has not yet been verified. Do not merge or certify this updated tree on the basis of the previous green run. The Windows directory-sync limitation remains.
+- Resume: inspect exact-head CI, fix failures if any, merge PR #4 only on green; then audit existing P1 content code without repeating implemented primitives.
