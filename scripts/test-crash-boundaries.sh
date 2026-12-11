@@ -249,3 +249,28 @@ set -e
 printf '%s\n' "$shard_json" | grep -q '"status":"corrupt"'
 printf '%s\n' "$shard_json" | grep -q '"unexpected_entries":1'
 echo "PASS object and shard symlinks are not followed"
+
+
+symlink_objects_store="$tmp/json-symlink-objects-root"
+"$bin" init "$symlink_objects_store"
+"$bin" put symlink "$tmp/symlink-data" "$symlink_objects_store"
+mv "$symlink_objects_store/objects" "$tmp/outside-objects"
+ln -s "$tmp/outside-objects" "$symlink_objects_store/objects"
+set +e
+objects_root_json=$("$bin" verify --json "$symlink_objects_store" 2> "$tmp/objects-root.err")
+objects_root_status=$?
+set -e
+[[ "$objects_root_status" == 3 ]]
+printf '%s\n' "$objects_root_json" | grep -q '"status":"corrupt"'
+
+symlink_segments_store="$tmp/json-symlink-segments-root"
+"$bin" init "$symlink_segments_store"
+mv "$symlink_segments_store/segments" "$tmp/outside-segments"
+ln -s "$tmp/outside-segments" "$symlink_segments_store/segments"
+set +e
+segments_root_json=$("$bin" verify --json "$symlink_segments_store" 2> "$tmp/segments-root.err")
+segments_root_status=$?
+set -e
+[[ "$segments_root_status" == 3 ]]
+printf '%s\n' "$segments_root_json" | grep -q '"status":"corrupt"'
+echo "PASS store namespace symlinks are classified as corruption without traversal"
