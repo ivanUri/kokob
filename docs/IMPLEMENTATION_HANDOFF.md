@@ -4,7 +4,7 @@ Date: 2026-12-12
 Baseline merge: 923b6de7dfaa537f09a76969762fcb3707662515
 Repository: https://github.com/ivanUri/kokob
 Toolchain: Zig 0.17.1 (verify build.zig.zon and CI before work).
-Status: P0 previously passed; follow-up hardening pending exact-head CI. Existing partial P1 work is not certified.
+Status: P0 PASS and merged; P1 OPEN, streaming batch pending CI.
 
 ## 1. Resume instructions for Codex or any engineering agent
 Act as Principal Systems Engineer. Implement production code, behavior tests, documentation, commit and push. Do not stop at interfaces or plans. Read this file, IMPLEMENTATION_STATUS.md, ARCHITECTURE.md, ADRS.md, ROADMAP.md, README, build files and all relevant source/tests. Discover research files if present; do not assume they exist. Verify actual implementation against this handoff; source and reproducible tests take precedence over historical claims.
@@ -243,3 +243,15 @@ P0 is ready for merge. Continue P1 only as a separate phase after the P0 merge a
 - `9d0f784` hashes the bytes actually returned by object get, rejects size changes, and verifies/syncs an existing duplicate on the same no-follow file handle.
 - Latest code SHA: `cbf76adea7bd3f17420697a645787d2be7b0cfb1`. Latest changes are pushed, but exact-head CI has not yet been verified. Do not merge or certify this updated tree on the basis of the previous green run. The Windows directory-sync limitation remains.
 - Resume: inspect exact-head CI, fix failures if any, merge PR #4 only on green; then audit existing P1 content code without repeating implemented primitives.
+
+
+## P1 streaming content batch — 2026-12-12
+
+- P0 merged into main at `a9b2050b49ae82dc34d7b69c98ea141bae300dc1` after all three platform jobs passed on PR head `b90f45f9101147fb4c5aaa72b9734df9784f76cd`, [CI 48878963858](https://github.com/ivanUri/kokob/actions/runs/48878963858).
+- Branch: `feature/p1-streaming-content-engine`; code commit `fcf3f2cf7cfaa268a7b81a32a2f4ade18d3a5a07`.
+- P1.1/P1.4 partial: bounded chunk-buffer writer with incremental SHA-256, write/finish/abort/deinit lifecycle, manifest entry cap enforced before publishing another chunk, putFile streaming, verified export via atomic replacement, verify without allocating the whole blob. Existing put/get convenience APIs share the same pipeline; get still intentionally allocates the returned blob.
+- P1.4/P1.5/P1.6 partial: duplicate chunks are verified before reuse, pack reads refuse final symlinks, uncertain pack publication poisons the writer until reopen.
+- Added tests for split writes, duplicate identity, cancellation without manifest, empty blob, file roundtrip and preserving the old export destination on missing chunk.
+- Compatibility: existing v1 pack and manifest formats retained. A different chunk configuration for an already-published blob can still yield ManifestCollision; no automatic re-encoding or GC. Caller must serialize access; writer borrows Store and must deinit before Store deinit.
+- Verification: new code and tests UNVERIFIED until CI reports results. Local build unavailable in this connector environment.
+- Next: verify CI, fix regressions; implement bounded multi-record pack publication (currently one chunk per pack), robust index rebuild and alternate-config reuse policy; integrate chunked references with Engine WAL only after publication durability and migration semantics are defined. Then compression, metrics and RSS benchmarks. P1 remains OPEN.
