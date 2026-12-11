@@ -446,6 +446,8 @@ pub const Engine = struct {
         stale_temporary: usize = 0,
         missing_objects: usize = 0,
         corrupt_objects: usize = 0,
+        recovery_required: bool = false,
+        incomplete_transactions: u64 = 0,
         unexpected_entries: usize = 0,
         diagnostic_count: usize = 0,
         diagnostics_truncated: bool = false,
@@ -540,7 +542,11 @@ pub const Engine = struct {
         try self.log.verifyIntegrity();
         try self.verifyReplayEquivalence();
 
-        var report: IntegrityReport = .{ .current_references = self.catalog.entries.count() };
+        var report: IntegrityReport = .{
+            .current_references = self.catalog.entries.count(),
+            .recovery_required = self.log.needs_recovery,
+            .incomplete_transactions = self.log.incomplete_transactions,
+        };
         var reachable = std.StringHashMap(void).init(self.allocator);
         defer {
             var keys = reachable.keyIterator();
@@ -556,25 +562,17 @@ pub const Engine = struct {
         }
         report.unique_reachable = reachable.count();
 
-        // Check all current and snapshot roots first, including missing blobs
-        // that have no physical directory entry to enumerate.
-        var roots = reachable.keyIterator();
-        while (roots.next()) |digest| {
-            objects.verify(self.allocator, self.io, self.root, digest.*) catch |err| switch (err) {
-                error.FileNotFound => {
-                    report.missing_objects += 1;
-                    addIntegrityDiagnostic(&report, .missing_object, digest.*);
-                },
-                error.IntegrityCheckFailed, error.ObjectTooLarge => {
-                    report.corrupt_objects += 1;
-                    addIntegrityDiagnostic(&report, .corrupt_object, digest.*);
-                },
-                else => return err,
-            };
-        }
-
         try self.scanStateDirectory(&report);
         try self.scanSegmentsDirectory(&report);
+
+        // Enumerate canonical regular files before opening any object path.
+        // A shard/file symlink is reported as unexpected and is never followed.
+        var physical = std.StringHashMap(void).init(self.allocator);
+        defer {
+            var physical_keys = physical.keyIterator();
+            while (physical_keys.next()) |key| self.allocator.free(key.*);
+            physical.deinit();
+        }
 
         const path = try self.allocator.print("{s}/objects", .{self.root});
         defer self.allocator.free(path);
@@ -606,6 +604,7 @@ pub const Engine = struct {
                     continue;
                 }
                 report.physical_objects += 1;
+                try physical.put(try self.allocator.dupe(u8, entry.name), {});
                 if (reachable.contains(entry.name)) continue;
                 report.orphan_objects += 1;
                 objects.verify(self.allocator, self.io, self.root, entry.name) catch |err| switch (err) {
@@ -620,6 +619,28 @@ pub const Engine = struct {
                     else => return err,
                 };
             }
+        }
+
+        // Verify reachable digests only when their canonical regular-file entry
+        // was observed in a real shard directory. Missing refs are still reported.
+        var roots = reachable.keyIterator();
+        while (roots.next()) |digest| {
+            if (!physical.contains(digest.*)) {
+                report.missing_objects += 1;
+                addIntegrityDiagnostic(&report, .missing_object, digest.*);
+                continue;
+            }
+            objects.verify(self.allocator, self.io, self.root, digest.*) catch |err| switch (err) {
+                error.FileNotFound => {
+                    report.missing_objects += 1;
+                    addIntegrityDiagnostic(&report, .missing_object, digest.*);
+                },
+                error.IntegrityCheckFailed, error.ObjectTooLarge => {
+                    report.corrupt_objects += 1;
+                    addIntegrityDiagnostic(&report, .corrupt_object, digest.*);
+                },
+                else => return err,
+            };
         }
         return report;
     }
