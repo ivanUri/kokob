@@ -936,6 +936,75 @@ test "inventory recognizes Zig atomic temporary basenames" {
     try std.testing.expectEqual(@as(usize, 0), report.unexpected_entries);
 }
 
+test "read-only inventory reports incomplete final transaction without repairing it" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/readonly-incomplete", .{tmp.sub_path});
+    defer a.free(root);
+
+    var writer = try Engine.open(a, std.testing.io, root);
+    const digest = try objects.put(a, std.testing.io, root, "baseline");
+    try writer.transact(&.{.{ .put_reference = .{ .key = "baseline", .digest = digest } }});
+    const transaction_id: [16]u8 = @splat(7);
+    try writer.log.beginReservedBatch(transaction_id, 1, "partial".len);
+    try writer.log.operation("partial");
+    const wal_path = try a.dupe(u8, writer.log.current_path);
+    defer a.free(wal_path);
+    writer.deinit();
+
+    const before = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, wal_path, a, .limited(1024 * 1024));
+    defer a.free(before);
+    var reader = try Engine.openReadOnly(a, std.testing.io, root);
+    const report = try reader.verifyInventory();
+    try std.testing.expect(report.recovery_required);
+    try std.testing.expectEqual(@as(u64, 1), report.incomplete_transactions);
+    reader.deinit();
+
+    const after = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, wal_path, a, .limited(1024 * 1024));
+    defer a.free(after);
+    try std.testing.expectEqualSlices(u8, before, after);
+
+    var recovered = try Engine.open(a, std.testing.io, root);
+    defer recovered.deinit();
+    const healthy = try recovered.verifyInventory();
+    try std.testing.expect(!healthy.recovery_required);
+    try std.testing.expectEqual(@as(u64, 0), healthy.incomplete_transactions);
+}
+
+test "read-only inventory reports torn final frame without modifying the WAL" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/readonly-torn-tail", .{tmp.sub_path});
+    defer a.free(root);
+
+    var writer = try Engine.open(a, std.testing.io, root);
+    const digest = try objects.put(a, std.testing.io, root, "baseline");
+    try writer.transact(&.{.{ .put_reference = .{ .key = "baseline", .digest = digest } }});
+    try writer.log.backend.writeAt(writer.log.current_path, @intCast(writer.log.offset), "torn");
+    const wal_path = try a.dupe(u8, writer.log.current_path);
+    defer a.free(wal_path);
+    writer.deinit();
+
+    const before = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, wal_path, a, .limited(1024 * 1024));
+    defer a.free(before);
+    var reader = try Engine.openReadOnly(a, std.testing.io, root);
+    const report = try reader.verifyInventory();
+    try std.testing.expect(report.recovery_required);
+    try std.testing.expectEqual(@as(u64, 0), report.incomplete_transactions);
+    reader.deinit();
+
+    const after = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, wal_path, a, .limited(1024 * 1024));
+    defer a.free(after);
+    try std.testing.expectEqualSlices(u8, before, after);
+
+    var recovered = try Engine.open(a, std.testing.io, root);
+    defer recovered.deinit();
+    const healthy = try recovered.verifyInventory();
+    try std.testing.expect(!healthy.recovery_required);
+}
+
 test "verifier detects catalog divergence from authoritative WAL" {
     const a = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
