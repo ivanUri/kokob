@@ -122,7 +122,7 @@ pub const FileSystem = struct {
 
 /// Deterministic in-memory backend used by the real LogStore implementation in tests.
 pub const MemoryFault = struct {
-    pub const FaultKind = enum { create, write, file_sync, directory_sync, rename, truncate, remove };
+    pub const FaultKind = enum { create, write, file_sync, directory_sync, rename, link, truncate, remove };
     pub const FaultSchedule = struct {
         seed: u64,
         operation_index: usize,
@@ -137,12 +137,15 @@ pub const MemoryFault = struct {
     durable: std.StringHashMap([]u8),
     durable_entries: std.StringHashMap(void),
     pending_renames: std.StringHashMap([]u8),
+    pending_links: std.StringHashMap([]u8),
     fail_after_bytes: ?usize = null,
     max_write_size: usize = std.math.maxInt(usize),
     fail_sync: bool = false,
     fail_sync_after_effect: bool = false,
     fail_rename: bool = false,
     fail_rename_after_effect: bool = false,
+    fail_link: bool = false,
+    fail_link_after_effect: bool = false,
     fail_truncate: bool = false,
     fail_truncate_after_effect: bool = false,
     fail_remove: bool = false,
@@ -165,6 +168,7 @@ pub const MemoryFault = struct {
             .durable = std.StringHashMap([]u8).init(allocator),
             .durable_entries = std.StringHashMap(void).init(allocator),
             .pending_renames = std.StringHashMap([]u8).init(allocator),
+            .pending_links = std.StringHashMap([]u8).init(allocator),
         };
     }
 
@@ -229,6 +233,8 @@ pub const MemoryFault = struct {
         self.fail_sync_after_effect = false;
         self.fail_rename = false;
         self.fail_rename_after_effect = false;
+        self.fail_link = false;
+        self.fail_link_after_effect = false;
         self.fail_truncate = false;
         self.fail_truncate_after_effect = false;
         self.fail_remove = false;
@@ -267,6 +273,13 @@ pub const MemoryFault = struct {
             self.allocator.free(entry.value_ptr.*);
         }
         self.pending_renames.deinit();
+
+        var lit = self.pending_links.iterator();
+        while (lit.next()) |entry| {
+            self.allocator.free(entry.key_ptr.*);
+            self.allocator.free(entry.value_ptr.*);
+        }
+        self.pending_links.deinit();
     }
 
     fn get(self: *MemoryFault, path: []const u8) !*std.ArrayList(u8) {
@@ -317,6 +330,28 @@ pub const MemoryFault = struct {
         }
         for (pending_to_remove.items) |target| {
             if (self.pending_renames.fetchRemove(target)) |old| {
+                self.allocator.free(old.key);
+                self.allocator.free(old.value);
+            }
+        }
+
+        var links_to_remove: std.ArrayList([]u8) = .empty;
+        defer {
+            for (links_to_remove.items) |key| self.allocator.free(key);
+            links_to_remove.deinit(self.allocator);
+        }
+        var pending_links_it = self.pending_links.iterator();
+        while (pending_links_it.next()) |entry| {
+            const target = entry.key_ptr.*;
+            if (!isDirectChild(target, directory)) continue;
+            const source = entry.value_ptr.*;
+            if (self.durable.get(source)) |source_bytes| {
+                try self.replaceDurableBytes(target, source_bytes);
+            }
+            try links_to_remove.append(self.allocator, try self.allocator.dupe(u8, target));
+        }
+        for (links_to_remove.items) |target| {
+            if (self.pending_links.fetchRemove(target)) |old| {
                 self.allocator.free(old.key);
                 self.allocator.free(old.value);
             }
@@ -482,6 +517,26 @@ pub const MemoryFault = struct {
         if (self.fail_rename_after_effect or (scheduled != null and scheduled.?)) return error.InjectedRenameFailure;
     }
 
+    /// Simulate a same-directory hard link. File bytes are shared by identity
+    /// in the real filesystem; this model copies the durable image to the new
+    /// name only when the parent directory entry is synced.
+    pub fn link(self: *MemoryFault, source_path: []const u8, target_path: []const u8) !void {
+        const scheduled = self.takeScheduledFault(.link);
+        if (self.fail_link or (scheduled != null and !scheduled.?)) return error.InjectedLinkFailure;
+        if (self.files.contains(target_path)) return error.PathAlreadyExists;
+        const source = self.files.get(source_path) orelse return error.FileNotFound;
+        var copy: std.ArrayList(u8) = .empty;
+        errdefer copy.deinit(self.allocator);
+        try copy.appendSlice(self.allocator, source.items);
+        try self.files.put(try self.allocator.dupe(u8, target_path), copy);
+        if (self.pending_links.fetchRemove(target_path)) |old| {
+            self.allocator.free(old.key);
+            self.allocator.free(old.value);
+        }
+        try self.pending_links.put(try self.allocator.dupe(u8, target_path), try self.allocator.dupe(u8, source_path));
+        if (self.fail_link_after_effect or (scheduled != null and scheduled.?)) return error.InjectedLinkFailure;
+    }
+
     pub fn atomicWrite(self: *MemoryFault, path: []const u8, bytes: []const u8) !void {
         const temp = try self.temporaryPath(path);
         defer self.allocator.free(temp);
@@ -553,6 +608,12 @@ pub const MemoryFault = struct {
             self.allocator.free(entry.value_ptr.*);
         }
         self.pending_renames.clearRetainingCapacity();
+        var links = self.pending_links.iterator();
+        while (links.next()) |entry| {
+            self.allocator.free(entry.key_ptr.*);
+            self.allocator.free(entry.value_ptr.*);
+        }
+        self.pending_links.clearRetainingCapacity();
         self.written = 0;
         self.operation_index = 0;
     }
@@ -820,6 +881,32 @@ test "truncate and remove after-effect failures restore the prior durable entry"
     try std.testing.expectEqualStrings("original", after_remove);
 }
 
+test "hard link target appears only after durable directory sync" {
+    const a = std.testing.allocator;
+    var backend = MemoryFault.init(a);
+    defer backend.deinit();
+    try backend.atomicWrite("objects/ab/source", "immutable-content");
+
+    backend.fail_link_after_effect = true;
+    try std.testing.expectError(error.InjectedLinkFailure, backend.link("objects/ab/source", "objects/ab/target"));
+    try backend.crash();
+    try std.testing.expect((try backend.readAll("objects/ab/target")) == null);
+    const source = (try backend.readAll("objects/ab/source")).?;
+    defer a.free(source);
+    try std.testing.expectEqualStrings("immutable-content", source);
+
+    backend.fail_link_after_effect = false;
+    try backend.link("objects/ab/source", "objects/ab/target");
+    backend.directory_sync_fail_after = backend.directory_sync_count + 1;
+    backend.directory_sync_failure_persists_changes = true;
+    try std.testing.expectError(error.InjectedDirectorySyncFailure, backend.syncDirectory("objects/ab"));
+    try backend.crash();
+
+    const linked = (try backend.readAll("objects/ab/target")).?;
+    defer a.free(linked);
+    try std.testing.expectEqualStrings("immutable-content", linked);
+}
+
 test "lost durable directory entry leaves only an unreachable durable inode" {
     const a = std.testing.allocator;
     var backend = MemoryFault.init(a);
@@ -841,12 +928,13 @@ test "seeded operation faults hit reproducible trace positions and kinds" {
     const a = std.testing.allocator;
     const trace = [_]MemoryFault.FaultKind{
         .create, .directory_sync, .file_sync, .write, .file_sync,
-        .directory_sync, .rename, .truncate, .file_sync, .remove, .directory_sync,
+        .directory_sync, .rename, .directory_sync, .link, .directory_sync,
+        .truncate, .file_sync, .remove, .directory_sync,
     };
-    var seen_kinds: [7]bool = @splat(false);
+    var seen_kinds: [8]bool = @splat(false);
     var seen_outcomes: [2]bool = @splat(false);
 
-    for (0..40) |seed_value| {
+    for (0..64) |seed_value| {
         var backend = MemoryFault.init(a);
         defer backend.deinit();
         try backend.create("state/existing");
@@ -864,15 +952,18 @@ test "seeded operation faults hit reproducible trace positions and kinds" {
         seen_outcomes[if (plan.after_effect) 1 else 0] = true;
 
         var injected = false;
-        for (0..7) |step| {
+        for (0..10) |step| {
             const result: anyerror!void = switch (step) {
                 0 => backend.create("state/new"),
                 1 => backend.writeAt("state/existing", 8, "x"),
                 2 => backend.sync("state/existing"),
                 3 => backend.syncDirectory("state"),
                 4 => backend.renamePath("state/temp", "state/renamed"),
-                5 => backend.truncate("state/existing", 0),
-                6 => backend.remove("state/renamed"),
+                5 => backend.syncDirectory("state"),
+                6 => backend.link("state/existing", "state/linked"),
+                7 => backend.syncDirectory("state"),
+                8 => backend.truncate("state/existing", 0),
+                9 => backend.remove("state/renamed"),
                 else => unreachable,
             };
             if (result) |_| {} else |err| {
@@ -882,6 +973,7 @@ test "seeded operation faults hit reproducible trace positions and kinds" {
                     .file_sync => "InjectedSyncFailure",
                     .directory_sync => "InjectedDirectorySyncFailure",
                     .rename => "InjectedRenameFailure",
+                    .link => "InjectedLinkFailure",
                     .truncate => "InjectedTruncateFailure",
                     .remove => "InjectedRemoveFailure",
                 }, @errorName(err));
