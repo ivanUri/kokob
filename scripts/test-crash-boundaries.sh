@@ -183,3 +183,41 @@ set -e
 printf '%s\n' "$corrupt_json" | grep -q '"status":"corrupt"'
 printf '%s\n' "$corrupt_json" | grep -q '"corrupt_objects":1'
 echo "PASS JSON verify healthy/recovery_required/corrupt exit states and read-only behavior"
+
+
+# Symlinked object entries and shard directories are diagnostics, never roots
+# for file reads. The outside target must remain untouched.
+symlink_store="$tmp/json-symlink-file"
+"$bin" init "$symlink_store"
+printf 'symlink-object' > "$tmp/symlink-data"
+"$bin" put symlink "$tmp/symlink-data" "$symlink_store"
+symlink_object=$(find "$symlink_store/objects" -type f | grep -E '/[0-9a-f]{2}/[0-9a-f]{64}$' | head -n 1)
+[[ -n "$symlink_object" ]]
+printf 'outside-target' > "$tmp/outside-target"
+rm "$symlink_object"
+ln -s "$tmp/outside-target" "$symlink_object"
+set +e
+symlink_json=$("$bin" verify --json "$symlink_store" 2> "$tmp/symlink.err")
+symlink_status=$?
+set -e
+[[ "$symlink_status" == 3 ]]
+printf '%s\n' "$symlink_json" | grep -q '"status":"corrupt"'
+printf '%s\n' "$symlink_json" | grep -q '"unexpected_entries":1'
+[[ "$(cat "$tmp/outside-target")" == "outside-target" ]]
+
+symlink_shard_store="$tmp/json-symlink-shard"
+"$bin" init "$symlink_shard_store"
+"$bin" put symlink "$tmp/symlink-data" "$symlink_shard_store"
+shard_object=$(find "$symlink_shard_store/objects" -type f | grep -E '/[0-9a-f]{2}/[0-9a-f]{64}$' | head -n 1)
+[[ -n "$shard_object" ]]
+shard_name=$(basename "$(dirname "$shard_object")")
+mv "$symlink_shard_store/objects/$shard_name" "$tmp/outside-shard"
+ln -s "$tmp/outside-shard" "$symlink_shard_store/objects/$shard_name"
+set +e
+shard_json=$("$bin" verify --json "$symlink_shard_store" 2> "$tmp/shard.err")
+shard_status=$?
+set -e
+[[ "$shard_status" == 3 ]]
+printf '%s\n' "$shard_json" | grep -q '"status":"corrupt"'
+printf '%s\n' "$shard_json" | grep -q '"unexpected_entries":1'
+echo "PASS object and shard symlinks are not followed"
