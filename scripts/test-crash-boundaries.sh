@@ -31,7 +31,14 @@ for boundary in blob-before-write blob-written blob-synced blob-linked blob-dire
     wal-commit-written) cmp -s "$tmp/new" "$tmp/out" || cmp "$tmp/old" "$tmp/out";;
     *) cmp "$tmp/old" "$tmp/out";;
   esac
-  "$bin" verify "$store"
+  verify_status=0
+  "$bin" verify "$store" || verify_status=$?
+  case "$boundary" in
+    checkpoint-temp-written|checkpoint-temp-synced|image-temp-written|image-temp-synced)
+      [[ "$verify_status" == 4 ]] || { echo "expected degraded stale-temp status at $boundary, got $verify_status" >&2; exit 1; };;
+    *)
+      [[ "$verify_status" == 0 ]] || { echo "unexpected verify status $verify_status at $boundary" >&2; exit 1; };;
+  esac
   echo "PASS $boundary"
 done
 
@@ -182,6 +189,19 @@ set -e
 [[ "$corrupt_status" == 3 ]]
 printf '%s\n' "$corrupt_json" | grep -q '"status":"corrupt"'
 printf '%s\n' "$corrupt_json" | grep -q '"corrupt_objects":1'
+
+# Invalid derived checkpoint slots fall back to WAL and report degraded status.
+degraded_store="$tmp/json-degraded"
+"$bin" init "$degraded_store"
+printf 'invalid-checkpoint' > "$degraded_store/state/checkpoint-0.bin"
+set +e
+degraded_json=$("$bin" verify --json "$degraded_store" 2> "$tmp/json-degraded.err")
+degraded_status=$?
+set -e
+[[ "$degraded_status" == 4 ]]
+printf '%s\n' "$degraded_json" | grep -q '"status":"degraded"'
+printf '%s\n' "$degraded_json" | grep -q '"invalid_checkpoint_slots":1'
+
 echo "PASS JSON verify healthy/recovery_required/corrupt exit states and read-only behavior"
 
 
