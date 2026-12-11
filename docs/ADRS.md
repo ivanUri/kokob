@@ -287,3 +287,11 @@ Build a controllable storage backend for tests and run the actual record, transa
 - CommitOutcomeUnknown requires reopen before retry; CommittedRecoveryRequired means durable commit succeeded but derived publication failed.
 - Enumerated canonical segment inventory is authoritative; only the final segment may be repaired.
 - Preserve the current serialized manifest format until a separately tested hash catalog migration is ready.
+
+## Owned hash catalog migration
+- Engine now uses Catalog as its in-memory state, with owned keys and fixed-size digest values.
+- Transaction preparation clones once per batch; WAL replay mutates the catalog directly.
+- Checkpoints and snapshots serialize sorted keys in the existing manifest format; no persistent format bump.
+- Serialized metadata capped at 60 MiB; actual heap overhead is higher.
+- Full catalog clone and checkpoint serialization remain O(n); no performance claim until benchmarked.
+- Code commits a3fc68a, f290430, 6304549. Build and tests UNVERIFIED; P0 exit gate remains open.
