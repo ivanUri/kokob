@@ -25,11 +25,14 @@ The roadmap is use-case neutral. It prioritizes correctness and a stable general
 - [x] Hold an exclusive store-wide writer lock in the filesystem backend.
 - [x] Deterministic in-memory backend exercises the same LogStore code path for short/failed writes and failed sync.
 - [x] Engine close/reopen test verifies committed catalog and blob readback.
-- [ ] Atomic directory metadata publication and cross-platform directory sync verification.
+- [x] Atomic file publication for blobs, snapshots and checkpoints; POSIX parent-directory fsync (Linux/macOS/FreeBSD).
+- [ ] Windows directory metadata flush and cross-platform power-loss verification.
 - [ ] Multiple-reader committed-state semantics.
-- [ ] Seeded randomized fault schedules and process-kill tests at every durability boundary.
-- [ ] Full integrity verification and explicit resource budgets for buffers, queues, batches and replay.
-- [ ] Persist checkpoint catalog image and replay only the committed log suffix.
+- [x] Seeded deterministic transaction write-cut matrix and Linux process-kill/reopen integration test.
+- [ ] Seeded bit-flip, truncate, reorder and every-boundary sync-failure schedules.
+- [x] Full WAL chain/transaction integrity scan and referenced-object digest verification.
+- [ ] Explicit resource budgets for buffers, queues, batches and replay.
+- [x] Versioned checkpoint catalog image and committed WAL suffix replay (prefix is still scanned for chain integrity).
 
 **Exit:** interrupted operations recover deterministically; no incomplete transaction is exposed as committed.
 
