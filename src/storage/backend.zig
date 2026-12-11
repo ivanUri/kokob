@@ -1,6 +1,16 @@
 const std = @import("std");
 const durability = @import("durability.zig");
 
+fn segmentNumber(name: []const u8) !?u64 {
+    if (!std.mem.startsWith(u8, name, "segment-") or !std.mem.endsWith(u8, name, ".log")) return null;
+    const digits = name[8..name.len - 4];
+    if (digits.len < 8 or (digits.len > 8 and digits[0] == '0')) return error.InvalidSegmentName;
+    for (digits) |c| if (c < '0' or c > '9') return error.InvalidSegmentName;
+    const n = std.fmt.parseInt(u64, digits, 10) catch return error.InvalidSegmentName;
+    if (n == 0) return error.InvalidSegmentName;
+    return n;
+}
+
 /// Minimal storage contract used by the log engine. Implementations must make
 /// writeAt append-safe, sync durable, and truncate persistent before returning.
 pub const FileSystem = struct {
@@ -41,6 +51,23 @@ pub const FileSystem = struct {
         if (self.lock_file) |file| file.close(self.io);
         self.lock_file = null;
     }
+    pub fn segmentCount(self: *FileSystem, root: []const u8) !u64 {
+        const path = try self.allocator.print("{s}/segments", .{root});
+        defer self.allocator.free(path);
+        var dir = try std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true });
+        defer dir.close(self.io);
+        var it = dir.iterate();
+        var count: u64 = 0;
+        var highest: u64 = 0;
+        while (try it.next(self.io)) |entry| {
+            const n = (try segmentNumber(entry.name)) orelse continue;
+            if (entry.kind != .file) return error.InvalidSegmentName;
+            count += 1;
+            highest = @max(highest, n);
+        }
+        if (count != highest) return error.SegmentSequenceGap;
+        return count;
+    }
     pub fn readAll(self: *FileSystem, path: []const u8) !?[]u8 {
         return std.Io.Dir.cwd().readFileAlloc(self.io, path, self.allocator, .limited(64 * 1024 * 1024)) catch |err| switch (err) {
             error.FileNotFound => null,
@@ -53,10 +80,7 @@ pub const FileSystem = struct {
         self.syncParentDirectory(path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
     }
     pub fn writeAt(self: *FileSystem, path: []const u8, offset: u64, bytes: []const u8) !void {
-        const file = std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive }) catch |err| switch (err) {
-            error.FileNotFound => try std.Io.Dir.cwd().createFile(self.io, path, .{ .read = true, .lock = .exclusive }),
-            else => return err,
-        };
+        const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive });
         defer file.close(self.io);
         try file.writePositionalAll(self.io, bytes, offset);
     }
@@ -161,6 +185,21 @@ pub const MemoryFault = struct {
         const index = std.mem.lastIndexOfScalar(u8, path, '/') orelse return self.syncDirectory(".");
         const parent = if (index == 0) path[0..1] else path[0..index];
         return self.syncDirectory(parent);
+    }
+    pub fn segmentCount(self: *MemoryFault, root: []const u8) !u64 {
+        const prefix = try self.allocator.print("{s}/segments/", .{root});
+        defer self.allocator.free(prefix);
+        var it = self.files.keyIterator();
+        var count: u64 = 0;
+        var highest: u64 = 0;
+        while (it.next()) |path| {
+            if (!std.mem.startsWith(u8, path.*, prefix)) continue;
+            const n = (try segmentNumber(path.*[prefix.len..])) orelse continue;
+            count += 1;
+            highest = @max(highest, n);
+        }
+        if (count != highest) return error.SegmentSequenceGap;
+        return count;
     }
     pub fn readAll(self: *MemoryFault, path: []const u8) !?[]u8 {
         const entry = self.files.get(path) orelse return null;
