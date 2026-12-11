@@ -5,7 +5,7 @@ const layout = @import("storage/layout.zig");
 const Catalog = @import("storage/catalog.zig").Catalog;
 const manifest = @import("storage/manifest.zig");
 const objects = @import("storage/object_store.zig");
-const snapshots = @import("storage/snapshot_store.zig");
+const SnapshotRegistry = @import("storage/snapshot_registry.zig").Registry;
 const key = @import("core/key.zig");
 const backend_mod = @import("storage/backend.zig");
 const log_mod = @import("storage/log_store.zig");
@@ -29,6 +29,7 @@ pub const Engine = struct {
     root: []const u8,
     log: Log,
     catalog: Catalog,
+    registry: SnapshotRegistry,
     read_only: bool = false,
 
     pub fn open(allocator: Allocator, io: std.Io, root: []const u8) !Engine {
@@ -54,11 +55,13 @@ pub const Engine = struct {
             .root = try allocator.dupe(u8, root),
             .log = log,
             .catalog = Catalog.init(allocator),
+            .registry = SnapshotRegistry.init(allocator),
             .read_only = read_only,
         };
         errdefer {
             allocator.free(self.root);
             self.catalog.deinit();
+            self.registry.deinit();
         }
         var restored_checkpoint = false;
         if (self.log.checkpoint_valid) {
@@ -84,7 +87,8 @@ pub const Engine = struct {
             }
         }
         if (restored_checkpoint) {
-            _ = try self.log.replayAfterCheckpoint(&self, Engine.applyRecoveredOperation);
+            _ = try self.log.replay(&self, Engine.recoverSnapshotOnly);
+            _ = try self.log.replayAfterCheckpoint(&self, Engine.recoverCatalogOnly);
         } else {
             _ = try self.log.replay(&self, Engine.applyRecoveredOperation);
         }
@@ -113,6 +117,7 @@ pub const Engine = struct {
 
     pub fn deinit(self: *Engine) void {
         self.log.deinit();
+        self.registry.deinit();
         self.catalog.deinit();
         self.allocator.free(self.root);
     }
@@ -190,6 +195,9 @@ pub const Engine = struct {
             if (total_bytes > max_state_bytes) return error.TransactionTooLarge;
         }
 
+        var staged_registry = try self.registry.clone();
+        var registry_owned = true;
+        errdefer if (registry_owned) staged_registry.deinit();
         var staged_state = try self.catalog.clone();
         var staged_state_owned = true;
         errdefer if (staged_state_owned) staged_state.deinit();
@@ -203,6 +211,7 @@ pub const Engine = struct {
                 try self.validateReferences(payload[3 + @as(usize, name_len)..]);
             }
             try applyCatalogMutation(&staged_state, payload);
+            if (payload[0] == snapshot_operation) try staged_registry.apply(payload);
         }
 
         const id = self.transactionIdForOperations(operations);
@@ -217,13 +226,9 @@ pub const Engine = struct {
         self.catalog.deinit();
         self.catalog = staged_state;
         staged_state_owned = false;
-        errdefer self.log.poisoned = true;
-        for (operations) |payload| {
-            if (payload.len != 0 and payload[0] == snapshot_operation) self.applyRecoveredOperation(id, payload) catch {
-                self.log.poisoned = true;
-                return error.CommittedRecoveryRequired;
-            };
-        }
+        self.registry.deinit();
+        self.registry = staged_registry;
+        registry_owned = false;
 
         self.log.checkpoint() catch |err| {
             std.debug.print("kokob: checkpoint deferred: {s}\n", .{@errorName(err)});
@@ -305,26 +310,18 @@ pub const Engine = struct {
         return self.commitOperations(&operations);
     }
 
-    fn applyRecoveredOperation(self: *Engine, _: [16]u8, payload: []const u8) !void {
+    fn recoverSnapshotOnly(self: *Engine, _: [16]u8, payload: []const u8) !void {
         if (payload.len == 0) return error.InvalidOperation;
-        if (payload[0] == snapshot_operation) {
-            if (payload.len < 3) return error.InvalidOperation;
-            const name_len = std.mem.readInt(u16, payload[1..3], .little);
-            if (name_len == 0 or name_len > 180 or payload.len < 3 + name_len) return error.InvalidOperation;
-            const name = payload[3 .. 3 + name_len];
-            if (!key.isSafeName(name)) return error.InvalidSnapshotName;
-            const data = payload[3 + name_len ..];
-            const path = try self.allocator.print("{s}/snapshots/{s}.manifest", .{ self.root, name });
-            defer self.allocator.free(path);
-            if (self.read_only) {
-                const existing = try self.log.backend.readAll(path) orelse return error.StoreNeedsRecovery;
-                defer self.allocator.free(existing);
-                if (!std.mem.eql(u8, existing, data)) return error.StoreNeedsRecovery;
-                return;
-            }
-            return self.log.backend.atomicWrite(path, data);
-        }
+        if (payload[0] == snapshot_operation) try self.registry.apply(payload);
+    }
+
+    fn recoverCatalogOnly(self: *Engine, _: [16]u8, payload: []const u8) !void {
         try applyCatalogMutation(&self.catalog, payload);
+    }
+
+    fn applyRecoveredOperation(self: *Engine, id: [16]u8, payload: []const u8) !void {
+        try self.recoverSnapshotOnly(id, payload);
+        try self.recoverCatalogOnly(id, payload);
     }
 
     pub fn putFile(self: *Engine, logical_key: []const u8, input_path: []const u8) !void {
@@ -355,14 +352,15 @@ pub const Engine = struct {
 
     pub fn restore(self: *Engine, name: []const u8) !void {
         if (self.read_only) return error.ReadOnly;
-        const data = try snapshots.read(self.allocator, self.io, self.root, name);
-        defer self.allocator.free(data);
+        if (self.log.poisoned) return error.WriterPoisoned;
+        const data = self.registry.entries.get(name) orelse return error.SnapshotNotFound;
         try self.transact(&.{.{ .replace_state = data }});
     }
 
     pub fn listSnapshots(self: *Engine) !void {
         if (self.log.poisoned) return error.WriterPoisoned;
-        try snapshots.list(self.allocator, self.io, self.root);
+        var it = self.registry.entries.keyIterator();
+        while (it.next()) |name| std.debug.print("{s}\n", .{name.*});
     }
 
     pub fn verify(self: *Engine) !usize {
@@ -374,6 +372,8 @@ pub const Engine = struct {
             try objects.verify(self.allocator, self.io, self.root, digest);
             checked += 1;
         }
+        var snapshots_it = self.registry.entries.valueIterator();
+        while (snapshots_it.next()) |state| try self.validateReferences(state.*);
         return checked;
     }
 
