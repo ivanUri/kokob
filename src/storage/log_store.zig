@@ -301,7 +301,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             }
         }
 
-        fn validateCheckpoint(self: *Self) !void {
+        pub fn validateCheckpoint(self: *Self) !void {
             const checkpoint_mod = @import("checkpoint.zig");
             self.invalid_checkpoint_slots = 0;
             self.invalid_checkpoint_slot_mask = 0;

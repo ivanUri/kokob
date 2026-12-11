@@ -328,16 +328,20 @@ pub const Engine = struct {
         }
 
         @import("storage/crash_hook.zig").hit("catalog-published");
-        self.log.checkpoint() catch |err| {
-            std.debug.print("kokob: checkpoint deferred: {s}\n", .{@errorName(err)});
-            return;
+        self.writeDerivedCheckpoint() catch |err| {
+            std.debug.print("kokob: checkpoint/image deferred: {s}\\n", .{@errorName(err)});
         };
+    }
+
+    fn writeDerivedCheckpoint(self: *Engine) !void {
+        if (self.log.generation == std.math.maxInt(u64)) return error.CheckpointGenerationLimit;
+        try self.log.checkpoint();
         @import("storage/crash_hook.zig").hit("checkpoint-published");
-        const serialized = self.catalog.encode() catch return;
+        const serialized = try self.catalog.encode();
         defer self.allocator.free(serialized);
-        const registry_bytes = self.registry.encode() catch return;
+        const registry_bytes = try self.registry.encode();
         defer self.allocator.free(registry_bytes);
-        const image = checkpoint_image.encode(self.allocator, .{
+        const image = try checkpoint_image.encode(self.allocator, .{
             .generation = self.log.generation,
             .last_sequence = self.log.checkpoint_sequence,
             .committed_transactions = self.log.checkpoint_transactions,
@@ -345,21 +349,38 @@ pub const Engine = struct {
             .log_digest = self.log.checkpoint_digest,
             .state = serialized,
             .registry = registry_bytes,
-        }) catch |err| {
-            std.debug.print("kokob: catalog checkpoint image deferred: {s}\n", .{@errorName(err)});
-            return;
-        };
+        });
         defer self.allocator.free(image);
-        const image_path = self.allocator.print("{s}/state/catalog-{d}.bin", .{ self.root, self.log.generation % 2 }) catch |err| {
-            std.debug.print("kokob: catalog checkpoint path deferred: {s}\n", .{@errorName(err)});
-            return;
-        };
+        const image_path = try self.allocator.print("{s}/state/catalog-{d}.bin", .{ self.root, self.log.generation % 2 });
         defer self.allocator.free(image_path);
-        self.log.backend.atomicWrite(image_path, image) catch |err| {
-            std.debug.print("kokob: catalog checkpoint image deferred: {s}\n", .{@errorName(err)});
-            return;
-        };
+        try self.log.backend.atomicWrite(image_path, image);
         @import("storage/crash_hook.zig").hit("image-published");
+    }
+
+    /// Regenerate both derived slots from independently verified WAL state.
+    /// Never repair authoritative bytes or silently discard corruption.
+    pub fn rebuildDerivedCheckpoints(self: *Engine) !void {
+        try self.requireMaintenanceWriter();
+        try self.log.verifyIntegrity();
+        if (self.log.needs_recovery) return error.RecoveryRequired;
+        try self.verifyReplayEquivalence();
+        if (self.log.generation > std.math.maxInt(u64)-2) return error.CheckpointGenerationLimit;
+        const folder = try self.allocator.print("{s}/state", .{self.root});
+        defer self.allocator.free(folder);
+        var dir = try std.Io.Dir.cwd().openDir(self.io, folder, .{ .follow_symlinks = false });
+        defer dir.close(self.io);
+        for ([_][]const u8{ "checkpoint-0.bin", "checkpoint-1.bin", "catalog-0.bin", "catalog-1.bin" }) |name| {
+            const file = dir.openFile(self.io, name, .{ .allow_directory = false, .follow_symlinks = false }) catch |err| switch (err) {
+                error.FileNotFound => continue,
+                else => return err,
+            };
+            file.close(self.io);
+        }
+        try self.writeDerivedCheckpoint();
+        try self.writeDerivedCheckpoint();
+        try self.log.validateCheckpoint();
+        if (!self.log.checkpoint_valid or self.log.invalid_checkpoint_slots != 0) return error.CheckpointRepairFailed;
+        self.checkpoint_image_fallback = false;
     }
 
     pub fn transact(self: *Engine, mutations: []const Mutation) !void {

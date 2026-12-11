@@ -32,21 +32,21 @@ fn less(_: void, x: Action, y: Action) bool { return std.mem.order(u8, x.path, y
 fn hash(bytes: []const u8) [32]u8 { var out: [32]u8 = undefined; Sha.hash(bytes, &out, .{}); return out; }
 fn updateInt(h: *Sha, n: u64) void { var b: [8]u8 = undefined; std.mem.writeInt(u64, &b, n, .little); h.update(&b); }
 fn updateSlice(h: *Sha, b: []const u8) void { updateInt(h, b.len); h.update(b); }
-fn finalize(engine: *Engine, plan: *Plan) void {
-    std.mem.sort(Action, plan.actions.items, {}, less);
+fn finalize(engine: *Engine, draft: *Plan) void {
+    std.mem.sort(Action, draft.actions.items, {}, less);
     var h = Sha.init(.{});
     h.update("KokoB/maintenance/v1");
     updateSlice(&h, engine.root);
-    updateSlice(&h, @tagName(plan.mode));
+    updateSlice(&h, @tagName(draft.mode));
     h.update(&engine.log.previous_digest);
     updateInt(&h, engine.log.next_sequence);
-    for (plan.actions.items) |action| {
+    for (draft.actions.items) |action| {
         updateSlice(&h, action.path); updateInt(&h, action.before_bytes); updateInt(&h, action.after_bytes);
         h.update(&action.before_hash); h.update(&action.after_hash);
     }
     var digest: [32]u8 = undefined;
     h.final(&digest);
-    plan.token = std.fmt.bytesToHex(digest, .lower);
+    draft.token = std.fmt.bytesToHex(digest, .lower);
 }
 
 const Fingerprint = struct { size: u64, digest: [32]u8 };
@@ -65,15 +65,15 @@ fn fingerprint(io: std.Io, file: std.Io.File) !Fingerprint {
     var digest: [32]u8 = undefined; h.final(&digest);
     return .{ .size = size, .digest = digest };
 }
-fn candidate(engine: *Engine, plan: *Plan, dir: *std.Io.Dir, folder: []const u8, name: []const u8) !void {
+fn candidate(engine: *Engine, draft: *Plan, dir: *std.Io.Dir, folder: []const u8, name: []const u8) !void {
     const file = try dir.openFile(engine.io, name, .{ .allow_directory = false, .follow_symlinks = false });
     defer file.close(engine.io);
     const fp = try fingerprint(engine.io, file);
     const path = try engine.allocator.print("{s}/{s}", .{folder, name}); defer engine.allocator.free(path);
-    try plan.add(path, fp.size, 0, fp.digest, @splat(0));
+    try draft.add(path, fp.size, 0, fp.digest, @splat(0));
 }
 
-fn scanFolder(engine: *Engine, plan: *Plan, roots: *const std.StringHashMap(bool), relative: []const u8) !void {
+fn scanFolder(engine: *Engine, draft: *Plan, roots: *const std.StringHashMap(bool), relative: []const u8) !void {
     const a = engine.allocator;
     const path = try a.print("{s}/{s}", .{engine.root, relative}); defer a.free(path);
     var dir = std.Io.Dir.cwd().openDir(engine.io, path, .{ .iterate = true, .follow_symlinks = false }) catch |err| switch (err) {
@@ -84,19 +84,19 @@ fn scanFolder(engine: *Engine, plan: *Plan, roots: *const std.StringHashMap(bool
     var it = dir.iterate();
     while (try it.next(engine.io)) |entry| {
         if (entry.kind != .file) continue;
-        if (plan.mode == .cleanup) {
-            if (Engine.isAtomicTemporaryName(entry.name)) try candidate(engine, plan, &dir, relative, entry.name);
-        } else if (plan.mode == .gc and std.mem.eql(u8, relative, "manifests")) {
+        if (draft.mode == .cleanup) {
+            if (Engine.isAtomicTemporaryName(entry.name)) try candidate(engine, draft, &dir, relative, entry.name);
+        } else if (draft.mode == .gc and std.mem.eql(u8, relative, "manifests")) {
             if (entry.name.len == 69 and std.mem.endsWith(u8, entry.name, ".kobm") and Engine.isHex(entry.name[0..64]) and !roots.contains(entry.name[0..64]))
-                try candidate(engine, plan, &dir, relative, entry.name);
-        } else if (plan.mode == .gc and std.mem.startsWith(u8, relative, "objects/")) {
+                try candidate(engine, draft, &dir, relative, entry.name);
+        } else if (draft.mode == .gc and std.mem.startsWith(u8, relative, "objects/")) {
             if (entry.name.len == 64 and Engine.isHex(entry.name) and std.mem.eql(u8, relative[8..], entry.name[0..2]) and !roots.contains(entry.name))
-                try candidate(engine, plan, &dir, relative, entry.name);
+                try candidate(engine, draft, &dir, relative, entry.name);
         }
     }
 }
 
-fn scanObjects(engine: *Engine, plan: *Plan, roots: *const std.StringHashMap(bool)) !void {
+fn scanObjects(engine: *Engine, draft: *Plan, roots: *const std.StringHashMap(bool)) !void {
     const a = engine.allocator;
     const folder = try a.print("{s}/objects", .{engine.root}); defer a.free(folder);
     var dir = try std.Io.Dir.cwd().openDir(engine.io, folder, .{ .iterate = true, .follow_symlinks = false }); defer dir.close(engine.io);
@@ -104,7 +104,7 @@ fn scanObjects(engine: *Engine, plan: *Plan, roots: *const std.StringHashMap(boo
     while (try it.next(engine.io)) |entry| {
         if (entry.kind != .directory or entry.name.len != 2 or !Engine.isHex(entry.name)) continue;
         const relative = try a.print("objects/{s}", .{entry.name}); defer a.free(relative);
-        try scanFolder(engine, plan, roots, relative);
+        try scanFolder(engine, draft, roots, relative);
     }
 }
 
@@ -114,7 +114,7 @@ fn openPacked(engine: *Engine) !?ContentStore {
         else => return err,
     };
 }
-fn planPacks(engine: *Engine, plan: *Plan) !void {
+fn planPacks(engine: *Engine, draft: *Plan) !void {
     var store = (try openPacked(engine)) orelse return; defer store.deinit();
     var live = try compaction.mark(engine.allocator, engine.io, engine.root, &store); defer live.deinit();
     var id: u64 = 1;
@@ -124,7 +124,7 @@ fn planPacks(engine: *Engine, plan: *Plan) !void {
         const after = try compaction.rewrite(engine.allocator, &store.chunks, &live, id, before); defer engine.allocator.free(after);
         if (std.mem.eql(u8, before, after)) continue;
         const relative = try engine.allocator.print("packs/pack-{d:0>8}.bin", .{id}); defer engine.allocator.free(relative);
-        try plan.add(relative, before.len, after.len, hash(before), hash(after));
+        try draft.add(relative, before.len, after.len, hash(before), hash(after));
     }
 }
 fn requireClean(engine: *Engine) !void {
@@ -174,6 +174,20 @@ fn applyPacks(engine: *Engine, current: *const Plan) !void {
     if (current.actions.items.len == 0) return;
     var store = (try openPacked(engine)) orelse return error.MissingPack; defer store.deinit();
     var live = try compaction.mark(engine.allocator, engine.io, engine.root, &store); defer live.deinit();
+    // Establish durable absence of previously swept manifests before reclaiming
+    // their chunks. A crash before unlink directory sync may resurrect an
+    // orphan manifest; this barrier makes its current absence durable.
+    const manifests = try engine.allocator.print("{s}/manifests", .{engine.root});
+    defer engine.allocator.free(manifests);
+    var manifest_dir = std.Io.Dir.cwd().openDir(engine.io, manifests, .{ .follow_symlinks = false }) catch |err| switch (err) {
+        error.FileNotFound => null,
+        else => return err,
+    };
+    if (manifest_dir) |*dir| {
+        dir.close(engine.io);
+        try durability.syncDirectory(engine.allocator, manifests);
+    }
+    try durability.syncDirectory(engine.allocator, engine.root);
     for (current.actions.items) |action| {
         const id = try std.fmt.parseInt(u64, action.path["packs/pack-".len..action.path.len-4], 10);
         const path = try store.chunks.path(.{ .number = id }); defer engine.allocator.free(path);
@@ -210,6 +224,10 @@ pub fn apply(engine: *Engine, mode: Mode, token: []const u8) !Result {
 
 /// Explicit external repair of a loose representation. Source digest must
 /// match; other corruption (packs, manifests, WAL) is never suppressed.
+pub fn repairCheckpoints(engine: *Engine) !void {
+    try engine.rebuildDerivedCheckpoints();
+}
+
 pub fn repairBlob(engine: *Engine, id: ids.BlobId, source: []const u8) !void {
     try engine.requireMaintenanceWriter();
     const file = try std.Io.Dir.cwd().openFile(engine.io, source, .{ .allow_directory = false, .follow_symlinks = false });
