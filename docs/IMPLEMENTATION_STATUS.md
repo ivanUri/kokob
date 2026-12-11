@@ -1,9 +1,9 @@
 # KokoB Implementation Status
 
 **Last updated:** 2026-12-11  
-**Branch:** main (PR #2 merged)  
+**Branch:** feature/p0-recovery-hardening (based on merged PR #2)  
 **Toolchain:** Zig 0.17.1  
-**Latest verified CI before final hardening:** PASS — commit \`1bc7978b5a9b7ce969183d47d1e4357399d1b717\` (build + tests; 21 tests). New backend-lock and fault-seam changes are awaiting CI.  
+**Baseline verified CI:** PASS — main commit 8dc6ab9e04207ff77f17ecd42a7859ff5d20b7df. Recovery hardening branch CI pending.
 **Purpose:** authoritative handoff log. Update this file in every implementation batch.
 
 ## Product principles
@@ -100,3 +100,11 @@
 4. Update this file with completed, incomplete, deferred and next actions.
 5. Run exact Zig 0.17.1 CI.
 6. Never mark a feature complete because code exists; require behavior tests.
+
+## P0.3 recovery hardening — 2026-12-12
+- Implemented rotation failure ownership fix and writer poisoning.
+- Preserve last committed replay anchor when the final segment is empty.
+- Reject checkpoint publication during active transactions or poisoned writer state.
+- Fail closed on Engine catalog publication error after durable commit; reopen required.
+- Added exhaustive transaction byte-cut fault test (289 cut positions); CI verification pending.
+- Still pending: directory sync, checkpoint catalog image and suffix replay, process-kill tests, seeded mixed fault schedules, full integrity verification.
