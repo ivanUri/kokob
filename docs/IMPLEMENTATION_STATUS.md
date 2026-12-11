@@ -1,7 +1,7 @@
 # KokoB Implementation Status
 
 **Last updated:** 2026-12-11  
-**Branch:** feature/p0-durable-engine-integration (PR #2)  
+**Branch:** main (PR #2 merged)  
 **Toolchain:** Zig 0.17.1  
 **Latest verified CI before final hardening:** PASS — commit \`1bc7978b5a9b7ce969183d47d1e4357399d1b717\` (build + tests; 21 tests). New backend-lock and fault-seam changes are awaiting CI.  
 **Purpose:** authoritative handoff log. Update this file in every implementation batch.
