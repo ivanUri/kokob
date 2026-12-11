@@ -1,4 +1,5 @@
 const std = @import("std");
+const durability = @import("durability.zig");
 
 /// Minimal storage contract used by the log engine. Implementations must make
 /// writeAt append-safe, sync durable, and truncate persistent before returning.
@@ -28,6 +29,7 @@ pub const FileSystem = struct {
     pub fn create(self: *FileSystem, path: []const u8) !void {
         const file = try std.Io.Dir.cwd().createFile(self.io, path, .{ .exclusive = true, .read = true, .lock = .exclusive });
         file.close(self.io);
+        durability.syncParentDirectory(self.allocator, path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
     }
     pub fn writeAt(self: *FileSystem, path: []const u8, offset: u64, bytes: []const u8) !void {
         const file = std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive }) catch |err| switch (err) {
@@ -49,6 +51,7 @@ pub const FileSystem = struct {
         try atomic.file.writePositionalAll(self.io, bytes, 0);
         try atomic.file.sync(self.io);
         try atomic.replace(self.io);
+        durability.syncParentDirectory(self.allocator, path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
     }
     pub fn sync(self: *FileSystem, path: []const u8) !void {
         const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive });
