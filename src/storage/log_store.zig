@@ -416,7 +416,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             return self.beginReserved(id, 0);
         }
         pub const max_batch_operations: usize = 4096;
-        pub const max_batch_payload_bytes: usize = max_bytes - 1024;
+        pub const max_batch_payload_bytes: usize = if (max_bytes > 404) @min(max_bytes - 404, 60 * 1024 * 1024) else 0;
 
         pub fn beginReserved(self: *Self, id: [16]u8, operation_payload_bytes: usize) !void {
             return self.beginReservedBatch(id, 1, operation_payload_bytes);
