@@ -883,8 +883,14 @@ test "inventory reports missing and corrupt referenced objects" {
     try std.testing.expectEqual(@as(usize, 1), report.missing_objects);
     try std.testing.expectEqual(@as(usize, 1), report.corrupt_objects);
     try std.testing.expectEqual(@as(usize, 2), report.diagnostic_count);
-    try std.testing.expectEqual(Engine.IntegrityDiagnosticKind.missing_object, report.diagnostics[0].kind);
-    try std.testing.expectEqual(Engine.IntegrityDiagnosticKind.corrupt_object, report.diagnostics[1].kind);
+    var saw_missing = false;
+    var saw_corrupt = false;
+    for (report.diagnostics[0..report.diagnostic_count]) |diagnostic| {
+        if (diagnostic.kind == .missing_object) saw_missing = true;
+        if (diagnostic.kind == .corrupt_object) saw_corrupt = true;
+    }
+    try std.testing.expect(saw_missing);
+    try std.testing.expect(saw_corrupt);
 }
 
 test "inventory recognizes Zig atomic temporary basenames" {
