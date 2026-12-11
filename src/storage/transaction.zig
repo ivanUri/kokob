@@ -32,7 +32,9 @@ pub const Builder = struct {
         var payload: [commit_payload_size]u8 = @splat(0);
         @memcpy(payload[0..16], &self.id);
         std.mem.writeInt(u64, payload[16..24], self.operation_count, .little);
-        self.hasher.final(payload[24..56]);
+        var digest: [32]u8 = undefined;
+        self.hasher.final(&digest);
+        @memcpy(payload[24..56], &digest);
         _ = try self.writer.append(.transaction_commit, &payload);
         try self.writer.sync();
         self.finished = true;
