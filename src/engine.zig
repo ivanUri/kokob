@@ -562,3 +562,39 @@ test "snapshot registry survives checkpoint reopen without manifest files" {
     try writer.restore("saved");
     try std.testing.expectEqual(digest, writer.catalog.find("sample").?);
 }
+
+test "nonempty batch and snapshot replacement survive reopen" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/nonempty-batch", .{tmp.sub_path});
+    defer a.free(root);
+    var first: [64]u8 = undefined;
+    var second: [64]u8 = undefined;
+    {
+        var engine = try Engine.open(a, std.testing.io, root);
+        defer engine.deinit();
+        first = try objects.put(a, std.testing.io, root, "first");
+        second = try objects.put(a, std.testing.io, root, "second");
+        try engine.transact(&.{
+            .{ .put_reference = .{ .key = "a", .digest = first } },
+            .{ .put_reference = .{ .key = "b", .digest = second } },
+        });
+        try engine.snapshot("saved");
+        const before = engine.log.committed_transactions;
+        try std.testing.expectError(error.InvalidManifest, engine.transact(&.{
+            .{ .put_reference = .{ .key = "a", .digest = second } },
+            .{ .replace_state = "invalid" },
+        }));
+        try std.testing.expectEqual(before, engine.log.committed_transactions);
+        try std.testing.expectEqual(first, engine.catalog.find("a").?);
+        try engine.transact(&.{.{ .put_reference = .{ .key = "a", .digest = second } }});
+        try engine.snapshot("saved");
+        try engine.transact(&.{.{ .replace_state = "" }});
+    }
+    var reopened = try Engine.open(a, std.testing.io, root);
+    defer reopened.deinit();
+    try reopened.restore("saved");
+    try std.testing.expectEqual(second, reopened.catalog.find("a").?);
+    try std.testing.expectEqual(second, reopened.catalog.find("b").?);
+}
