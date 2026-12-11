@@ -241,7 +241,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
         pub fn beginReserved(self: *Self, id: [16]u8, operation_payload_bytes: usize) !void {
             if (self.active_transaction) return error.TransactionAlreadyActive;
             if (self.poisoned) return error.WriterPoisoned;
-            const required = 3 * format.header_size + 16 + operation_payload_bytes + 56 + segment.footer_payload_size;
+            const required = 3 * format.header_size + 32 + operation_payload_bytes + 56 + segment.footer_payload_size;
             if (required > max_bytes) return error.TransactionTooLarge;
             if (self.offset + required > max_bytes) try self.rotate();
             self.transaction_id = id;
