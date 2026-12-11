@@ -755,3 +755,63 @@ test "seeded fault matrix preserves committed prefix across reopen" {
         }
     }
 }
+
+
+test "bounded batch transaction commits multiple operations atomically" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
+    const operations = [_][]const u8{ "object-a", "object-b", "revision-a" };
+    {
+        var log = try TestLog.init(a, &backend, "batch-store");
+        try log.commitBatch(@splat(0x44), &operations);
+        try std.testing.expectEqual(@as(u64, 1), log.committed_transactions);
+        try std.testing.expectEqual(@as(u64, 3), log.committed_operations);
+        log.deinit();
+    }
+    try backend.crash();
+    {
+        var reopened = try TestLog.init(a, &backend, "batch-store");
+        const Context = struct {
+            count: usize = 0,
+            pub fn apply(self: *@This(), _: [16]u8, payload: []const u8) !void {
+                const expected = [_][]const u8{ "object-a", "object-b", "revision-a" };
+                try std.testing.expectEqualStrings(expected[self.count], payload);
+                self.count += 1;
+            }
+        };
+        var context: Context = .{};
+        const summary = try reopened.replay(&context, Context.apply);
+        try std.testing.expectEqual(@as(u64, 1), summary.committed_transactions);
+        try std.testing.expectEqual(@as(u64, 3), summary.committed_operations);
+        try std.testing.expectEqual(@as(usize, 3), context.count);
+        reopened.deinit();
+    }
+}
+
+test "batch reservation rejects missing and excess operations" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
+    var log = try TestLog.init(a, &backend, "batch-reservation-store");
+    defer log.deinit();
+
+    try log.beginReservedBatch(@splat(0x51), 2, 6);
+    try log.operation("one");
+    try std.testing.expectError(error.TransactionReservationIncomplete, log.commit());
+    log.abort();
+    try std.testing.expect(log.poisoned);
+
+    var clean_backend = backend_mod.MemoryFault.init(a);
+    defer clean_backend.deinit();
+    var clean_log = try TestLog.init(a, &clean_backend, "batch-excess-store");
+    defer clean_log.deinit();
+    try clean_log.beginReservedBatch(@splat(0x52), 1, 3);
+    try clean_log.operation("one");
+    try std.testing.expectError(error.TransactionReservationExceeded, clean_log.operation("two"));
+    clean_log.abort();
+}
