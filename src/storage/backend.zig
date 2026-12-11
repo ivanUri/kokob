@@ -529,6 +529,9 @@ pub const MemoryFault = struct {
         errdefer copy.deinit(self.allocator);
         try copy.appendSlice(self.allocator, source.items);
         try self.files.put(try self.allocator.dupe(u8, target_path), copy);
+        // ArrayList ownership moved into files; prevent errdefer from freeing
+        // the same allocation when an after-effect fault is returned below.
+        copy = .empty;
         if (self.pending_links.fetchRemove(target_path)) |old| {
             self.allocator.free(old.key);
             self.allocator.free(old.value);
