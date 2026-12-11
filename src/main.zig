@@ -47,7 +47,8 @@ fn run(init: std.process.Init) !void {
     else
         ".kokob";
 
-    var engine = try Engine.open(allocator, init.io, root);
+    const read_only = std.mem.eql(u8, command, "verify") or std.mem.eql(u8, command, "list") or std.mem.eql(u8, command, "get");
+    var engine = if (read_only) try Engine.openReadOnly(allocator, init.io, root) else try Engine.open(allocator, init.io, root);
     defer engine.deinit();
     if (!Engine.directorySyncSupported()) {
         std.debug.print("warning: this platform does not provide KokoB directory metadata sync; file contents are synced, but create/rename power-loss durability is not guaranteed\n", .{});
@@ -86,6 +87,8 @@ test {
     _ = @import("core/ids.zig");
     _ = @import("core/format.zig");
     _ = @import("storage/manifest.zig");
+    _ = @import("storage/catalog.zig");
+    _ = @import("storage/snapshot_registry.zig");
     _ = @import("storage/segment.zig");
     _ = @import("storage/transaction.zig");
     _ = @import("storage/recovery.zig");
