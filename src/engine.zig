@@ -59,9 +59,9 @@ pub const Engine = struct {
         const current = try manifest.read(self.allocator, self.root, "state/working.manifest");
         defer self.allocator.free(current);
         var checked: usize = 0;
-        var lines = std.mem.splitScalar(u8, current, '\\n');
+        var lines = std.mem.splitScalar(u8, current, '\n');
         while (lines.next()) |line| {
-            const tab = std.mem.indexOfScalar(u8, line, '\\t') orelse continue;
+            const tab = std.mem.indexOfScalar(u8, line, '\t') orelse continue;
             try objects.verify(self.allocator, self.root, line[tab + 1 ..]);
             checked += 1;
         }
