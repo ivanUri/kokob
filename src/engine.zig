@@ -220,8 +220,9 @@ pub const Engine = struct {
         if (self.read_only) return error.ReadOnly;
         if (mutations.len == 0 or mutations.len > Log.max_batch_operations) return error.InvalidBatchOperationCount;
         const encoded = try self.allocator.alloc([]u8, mutations.len);
+        var initialized: usize = 0;
         defer {
-            for (encoded) |payload| self.allocator.free(payload);
+            for (encoded[0..initialized]) |payload| self.allocator.free(payload);
             self.allocator.free(encoded);
         }
         const views = try self.allocator.alloc([]const u8, mutations.len);
@@ -255,6 +256,7 @@ pub const Engine = struct {
                     break :blk payload;
                 },
             };
+            initialized += 1;
             views[i] = encoded[i];
         }
         try self.commitOperations(views);
