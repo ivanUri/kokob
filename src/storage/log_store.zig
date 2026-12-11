@@ -22,6 +22,7 @@ pub fn LogStore(comptime Backend: type) type {
         committed_transactions: u64 = 0,
         committed_operations: u64 = 0,
         generation: u64 = 0,
+        poisoned: bool = false,
 
         pub fn init(allocator: std.mem.Allocator, backend: Backend, root: []const u8) !Self {
             var self = Self{ .allocator = allocator, .backend = backend, .root = try allocator.dupe(u8, root) };
@@ -41,7 +42,11 @@ pub fn LogStore(comptime Backend: type) type {
             const path = try self.segmentPath(self.segment_number);
             defer self.allocator.free(path);
             try self.backend.create(path);
+            self.current_path = try self.allocator.dupe(u8, path);
             self.offset = 0;
+            self.segment_first_sequence = 0;
+            self.segment_last_sequence = 0;
+            self.segment_record_count = 0;
         }
         fn recoverSegments(self: *Self) !void {
             var number: u64 = 1;
@@ -51,9 +56,34 @@ pub fn LogStore(comptime Backend: type) type {
                 const maybe = try self.backend.readAll(path);
                 if (maybe == null) break;
                 const bytes = maybe.?;
-                const scan = segment.scanBytesFrom(self.allocator, bytes, true, self.next_sequence, self.previous_digest) catch return error.CorruptSegment;
+                var scan = segment.scanBytesFrom(self.allocator, bytes, true, self.next_sequence, self.previous_digest) catch return error.CorruptSegment;
+                // A transaction is never allowed to cross a segment boundary. If the
+                // process died before Commit, remove the entire transaction, not just
+                // a torn final frame, before accepting new appends.
+                var pending_begin: ?usize = null;
+                for (scan.records) |record| {
+                    switch (record.header.record_type) {
+                        .transaction_begin => {
+                            if (pending_begin != null) return error.CorruptSegment;
+                            pending_begin = record.offset;
+                        },
+                        .transaction_commit => {
+                            if (pending_begin == null) return error.CorruptSegment;
+                            pending_begin = null;
+                        },
+                        .transaction_operation => if (pending_begin == null) return error.CorruptSegment,
+                        else => if (pending_begin != null) return error.CorruptSegment,
+                    }
+                }
+                if (pending_begin) |begin_offset| {
+                    try self.backend.truncate(path, begin_offset);
+                    self.allocator.free(scan.bytes);
+                    self.allocator.free(scan.records);
+                    const repaired = try self.backend.readAll(path) orelse return error.CorruptSegment;
+                    scan = try segment.scanBytesFrom(self.allocator, repaired, false, self.next_sequence, self.previous_digest);
+                }
                 defer scan.deinit(self.allocator);
-                if (scan.valid_length != bytes.len) {
+                if (scan.valid_length != scan.bytes.len) {
                     try self.backend.truncate(path, scan.valid_length);
                     try self.backend.sync(path);
                 }
@@ -61,58 +91,73 @@ pub fn LogStore(comptime Backend: type) type {
                 self.offset = scan.valid_length;
                 self.next_sequence = scan.next_sequence;
                 self.previous_digest = scan.last_digest;
-                // Replay is performed by replay(); this pass validates global sequence and chain.
+                self.segment_first_sequence = scan.first_sequence;
+                self.segment_last_sequence = scan.last_sequence;
+                self.segment_record_count = scan.record_count;
                 if (scan.sealed) {
                     const next_path = try self.segmentPath(number + 1);
                     defer self.allocator.free(next_path);
                     const next = try self.backend.readAll(next_path);
-                    if (next) |owned| self.allocator.free(owned);
-                    if (next != null) continue;
-                    self.offset = 0;
+                    if (next) |owned| {
+                        self.allocator.free(owned);
+                        continue;
+                    }
                     try self.createNextSegment();
-                    break;
+                    return;
                 }
-                break;
+                self.current_path = try self.allocator.dupe(u8, path);
+                return;
             }
         }
         fn rotate(self: *Self) !void {
             if (self.active_transaction) return error.TransactionTooLarge;
-            const footer_payload_size = segment.footer_payload_size;
-            var payload: [footer_payload_size]u8 = @splat(0);
+            if (self.poisoned) return error.WriterPoisoned;
+            var payload: [segment.footer_payload_size]u8 = @splat(0);
             @memcpy(payload[0..4], segment.footer_magic);
-            // Empty/non-empty range is derived from segment-local record tracking below.
             std.mem.writeInt(u64, payload[4..12], self.segment_first_sequence, .little);
             std.mem.writeInt(u64, payload[12..20], self.segment_last_sequence, .little);
             std.mem.writeInt(u64, payload[20..28], self.segment_record_count, .little);
             @memcpy(payload[28..60], &self.previous_digest);
             const encoded = try format.encodeFrame(self.allocator, .segment_footer, 0, self.next_sequence, self.previous_digest, &payload);
             defer self.allocator.free(encoded);
-            try self.backend.writeAt(self.current_path, self.offset, encoded);
+            self.backend.writeAt(self.current_path, self.offset, encoded) catch |err| {
+                self.poisoned = true;
+                return err;
+            };
             self.offset += encoded.len;
             self.previous_digest = format.frameDigest(encoded[0..format.header_size], &payload);
             self.next_sequence += 1;
-            try self.backend.sync(self.current_path);
-            self.current_path = try self.segmentPath(self.segment_number + 1);
-            errdefer self.allocator.free(self.current_path);
+            self.backend.sync(self.current_path) catch |err| {
+                self.poisoned = true;
+                return err;
+            };
+            self.allocator.free(self.current_path);
             self.segment_number += 1;
-            try self.backend.create(self.current_path);
+            const next_path = try self.segmentPath(self.segment_number);
+            errdefer self.allocator.free(next_path);
+            try self.backend.create(next_path);
+            self.current_path = next_path;
             self.offset = 0;
             self.segment_first_sequence = 0;
             self.segment_last_sequence = 0;
             self.segment_record_count = 0;
         }
+
         current_path: []const u8 = "",
         segment_first_sequence: u64 = 0,
         segment_last_sequence: u64 = 0,
         segment_record_count: u64 = 0,
 
         fn appendRecord(self: *Self, kind: format.RecordType, payload: []const u8) !void {
+            if (self.poisoned) return error.WriterPoisoned;
+            const required = format.header_size + payload.len;
+            if (self.offset + required + format.header_size + segment.footer_payload_size > segment_limit) try self.rotate();
             const encoded = try format.encodeFrame(self.allocator, kind, 0, self.next_sequence, self.previous_digest, payload);
             defer self.allocator.free(encoded);
-            if (self.offset + encoded.len + format.header_size + segment.footer_payload_size > segment_limit) {
-                try self.rotate();
-            }
-            try self.backend.writeAt(self.current_path, self.offset, encoded);
+            self.backend.writeAt(self.current_path, self.offset, encoded) catch |err| {
+                self.poisoned = true;
+                return err;
+            };
             self.offset += encoded.len;
             self.previous_digest = format.frameDigest(encoded[0..format.header_size], payload);
             self.next_sequence += 1;
@@ -123,6 +168,7 @@ pub fn LogStore(comptime Backend: type) type {
 
         pub fn begin(self: *Self, id: [16]u8) !void {
             if (self.active_transaction) return error.TransactionAlreadyActive;
+            if (self.poisoned) return error.WriterPoisoned;
             self.transaction_id = id;
             self.operation_count = 0;
             self.transaction_hash = std.crypto.hash.sha2.Sha256.init(.{});
@@ -131,6 +177,7 @@ pub fn LogStore(comptime Backend: type) type {
         }
         pub fn operation(self: *Self, payload: []const u8) !void {
             if (!self.active_transaction) return error.TransactionNotActive;
+            if (self.poisoned) return error.WriterPoisoned;
             if (payload.len > format.max_record_payload - 16) return error.PayloadTooLarge;
             const bytes = try self.allocator.alloc(u8, 16 + payload.len);
             defer self.allocator.free(bytes);
@@ -142,6 +189,7 @@ pub fn LogStore(comptime Backend: type) type {
         }
         pub fn commit(self: *Self) !void {
             if (!self.active_transaction) return error.TransactionNotActive;
+            if (self.poisoned) return error.WriterPoisoned;
             var payload: [56]u8 = @splat(0);
             @memcpy(payload[0..16], &self.transaction_id);
             std.mem.writeInt(u64, payload[16..24], self.operation_count, .little);
@@ -149,7 +197,10 @@ pub fn LogStore(comptime Backend: type) type {
             self.transaction_hash.final(&digest);
             @memcpy(payload[24..56], &digest);
             try self.appendRecord(.transaction_commit, &payload);
-            try self.backend.sync(self.current_path);
+            self.backend.sync(self.current_path) catch |err| {
+                self.poisoned = true;
+                return err;
+            };
             self.active_transaction = false;
             self.committed_transactions += 1;
             self.committed_operations += self.operation_count;
