@@ -180,14 +180,20 @@ pub const Engine = struct {
         try self.log.beginReservedBatch(id, operations.len, total_bytes);
         errdefer self.log.abort();
         for (operations) |payload| try self.log.operation(payload);
-        try self.log.commit();
+        self.log.commit() catch {
+            self.log.poisoned = true;
+            return error.CommitOutcomeUnknown;
+        };
 
         self.allocator.free(self.state);
         self.state = staged_state;
         staged_state_owned = false;
         errdefer self.log.poisoned = true;
         for (operations) |payload| {
-            if (payload.len != 0 and payload[0] == snapshot_operation) try self.applyRecoveredOperation(id, payload);
+            if (payload.len != 0 and payload[0] == snapshot_operation) self.applyRecoveredOperation(id, payload) catch {
+                self.log.poisoned = true;
+                return error.CommittedRecoveryRequired;
+            };
         }
 
         self.log.checkpoint() catch |err| {
@@ -238,6 +244,7 @@ pub const Engine = struct {
                 },
                 .put_reference => |put| blk: {
                     if (!key.isSafeName(put.key) or put.key.len > 180) return error.InvalidKey;
+                    try objects.verify(self.allocator, self.io, self.root, &put.digest);
                     const payload = try self.allocator.alloc(u8, 3 + put.key.len + 64);
                     payload[0] = put_operation;
                     std.mem.writeInt(u16, payload[1..3], @intCast(put.key.len), .little);
@@ -278,6 +285,12 @@ pub const Engine = struct {
             const data = payload[3 + name_len ..];
             const path = try self.allocator.print("{s}/snapshots/{s}.manifest", .{ self.root, name });
             defer self.allocator.free(path);
+            if (self.read_only) {
+                const existing = try self.log.backend.readAll(path) orelse return error.StoreNeedsRecovery;
+                defer self.allocator.free(existing);
+                if (!std.mem.eql(u8, existing, data)) return error.StoreNeedsRecovery;
+                return;
+            }
             return self.log.backend.atomicWrite(path, data);
         }
         const next = try applyCatalogMutation(self.allocator, self.state, payload);
@@ -461,4 +474,17 @@ test "corrupt catalog checkpoint image falls back to authoritative WAL replay" {
     var recovered = try Engine.open(a, std.testing.io, root);
     defer recovered.deinit();
     try std.testing.expectEqualStrings("authoritative-wal-state", recovered.state);
+}
+
+ test "missing blob reference cannot commit" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}/missing-blob", .{tmp.sub_path});
+    defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root);
+    defer engine.deinit();
+    const before = engine.log.committed_transactions;
+    try std.testing.expectError(error.FileNotFound, engine.transact(&.{.{ .put_reference = .{ .key = "missing", .digest = @splat('0') } }}));
+    try std.testing.expectEqual(before, engine.log.committed_transactions);
 }
