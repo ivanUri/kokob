@@ -1,0 +1,39 @@
+const std = @import("std");
+const builtin = @import("builtin");
+
+/// Synchronize directory metadata after create/rename operations.
+/// POSIX libc is used because Zig 0.17's generic std.Io directory API has no
+/// directory-fsync operation. Windows currently reports unsupported rather
+/// than silently claiming power-loss durability.
+pub fn syncDirectory(allocator: std.mem.Allocator, path: []const u8) !void {
+    if (builtin.os.tag == .linux or builtin.os.tag == .macos or builtin.os.tag == .freebsd) {
+        const zpath = try allocator.dupeZ(u8, path);
+        defer allocator.free(zpath);
+        const fd = c_open(zpath, 0);
+        if (fd < 0) return error.DirectoryOpenFailed;
+        defer _ = c_close(fd);
+        if (c_fsync(fd) != 0) return error.DirectorySyncFailed;
+    } else {
+        return error.DirectorySyncUnsupported;
+    }
+}
+
+pub fn syncParentDirectory(allocator: std.mem.Allocator, path: []const u8) !void {
+    const index = std.mem.lastIndexOfScalar(u8, path, '/') orelse return syncDirectory(allocator, ".");
+    const parent = if (index == 0) path[0..1] else path[0..index];
+    return syncDirectory(allocator, parent);
+}
+
+extern "c" fn open(path: [*:0]const u8, flags: c_int) c_int;
+extern "c" fn fsync(fd: c_int) c_int;
+extern "c" fn close(fd: c_int) c_int;
+
+fn c_open(path: [*:0]const u8, flags: c_int) c_int {
+    return open(path, flags);
+}
+fn c_fsync(fd: c_int) c_int {
+    return fsync(fd);
+}
+fn c_close(fd: c_int) c_int {
+    return close(fd);
+}
