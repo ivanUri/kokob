@@ -607,7 +607,7 @@ test "seeded fault matrix preserves committed prefix across reopen" {
     const backend_mod = @import("backend.zig");
     const a = std.testing.allocator;
     const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
-    const footprint = 4 * format.header_size + 32 + "seeded-candidate".len + 56;
+    const footprint = 3 * format.header_size + 32 + "seeded-candidate".len + 56;
     for (0..64) |seed| {
         {
             var backend = backend_mod.MemoryFault.init(a);
