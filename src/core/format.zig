@@ -13,6 +13,8 @@ pub const RecordType = enum(u16) {
     snapshot = 4,
     tag_update = 5,
     transaction_commit = 6,
+    segment_footer = 7,
+    transaction_operation = 8,
 };
 
 pub const Header = struct {
@@ -74,6 +76,8 @@ pub fn decodeHeader(bytes: []const u8) DecodeError!Header {
         4 => .snapshot,
         5 => .tag_update,
         6 => .transaction_commit,
+        7 => .segment_footer,
+        8 => .transaction_operation,
         else => return error.InvalidRecordType,
     };
     const payload_length = std.mem.readInt(u64, bytes[20..28], .little);

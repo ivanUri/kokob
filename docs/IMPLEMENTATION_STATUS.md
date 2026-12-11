@@ -1,118 +1,121 @@
 # KokoB Implementation Status
 
 **Last updated:** 2026-12-11  
-**Branch:** `main`  
+**Branch:** feature/p0-durable-storage-engine (PR #1)  
 **Toolchain:** Zig 0.17.1  
-**Latest verified CI:** PASS — commit `0176add900ff256d31d61414e8bff504962a1eed` (version check, build, unit tests)  
-**Purpose:** Durable handoff record. Update this file in every implementation batch so work can resume without relying on chat history.
+**Latest CI:** PASS — commit `4bf99e5467e003c000095365ba98f244c596b8bd` (Zig version check, build, unit tests)  
+**Purpose:** authoritative handoff log. Update this file in every implementation batch.
 
-## Product and engineering principles
+## Product principles
+- General-purpose, embedded-first, versioned storage engine.
+- Opaque payloads; logical objects, revisions, snapshots, transactions and content identities.
+- No AI-agent, crawler, SQL, vector DB or web-archive specialization in the core.
+- Learn engineering principles from TigerBeetle; do not clone its financial model, VSR or fixed-record workload.
+- Correctness, deterministic recovery, bounded resources and fault testing before performance claims.
 
-- KokoB is a general-purpose, embedded-first, versioned storage engine.
-- It stores opaque bytes and relationships between objects, revisions, snapshots and content.
-- It is not specialized for AI agents, crawlers, web archives, SQL or vector search.
-- Learn engineering principles from TigerBeetle; do not clone its financial data model, VSR replication, fixed-record workload or implementation wholesale.
-- Correctness, deterministic recovery, explicit resource limits and fault testing precede performance claims.
+## Baseline before this batch
+- Zig pinned to 0.17.1 in package and CI.
+- v0.2 prototype CLI stores whole objects as SHA-256-addressed files.
+- Working catalog is a mutable text manifest; snapshot is a copied manifest.
+- Legacy Engine put/get/snapshot/restore still use this prototype path.
+- Existing ingest reads whole input into memory (up to 1 GiB).
+- P0 record codec v2 has 64-byte little-endian header, bounded payload, CRC32 and previous-frame SHA-256 link. It was not yet a durable log.
 
-## Repository baseline
+## Implemented in this batch (code added; CI verification pending)
+### P0.2 Segment writer/reader
+- [x] Append-only segment writer using Zig std.Io positional writes.
+- [x] Writer obtains an exclusive advisory file lock.
+- [x] Short writes handled by std.Io writePositionalAll.
+- [x] Sequential frame scanner validates sequence, checksum and hash-chain.
+- [x] Reader uses readPositionalAll and checks exact byte count.
+- [x] Segment size capped at 64 MiB.
+- [x] Torn final header/payload ignored only in recovery scan mode.
+- [x] Writer becomes poisoned after a failed append and cannot continue.
 
-- Zig pinned to 0.17.1 in `build.zig.zon` and CI.
-- CI runs exact version check, `zig build` and `zig build test`.
-- Current prototype v0.2.0 has CLI, whole-payload SHA-256 object storage, mutable text working manifest, named manifest snapshots, restore, get and basic verify.
-- Existing prototype is not production-safe: manifest writes are direct/non-atomic; no WAL, transaction, recovery, cross-process lock, pack/chunk storage or GC.
-- Existing object ingest currently reads the whole file into memory (up to 1 GiB); this is not the target streaming design.
-- The old 32-byte record header codec was not persisted as the store format. P0 introduces a new versioned codec; no compatibility with persisted v1 record files is required because v1 was not an adopted on-disk format.
+### P0.3 Segment footer and sealing
+- [x] Footer binds first/last sequence, record count and prior digest.
+- [x] Footer is chained and synced before writer reports sealed.
+- [x] Reader validates footer and rejects trailing data.
+- [ ] Multi-segment global sequence/chain and segment catalog.
 
-## Work completed in this batch
+### P0.4 Transaction protocol
+- [x] 16-byte transaction ID.
+- [x] Begin, operation and commit record types.
+- [x] Commit carries operation count and SHA-256 digest of operation payloads.
+- [x] Commit record is synced before Builder.commit returns.
+- [ ] Store-level serialized coordinator and public Engine API integration.
+- [ ] Multi-segment transaction rollover behavior.
 
-### P0.1 — Versioned record framing
+### P0.5 Recovery engine
+- [x] Sequential record validation delegated to segment scanner.
+- [x] Validates transaction ordering, IDs, operation count and digest.
+- [x] Apply callback invoked only after a valid commit.
+- [x] Incomplete trailing transaction ignored.
+- [x] Corrupt complete records fail recovery rather than being skipped.
+- [ ] Replay into live object/revision catalog.
+- [ ] Multi-segment recovery and checkpoint suffix replay.
 
-- [x] Upgrade record format codec to version 2.
-- [x] Fixed 64-byte little-endian header.
-- [x] Magic, version, record type, flags, sequence, payload length, CRC32 and previous-record SHA-256 digest.
-- [x] Bounded payload length (64 MiB).
-- [x] Complete-frame encoder.
-- [x] Frame decoder validates version, type, size, exact payload length, checksum, expected sequence and previous digest.
-- [x] SHA-256 digest over encoded header + payload for chaining.
-- [x] Unit tests for round-trip, chaining, corruption, wrong sequence, truncated input and unsupported version.
+### P0.6 Checkpoint
+- [x] Fixed 76-byte versioned checkpoint encoding.
+- [x] CRC32 validation.
+- [x] Two alternating checkpoint slots selected by generation.
+- [x] Save syncs selected slot; load chooses highest valid generation.
+- [ ] Verify checkpoint digest/sequence against actual log before trusting it.
+- [ ] Integrate checkpoint into recovery and catalog publication.
+- [ ] Directory metadata durability and platform-specific atomicity verification.
 
-**Important:** This is a codec, not yet a durable segment writer, transaction log or crash-recovery implementation. CRC32 detects accidental payload corruption; SHA-256 chain binds record order. Neither provides authentication.
+### P0.7 Fault simulator
+- [x] In-memory volatile/durable backend.
+- [x] Configurable short-write size.
+- [x] Inject write failure after byte threshold.
+- [x] Inject sync failure.
+- [x] Simulated crash discards unsynced bytes.
+- [x] Tests for short writes, failed sync and every truncated frame prefix.
+- [ ] Run actual Segment Writer/Transaction/Recovery against a pluggable backend.
+- [ ] Reproducible randomized fault seeds and failure trace.
+- [ ] Fault matrix at every transaction and checkpoint durability boundary.
 
-## P0 remaining
-
-### P0.2 — Segment I/O
-- [ ] Append-only segment writer using Zig 0.17.1 `std.Io`.
-- [ ] Reader that scans complete frames sequentially.
-- [ ] Correct handling of short reads/writes.
-- [ ] Segment footer/seal with sequence range and final digest.
-- [ ] Sync/durability API and explicit semantics.
-- [ ] No unbounded buffering.
-
-### P0.3 — Transaction protocol
-- [ ] Define transaction ID and record payload schemas.
-- [ ] Begin / operation / commit records.
-- [ ] Commit includes operation count and transaction digest.
-- [ ] One serialized commit coordinator.
-- [ ] Incomplete trailing transaction is never visible.
-- [ ] Define transaction visibility and sync order in ADR.
-
-### P0.4 — Recovery and checkpoint
-- [ ] Scan and validate segment chain.
-- [ ] Distinguish recoverable torn tail from corruption in committed prefix.
-- [ ] Replay committed transactions deterministically.
-- [ ] Atomic checkpoint publication.
-- [ ] Resume from last valid checkpoint + committed suffix.
-- [ ] Idempotence and deterministic replay tests.
-
-### P0.5 — Deterministic fault simulator
-- [ ] Controllable storage backend used by real segment/transaction/recovery code.
-- [ ] Inject short writes, write failures, sync failures, truncation, bit flips and interruption at each durability boundary.
-- [ ] Reproducible seed and failure trace.
-- [ ] Assert no partial transaction becomes visible and no acknowledged durable commit is lost under the selected durability mode.
-
-### P0.6 — Store integration and safety
-- [ ] Replace mutable working-manifest writes with transactionally published catalog state.
-- [ ] Single-writer cross-process lock.
-- [ ] Multiple-reader committed-state semantics.
-- [ ] Full integrity verification.
-- [ ] End-to-end tests and crash/reopen tests.
+## Important limitations — do not claim P0 complete
+1. New modules are not wired into existing Engine put/get/snapshot/restore.
+2. Segment Writer creates a new segment; safe reopen/truncate-and-resume is not implemented.
+3. Sequence starts at 1 per segment; multi-segment continuity is not implemented.
+4. Recovery accepts one scanned segment and applies through a callback; it does not rebuild the current manifest/catalog.
+5. Checkpoint is persisted in alternating slots but is not tied to validated log offsets or recovery.
+6. Fault simulator is an in-memory model, not yet injected into actual file I/O.
+7. No claim of power-loss durability across OS/filesystems until integration and crash/reopen tests pass.
+8. Legacy manifest writes remain non-atomic and are not production-safe.
 
 ## P0 exit criteria
+- [ ] Transactions visible all-or-nothing through public Engine API.
+- [ ] Torn tail cannot expose partial operations.
+- [ ] Acknowledged durable commit survives reopen under documented sync mode.
+- [ ] Deterministic recovery from checkpoint + committed suffix across multiple segments.
+- [ ] Corruption in committed prefix is reported.
+- [ ] Fault injection exercises actual storage at every write/sync/commit/checkpoint boundary.
+- [ ] Memory, segment, batch and replay limits explicit and tested.
+- [ ] Existing CLI uses durable transactions rather than mutable manifest writes.
+- [ ] Zig 0.17.1 CI build and tests pass.
 
-P0 is not complete until all are true:
+## Next implementation order
+1. Fix all CI errors from this branch; do not assume code compiles without Actions evidence.
+2. Add tests for footer corruption, duplicate/out-of-order sequence, hash-chain mismatch and trailing bytes.
+3. Add safe open/recover/truncate of uncommitted torn segment tails.
+4. Add global sequence and previous-segment digest in segment headers/catalog.
+5. Add multi-segment recovery.
+6. Validate checkpoint against exact committed log prefix and replay suffix.
+7. Inject fault backend beneath segment writer and transaction manager.
+8. Wire durable transaction commit/recovery into Engine and replace manifest mutation only after end-to-end crash tests.
 
-1. A transaction is visible entirely or not at all.
-2. A crash/torn tail cannot expose partial operations.
-3. A committed transaction survives reopen according to the selected sync mode.
-4. Recovery is deterministic for the same valid log/checkpoint bytes.
-5. Corruption in a committed prefix is reported, not silently skipped.
-6. Fault injection covers every write/sync/commit/checkpoint boundary.
-7. Resource use is bounded and tested.
-8. Existing CLI workflows use the durable engine, not the legacy mutable manifest path.
-9. Zig 0.17.1 CI build and tests pass.
-
-## P0 next action
-
-Implement P0.2: segment writer/reader on top of `core/format.zig`. First inspect Zig 0.17.1 `std.Io` file APIs and implement small, explicit read/write loops. Do not guess old Zig 0.15 APIs. Keep the codec independent of filesystem I/O so it remains easy to test.
-
-## Not started / explicitly deferred
-
-- Chunking (FastCDC vs fixed-size benchmark).
-- Pack storage and content index.
-- Compression (Zstandard).
-- Delta encoding.
-- LSM/B+Tree selection.
-- Garbage collection and compaction.
-- Multi-writer MVCC.
-- Replication/distributed consensus.
-- Optional server and language bindings.
+## Deferred
+- FastCDC/fixed chunk benchmark, pack storage, content index, Zstandard, delta encoding.
+- LSM/B+Tree selection, GC, compaction and read cache.
+- Multi-writer MVCC, distributed replication, server and language bindings.
 - Application-specific adapters.
 
-## Handoff checklist for every future session
-
+## Handoff protocol
 1. Read this file first.
-2. Check current `main` SHA and CI status.
-3. Inspect uncommitted/current source before editing.
+2. Inspect latest main SHA, branch diff and CI result.
+3. Read ARCHITECTURE.md, ROADMAP.md and ADRS.md before persistence changes.
 4. Update this file with completed, incomplete, deferred and next actions.
-5. Run Zig 0.17.1 build and tests through CI.
-6. Never mark an item complete solely because code exists; require tests proving behavior.
+5. Run exact Zig 0.17.1 CI.
+6. Never mark a feature complete because code exists; require behavior tests.
