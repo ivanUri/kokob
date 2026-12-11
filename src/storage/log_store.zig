@@ -328,6 +328,7 @@ test "multi-segment log commits replay after reopen and crash" {
         try log.beginReserved(id2, "second transaction payload - enough bytes to exercise segment boundaries".len);
         try log.operation("second transaction payload - enough bytes to exercise segment boundaries");
         try log.commit();
+        try log.checkpoint();
         log.deinit();
     }
     try backend.crash();
@@ -344,6 +345,7 @@ test "multi-segment log commits replay after reopen and crash" {
         try std.testing.expectEqual(@as(u64, 2), summary.committed_transactions);
         try std.testing.expectEqual(@as(usize, 2), ctx.count);
         try std.testing.expect(reopened.segment_number >= 2);
+        try std.testing.expect(reopened.checkpoint_valid);
         reopened.deinit();
     }
 }
@@ -361,4 +363,44 @@ test "fault injected sync failure does not report a durable commit" {
     try log.operation("not durable");
     try std.testing.expectError(error.InjectedSyncFailure, log.commit());
     try std.testing.expect(log.poisoned);
+}
+
+
+test "recovery truncates a complete but uncommitted transaction before new writes" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
+    {
+        var log = try TestLog.init(a, &backend, "incomplete-store");
+        try log.beginReserved(@splat(7), "abandoned".len);
+        try log.operation("abandoned");
+        // Model bytes reaching the device cache although no commit was written.
+        try backend.sync(log.current_path);
+        log.deinit();
+    }
+    try backend.crash();
+    {
+        var recovered = try TestLog.init(a, &backend, "incomplete-store");
+        const Context = struct { count: usize = 0, pub fn apply(self: *@This(), _: [16]u8, _: []const u8) !void { self.count += 1; } };
+        var ctx: Context = .{};
+        const summary = try recovered.replay(&ctx, Context.apply);
+        try std.testing.expectEqual(@as(u64, 0), summary.committed_transactions);
+        try std.testing.expectEqual(@as(usize, 0), ctx.count);
+        try recovered.beginReserved(@splat(8), "survivor".len);
+        try recovered.operation("survivor");
+        try recovered.commit();
+        recovered.deinit();
+    }
+    try backend.crash();
+    {
+        var reopened = try TestLog.init(a, &backend, "incomplete-store");
+        const Context = struct { count: usize = 0, pub fn apply(self: *@This(), _: [16]u8, _: []const u8) !void { self.count += 1; } };
+        var ctx: Context = .{};
+        const summary = try reopened.replay(&ctx, Context.apply);
+        try std.testing.expectEqual(@as(u64, 1), summary.committed_transactions);
+        try std.testing.expectEqual(@as(usize, 1), ctx.count);
+        reopened.deinit();
+    }
 }
