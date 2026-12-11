@@ -90,7 +90,7 @@ fn putSource(allocator: Allocator, io: std.Io, root: []const u8, source: Source)
     atomic.link(io) catch |err| switch (err) {
         error.PathAlreadyExists => {
             try verify(allocator, io, root, &digest);
-            const existing = try cwd.openFile(io, target, .{ .mode = .read_write });
+            const existing = try cwd.openFile(io, target, .{ .mode = .read_write, .allow_directory = false, .follow_symlinks = false });
             defer existing.close(io);
             try existing.sync(io);
         },
@@ -106,7 +106,7 @@ pub fn exportFile(allocator: Allocator, io: std.Io, root: []const u8, digest: []
     const path = try objectPath(allocator, root, digest);
     defer allocator.free(path);
     const cwd = std.Io.Dir.cwd();
-    const file = try cwd.openFile(io, path, .{});
+    const file = try cwd.openFile(io, path, .{ .allow_directory = false, .follow_symlinks = false });
     defer file.close(io);
     const source: Source = .{ .file = file };
     var atomic = try cwd.createFileAtomic(io, output_path, .{ .replace = true });
@@ -115,12 +115,21 @@ pub fn exportFile(allocator: Allocator, io: std.Io, root: []const u8, digest: []
     if (!std.mem.eql(u8, &actual, digest)) return error.IntegrityCheckFailed;
     try atomic.file.sync(io);
     try atomic.replace(io);
+    durability.syncParentDirectory(allocator, output_path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
 }
 
 pub fn get(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u8) ![]u8 {
     const p = try objectPath(allocator, root, digest);
     defer allocator.free(p);
-    return try std.Io.Dir.cwd().readFileAlloc(io, p, allocator, .limited(max_object_bytes));
+    const file = try std.Io.Dir.cwd().openFile(io, p, .{ .allow_directory = false, .follow_symlinks = false });
+    defer file.close(io);
+    const size = (try file.stat(io)).size;
+    if (size > max_object_bytes) return error.ObjectTooLarge;
+    try verifyFile(io, file, digest);
+    const bytes = try allocator.alloc(u8, @intCast(size));
+    errdefer allocator.free(bytes);
+    if (try file.readPositionalAll(io, bytes, 0) != bytes.len) return error.UnexpectedEndOfFile;
+    return bytes;
 }
 
 pub fn verifyFile(io: std.Io, file: std.Io.File, digest: []const u8) !void {
