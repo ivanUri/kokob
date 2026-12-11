@@ -33,6 +33,8 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
         segment_last_sequence: u64 = 0,
         segment_record_count: u64 = 0,
         read_only: bool = false,
+        needs_recovery: bool = false,
+        incomplete_transactions: u64 = 0,
         reserved_operation_count: usize = 0,
         reserved_payload_bytes: usize = 0,
         appended_payload_bytes: usize = 0,
@@ -148,7 +150,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 const path = try self.segmentPath(number);
                 defer self.allocator.free(path);
                 const bytes = try self.backend.readAll(path) orelse return error.SegmentSequenceGap;
-                const scan = segment.scanBytesFrom(self.allocator, bytes, false, self.next_sequence, self.previous_digest) catch |err| {
+                const scan = segment.scanBytesFrom(self.allocator, bytes, number == count, self.next_sequence, self.previous_digest) catch |err| {
                     self.allocator.free(bytes);
                     return err;
                 };
@@ -168,7 +170,14 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                         else => if (transaction_open) return error.CorruptSegment,
                     }
                 }
-                if (transaction_open) return error.StoreNeedsRecovery;
+                if (transaction_open) {
+                    if (number < count) return error.CorruptSegment;
+                    self.needs_recovery = true;
+                }
+                if (scan.valid_length != scan.bytes.len) {
+                    if (number < count) return error.CorruptSegment;
+                    self.needs_recovery = true;
+                }
                 if (number < count and !scan.sealed) return error.UnsealedNonFinalSegment;
                 self.segment_number = number;
                 self.offset = scan.valid_length;
@@ -192,7 +201,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 const path = try self.segmentPath(number);
                 defer self.allocator.free(path);
                 const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
-                const scan = segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous) catch |err| {
+                const scan = segment.scanBytesFrom(self.allocator, bytes, self.read_only and number == self.segment_number, sequence, previous) catch |err| {
                     self.allocator.free(bytes);
                     return err;
                 };
@@ -232,7 +241,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 const path = try self.segmentPath(number);
                 defer self.allocator.free(path);
                 const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
-                const scan = segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous) catch |err| {
+                const scan = segment.scanBytesFrom(self.allocator, bytes, self.read_only and number == self.segment_number, sequence, previous) catch |err| {
                     self.allocator.free(bytes);
                     return err;
                 };
@@ -266,6 +275,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             const Noop = struct {
                 pub fn apply(_: *@This(), _: [16]u8, _: []const u8) !void {}
             };
+            self.incomplete_transactions = 0;
             var number: u64 = 1;
             var sequence: u64 = 1;
             var previous = segment.zero_digest;
@@ -273,15 +283,17 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 const path = try self.segmentPath(number);
                 defer self.allocator.free(path);
                 const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
-                const scan = segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous) catch |err| {
+                const scan = segment.scanBytesFrom(self.allocator, bytes, self.read_only and number == self.segment_number, sequence, previous) catch |err| {
                     self.allocator.free(bytes);
                     return err;
                 };
                 defer scan.deinit(self.allocator);
+                if (scan.valid_length != scan.bytes.len) self.needs_recovery = true;
                 if (number < self.segment_number and !scan.sealed) return error.UnsealedNonFinalSegment;
                 var context: Noop = .{};
                 const summary = try recovery.recover(self.allocator, &scan, &context, Noop.apply);
-                if (summary.ignored_incomplete_transactions != 0) return error.IncompleteTransaction;
+                self.incomplete_transactions += summary.ignored_incomplete_transactions;
+                if (summary.ignored_incomplete_transactions != 0) self.needs_recovery = true;
                 sequence = scan.next_sequence;
                 previous = scan.last_digest;
             }
@@ -322,7 +334,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                     const path = try self.segmentPath(number);
                     defer self.allocator.free(path);
                     const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
-                    const scan = segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous) catch |err| {
+                    const scan = segment.scanBytesFrom(self.allocator, bytes, self.read_only and number == self.segment_number, sequence, previous) catch |err| {
                         self.allocator.free(bytes);
                         return err;
                     };
