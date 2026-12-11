@@ -91,3 +91,10 @@ Use TigerBeetle principles: authoritative log, deterministic recovery, checksums
 ## 8. Session handoff discipline
 After every meaningful batch update this file and IMPLEMENTATION_STATUS.md with completed task IDs, exact commits, branch, PR, tests/CI links, invariants verified, known bugs, decisions and next task. Mark only verified tests PASS; use UNVERIFIED otherwise. Keep checklist unchecked for partial work. Never rely on chat history as the only source of implementation state. If context runs low, commit safe changes and write exact next action and reproduction command before ending.
 Next action: Batch A1 — fetch main, inspect latest CI, run build/tests and fix regressions. Then A2–E in order. P1 remains gated.
+
+## Main correctness batch — 2026-12-12
+- 1bf97467625237adb58af6ca541d6fad8d59366c: single ownership transfer during Engine.open, canonical catalog validation, early poisoned transaction rejection, digest verification before export.
+- 17cb3a58014bf9d9a6b947ef82fd6ef44477544e: registry framing included in serialized budget; roundtrip/replacement/truncation test.
+- 4b5919b48f3d38c737c9881f306d754ea375f671: nonempty batch atomicity and snapshot replacement/reopen regression test.
+- Baseline merge 923b6de CI run 48860301460 succeeded. New code tests UNVERIFIED until exact head CI completes; no local build performed.
+- Next: verify new CI, then A2 segment recovery and A3 checkpoint anchor correctness. P0 remains open, P1 gated.
