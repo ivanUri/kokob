@@ -178,3 +178,41 @@ Build a controllable storage backend for tests and run the actual record, transa
 - Inject bounded short writes, write failures and sync failures.
 - Simulated process death discards unsynced bytes.
 - Current simulator is not yet the backend used by production Segment Writer; that seam remains P0 work.
+
+
+## ADR-017 — Multi-segment WAL and global sequence
+
+**Status:** Accepted; initial implementation in progress
+
+- Segment names are monotonically numbered.
+- Record sequence is global across segment files.
+- Each new segment starts with the next global sequence and previous segment footer digest.
+- A transaction must fit in one segment; reserve the complete encoded footprint before Begin. Rotation is permitted only between transactions.
+- Recovery rejects sequence gaps, invalid hash-chain links and malformed footers; it truncates torn tails and drops incomplete transaction tails.
+
+## ADR-018 — Storage backend contract
+
+**Status:** Accepted; initial implementation in progress
+
+- LogStore depends on readAll/create/writeAt/truncate/sync and store-lock operations.
+- Filesystem backend is used by Engine.
+- Deterministic in-memory backend is used to fault-test the same LogStore implementation.
+- Backend writeAt must preserve append offsets; sync defines the durable boundary; truncate must itself be durable before recovery continues.
+
+## ADR-019 — Engine catalog authority
+
+**Status:** Accepted; initial implementation in progress
+
+- WAL is the authority for committed catalog state.
+- Engine put writes and syncs immutable blob bytes before appending a committed state mutation.
+- In-memory state is published only after durable Commit.
+- Snapshot operations are logged and materialized files can be recreated during replay.
+- Legacy text manifest is import-only; new mutations do not rewrite it.
+
+## ADR-020 — Checkpoint validation before acceleration
+
+**Status:** Accepted; initial implementation in progress
+
+- Alternating checkpoint slots store generation, last committed sequence, digest and transaction/operation counts.
+- Startup validates the checkpoint anchor against the WAL.
+- Until a materialized catalog image is persisted and atomically tied to the checkpoint, startup performs full replay. Correctness takes priority over faster recovery.
