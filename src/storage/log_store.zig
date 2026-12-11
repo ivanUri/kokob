@@ -46,17 +46,15 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
         fn initMode(allocator: std.mem.Allocator, backend: Backend, root: []const u8, read_only: bool) !Self {
             var self = Self{ .allocator = allocator, .backend = backend, .root = try allocator.dupe(u8, root), .read_only = read_only };
             errdefer allocator.free(self.root);
+            errdefer if (self.current_path.len != 0) allocator.free(self.current_path);
+            if (read_only) try self.backend.acquireReadLock(root) else try self.backend.acquireLock(root);
+            errdefer self.backend.releaseLock();
             if (read_only) {
-                try self.backend.acquireReadLock(root);
-                errdefer self.backend.releaseLock();
                 try self.recoverSegmentsReadOnly();
             } else {
-                try self.backend.acquireLock(root);
-                errdefer self.backend.releaseLock();
                 try self.recoverSegments();
                 if (self.segment_number == 0) try self.createNextSegment();
             }
-            errdefer if (self.current_path.len != 0) allocator.free(self.current_path);
             try self.validateCheckpoint();
             return self;
         }
@@ -80,8 +78,9 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             self.segment_record_count = 0;
         }
         fn recoverSegments(self: *Self) !void {
+            const count = try self.backend.segmentCount(self.root);
             var number: u64 = 1;
-            while (true) : (number += 1) {
+            while (number <= count) : (number += 1) {
                 const path = try self.segmentPath(number);
                 defer self.allocator.free(path);
                 const maybe = try self.backend.readAll(path);
@@ -96,7 +95,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                     break;
                 }
                 const bytes = maybe.?;
-                var scan = segment.scanBytesFrom(self.allocator, bytes, true, self.next_sequence, self.previous_digest) catch {
+                var scan = segment.scanBytesFrom(self.allocator, bytes, number == count, self.next_sequence, self.previous_digest) catch {
                     self.allocator.free(bytes);
                     return error.CorruptSegment;
                 };
@@ -119,15 +118,16 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                         else => if (pending_begin != null) return error.CorruptSegment,
                     }
                 }
+                if (number < count and (!scan.sealed or pending_begin != null)) return error.UnsealedNonFinalSegment;
                 if (pending_begin) |begin_offset| {
                     try self.backend.truncate(path, @intCast(begin_offset));
-                    self.allocator.free(scan.bytes);
-                    self.allocator.free(scan.records);
                     const repaired = try self.backend.readAll(path) orelse return error.CorruptSegment;
-                    scan = segment.scanBytesFrom(self.allocator, repaired, false, self.next_sequence, self.previous_digest) catch |err| {
+                    const repaired_scan = segment.scanBytesFrom(self.allocator, repaired, false, self.next_sequence, self.previous_digest) catch |err| {
                         self.allocator.free(repaired);
                         return err;
                     };
+                    scan.deinit(self.allocator);
+                    scan = repaired_scan;
                 }
                 if (scan.valid_length != scan.bytes.len) {
                     try self.backend.truncate(path, scan.valid_length);
@@ -157,6 +157,8 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
         }
         fn recoverSegmentsReadOnly(self: *Self) !void {
             var number: u64 = 1;
+            const count = try self.backend.segmentCount(self.root);
+            if (count == 0) return error.StoreNotInitialized;
             var found_any = false;
             while (true) : (number += 1) {
                 const path = try self.segmentPath(number);
@@ -195,6 +197,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                     }
                 }
                 if (transaction_open) return error.StoreNeedsRecovery;
+                if (number < count and !scan.sealed) return error.UnsealedNonFinalSegment;
                 self.segment_number = number;
                 self.offset = scan.valid_length;
                 self.next_sequence = scan.next_sequence;
@@ -863,4 +866,13 @@ test "directory sync failure during rotation poisons writer" {
     backend.fail_directory_sync = true;
     try std.testing.expectError(error.InjectedDirectorySyncFailure, log.beginReserved(@splat(0x72), payload.len));
     try std.testing.expect(log.poisoned);
+}
+
+test "segment enumeration rejects distant missing segment" {
+    const a = std.testing.allocator;
+    const B = @import("backend.zig").MemoryFault;
+    var backend = B.init(a);
+    defer backend.deinit();
+    try backend.create("gap/segments/segment-00000004.log");
+    try std.testing.expectError(error.SegmentSequenceGap, LogStore(*B, segment_limit).init(a, &backend, "gap"));
 }
