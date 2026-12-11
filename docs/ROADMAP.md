@@ -57,7 +57,8 @@ The phase is not considered complete until the exit criteria at the end of this 
 - [x] Batch API caps operation count at 4,096 and aggregate payload at 60 MiB; each queue is synchronous and bounded.
 - [x] Directory-sync fault injection through Storage Backend for atomic publication and segment create/rotation.
 - [ ] Extend seeded mixed schedules to cover sync failures and every checkpoint/rename boundary.
-- [ ] CI matrix verification on Linux, macOS and Windows (matrix added; latest run pending).
+- [x] Latest Linux build/unit/lock/process-kill jobs pass; Windows build/unit jobs pass.
+- [ ] Latest macOS matrix job is queued; wait for green result.
 
 **Phase 1 exit criteria**
 - [x] No incomplete transaction is exposed as committed.
