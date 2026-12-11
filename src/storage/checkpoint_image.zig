@@ -2,7 +2,7 @@ const std = @import("std");
 const format = @import("../core/format.zig");
 
 pub const magic = "KOCI";
-pub const version: u16 = 1;
+pub const version: u16 = 2;
 pub const header_size: usize = 80;
 pub const max_image_bytes: usize = 60 * 1024 * 1024;
 
@@ -13,11 +13,13 @@ pub const Image = struct {
     committed_operations: u64,
     log_digest: [format.digest_size]u8,
     state: []const u8,
+    registry: ?[]const u8 = null,
 };
 
 pub fn encode(allocator: std.mem.Allocator, image: Image) ![]u8 {
-    if (image.state.len > max_image_bytes - header_size - 4) return error.ImageTooLarge;
-    const out = try allocator.alloc(u8, header_size + image.state.len + 4);
+    const registry = image.registry orelse "";
+    if (image.state.len > max_image_bytes - header_size - 4 or registry.len > max_image_bytes - header_size - 4 - image.state.len) return error.ImageTooLarge;
+    const out = try allocator.alloc(u8, header_size + image.state.len + registry.len + 4);
     @memset(out, 0);
     @memcpy(out[0..4], magic);
     std.mem.writeInt(u16, out[4..6], version, .little);
@@ -28,6 +30,7 @@ pub fn encode(allocator: std.mem.Allocator, image: Image) ![]u8 {
     @memcpy(out[40..72], &image.log_digest);
     std.mem.writeInt(u64, out[72..80], image.state.len, .little);
     @memcpy(out[header_size .. header_size + image.state.len], image.state);
+    @memcpy(out[header_size + image.state.len .. out.len - 4], registry);
     std.mem.writeInt(u32, out[out.len - 4 ..][0..4], std.hash.Crc32.hash(out[0 .. out.len - 4]), .little);
     return out;
 }
@@ -35,9 +38,10 @@ pub fn encode(allocator: std.mem.Allocator, image: Image) ![]u8 {
 pub fn decode(bytes: []const u8) !Image {
     if (bytes.len < header_size + 4 or bytes.len > max_image_bytes) return error.InvalidCheckpointImage;
     if (!std.mem.eql(u8, bytes[0..4], magic)) return error.InvalidCheckpointImage;
-    if (std.mem.readInt(u16, bytes[4..6], .little) != version) return error.UnsupportedCheckpointImageVersion;
+    const v = std.mem.readInt(u16, bytes[4..6], .little);
+    if (v != 1 and v != version) return error.UnsupportedCheckpointImageVersion;
     const state_len = std.mem.readInt(u64, bytes[72..80], .little);
-    if (state_len != bytes.len - header_size - 4) return error.InvalidCheckpointImage;
+    if (state_len > bytes.len - header_size - 4 or (v == 1 and state_len != bytes.len - header_size - 4)) return error.InvalidCheckpointImage;
     if (std.hash.Crc32.hash(bytes[0 .. bytes.len - 4]) != std.mem.readInt(u32, bytes[bytes.len - 4 ..][0..4], .little)) return error.CheckpointImageChecksumMismatch;
     var digest: [format.digest_size]u8 = undefined;
     @memcpy(&digest, bytes[40..72]);
@@ -48,6 +52,7 @@ pub fn decode(bytes: []const u8) !Image {
         .committed_operations = std.mem.readInt(u64, bytes[32..40], .little),
         .log_digest = digest,
         .state = bytes[header_size .. header_size + @as(usize, @intCast(state_len))],
+        .registry = if (v == 2) bytes[header_size + @as(usize, @intCast(state_len)) .. bytes.len - 4] else null,
     };
 }
 
