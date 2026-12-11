@@ -82,7 +82,7 @@ pub fn main(init: std.process.Init) void {
             };
             defer init.gpa.free(json);
             std.Io.File.stdout().writeStreamingAll(init.io, json) catch {};
-            std.Io.File.stdout().writeStreamingAll(init.io, "\\n") catch {};
+            std.Io.File.stdout().writeStreamingAll(init.io, "\n") catch {};
         } else if (!json_mode) {
             std.debug.print("kokob: {s}\n", .{@errorName(err)});
             usage();
