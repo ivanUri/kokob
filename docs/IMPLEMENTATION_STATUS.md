@@ -104,3 +104,11 @@
 - Regression coverage rejects malformed replacement/snapshot and missing blob references before commit.
 - CI for this batch: UNVERIFIED. P0 remains open.
 - Hash catalog migration, snapshot authority/replay consistency, full integrity inventory, and boundary crash tests remain open.
+
+## Owned hash catalog migration
+- Engine now uses Catalog as its in-memory state, with owned keys and fixed-size digest values.
+- Transaction preparation clones once per batch; WAL replay mutates the catalog directly.
+- Checkpoints and snapshots serialize sorted keys in the existing manifest format; no persistent format bump.
+- Serialized metadata capped at 60 MiB; actual heap overhead is higher.
+- Full catalog clone and checkpoint serialization remain O(n); no performance claim until benchmarked.
+- Code commits a3fc68a, f290430, 6304549. Build and tests UNVERIFIED; P0 exit gate remains open.
