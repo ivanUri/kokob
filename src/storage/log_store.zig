@@ -32,6 +32,8 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
         pub fn init(allocator: std.mem.Allocator, backend: Backend, root: []const u8) !Self {
             var self = Self{ .allocator = allocator, .backend = backend, .root = try allocator.dupe(u8, root) };
             errdefer allocator.free(self.root);
+            try self.backend.acquireLock(root);
+            errdefer self.backend.releaseLock();
             try self.recoverSegments();
             if (self.segment_number == 0) try self.createNextSegment();
             try self.validateCheckpoint();
@@ -39,6 +41,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
         }
         pub fn deinit(self: *Self) void {
             if (self.current_path.len != 0) self.allocator.free(self.current_path);
+            self.backend.releaseLock();
             self.allocator.free(self.root);
         }
         fn segmentPath(self: *Self, number: u64) ![]u8 {
@@ -61,7 +64,16 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 const path = try self.segmentPath(number);
                 defer self.allocator.free(path);
                 const maybe = try self.backend.readAll(path);
-                if (maybe == null) break;
+                if (maybe == null) {
+                    const later_path = try self.segmentPath(number + 1);
+                    defer self.allocator.free(later_path);
+                    const later = try self.backend.readAll(later_path);
+                    if (later) |owned| {
+                        self.allocator.free(owned);
+                        return error.SegmentSequenceGap;
+                    }
+                    break;
+                }
                 const bytes = maybe.?;
                 var scan = segment.scanBytesFrom(self.allocator, bytes, true, self.next_sequence, self.previous_digest) catch return error.CorruptSegment;
                 // A transaction is never allowed to cross a segment boundary. If the
@@ -162,6 +174,8 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 var sequence: u64 = 1;
                 var previous = segment.zero_digest;
                 var found = false;
+                var committed_transactions: u64 = 0;
+                var committed_operations: u64 = 0;
                 var number: u64 = 1;
                 while (number <= self.segment_number) : (number += 1) {
                     const path = try self.segmentPath(number);
@@ -170,6 +184,9 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                     const scan = try segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous);
                     defer scan.deinit(self.allocator);
                     for (scan.records) |record| {
+                        if (record.header.sequence > cp.last_sequence) break;
+                        if (record.header.record_type == .transaction_commit) committed_transactions += 1;
+                        if (record.header.record_type == .transaction_operation) committed_operations += 1;
                         if (record.header.sequence == cp.last_sequence and std.mem.eql(u8, &record.digest, &cp.log_digest)) {
                             found = true;
                             break;
@@ -179,7 +196,9 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                     previous = scan.last_digest;
                     if (found) break;
                 }
-                self.checkpoint_valid = found;
+                self.checkpoint_valid = found and
+                    committed_transactions == cp.committed_transactions and
+                    committed_operations == cp.committed_operations;
             }
         }
 
