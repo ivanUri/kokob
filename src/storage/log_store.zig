@@ -237,8 +237,14 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize = segment_limi
         }
 
         pub fn begin(self: *Self, id: [16]u8) !void {
+            return self.beginReserved(id, 0);
+        }
+        pub fn beginReserved(self: *Self, id: [16]u8, operation_payload_bytes: usize) !void {
             if (self.active_transaction) return error.TransactionAlreadyActive;
             if (self.poisoned) return error.WriterPoisoned;
+            const required = 3 * format.header_size + 16 + operation_payload_bytes + 56 + segment.footer_payload_size;
+            if (required > max_bytes) return error.TransactionTooLarge;
+            if (self.offset + required > max_bytes) try self.rotate();
             self.transaction_id = id;
             self.operation_count = 0;
             self.transaction_hash = std.crypto.hash.sha2.Sha256.init(.{});
@@ -316,11 +322,11 @@ test "multi-segment log commits replay after reopen and crash" {
     {
         var log = try TestLog.init(a, &backend, "test-store");
         const id1: [16]u8 = @splat(1);
-        try log.begin(id1);
+        try log.beginReserved(id1, "first transaction payload - enough bytes to exercise segment boundaries".len);
         try log.operation("first transaction payload - enough bytes to exercise segment boundaries");
         try log.commit();
         const id2: [16]u8 = @splat(2);
-        try log.begin(id2);
+        try log.beginReserved(id2, "second transaction payload - enough bytes to exercise segment boundaries".len);
         try log.operation("second transaction payload - enough bytes to exercise segment boundaries");
         try log.commit();
         log.deinit();
@@ -352,7 +358,7 @@ test "fault injected sync failure does not report a durable commit" {
     var log = try TestLog.init(a, &backend, "fault-store");
     defer log.deinit();
     backend.fail_sync = true;
-    try log.begin(@splat(3));
+    try log.beginReserved(@splat(3), "not durable".len);
     try log.operation("not durable");
     try std.testing.expectError(error.InjectedSyncFailure, log.commit());
     try std.testing.expect(log.poisoned);
