@@ -8,7 +8,7 @@ const snapshots = @import("storage/snapshot_store.zig");
 const key = @import("core/key.zig");
 const backend_mod = @import("storage/backend.zig");
 const log_mod = @import("storage/log_store.zig");
-const Log = log_mod.LogStore(backend_mod.FileSystem);
+const Log = log_mod.LogStore(backend_mod.FileSystem, log_mod.segment_limit);
 
 const state_operation: u8 = 1;
 const snapshot_operation: u8 = 2;
