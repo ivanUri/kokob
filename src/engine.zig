@@ -162,7 +162,7 @@ pub const Engine = struct {
                 const data = payload[3 + name_len ..];
                 const path = try self.allocator.print("{s}/snapshots/{s}.manifest", .{ self.root, name });
                 defer self.allocator.free(path);
-                try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = path, .data = data });
+                try self.log.backend.atomicWrite(path, data);
             },
             else => return error.UnknownOperation,
         }
