@@ -65,12 +65,14 @@ test "checkpoint image roundtrip and detects corruption" {
         .committed_operations = 8,
         .log_digest = @splat(0x5a),
         .state = "catalog-state",
+        .registry = "registry-state",
     });
     defer a.free(encoded);
     const decoded = try decode(encoded);
     try std.testing.expectEqual(@as(u64, 7), decoded.generation);
     try std.testing.expectEqual(@as(u64, 19), decoded.last_sequence);
     try std.testing.expectEqualStrings("catalog-state", decoded.state);
+    try std.testing.expectEqualStrings("registry-state", decoded.registry.?);
     const corrupted = try a.dupe(u8, encoded);
     defer a.free(corrupted);
     corrupted[header_size] ^= 1;
