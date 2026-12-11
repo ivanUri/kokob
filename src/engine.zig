@@ -474,6 +474,7 @@ pub const Engine = struct {
 
     fn isKnownStateEntry(name: []const u8) bool {
         return std.mem.eql(u8, name, "writer.lock") or
+            std.mem.eql(u8, name, "working.manifest") or
             std.mem.eql(u8, name, "checkpoint-0.bin") or
             std.mem.eql(u8, name, "checkpoint-1.bin") or
             std.mem.eql(u8, name, "catalog-0.bin") or
