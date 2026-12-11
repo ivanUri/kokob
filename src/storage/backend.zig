@@ -897,7 +897,7 @@ test "hard link target appears only after durable directory sync" {
 
     backend.fail_link_after_effect = false;
     try backend.link("objects/ab/source", "objects/ab/target");
-    backend.directory_sync_fail_after = backend.directory_sync_count + 1;
+    backend.directory_sync_fail_after = backend.directory_sync_count;
     backend.directory_sync_failure_persists_changes = true;
     try std.testing.expectError(error.InjectedDirectorySyncFailure, backend.syncDirectory("objects/ab"));
     try backend.crash();
