@@ -73,8 +73,8 @@ fn run(init: std.process.Init) !void {
         try engine.restore(args[2]);
         std.debug.print("working state restored from snapshot: {s}\n", .{args[2]});
     } else if (std.mem.eql(u8, command, "verify")) {
-        const checked = try engine.verify();
-        std.debug.print("verified {d} object references\n", .{checked});
+        const report = try engine.verifyInventory();
+        std.debug.print("verified references={d} reachable={d} physical={d} orphan={d}\n", .{ report.current_references, report.unique_reachable, report.physical_objects, report.orphan_objects });
     } else {
         usage();
         return;
