@@ -8,7 +8,7 @@ pub fn path(allocator: Allocator, root: []const u8, relative: []const u8) ![]u8 
 pub fn ensure(allocator: Allocator, io: std.Io, root: []const u8) !void {
     const cwd = std.Io.Dir.cwd();
     try cwd.createDirPath(io, root);
-    inline for (.{ "objects", "state", "snapshots", "tmp" }) |part| {
+    inline for (.{ "objects", "state", "snapshots", "tmp", "segments" }) |part| {
         const p = try allocator.print("{s}/{s}", .{ root, part });
         defer allocator.free(p);
         try cwd.createDirPath(io, p);

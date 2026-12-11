@@ -6,19 +6,120 @@ const manifest = @import("storage/manifest.zig");
 const objects = @import("storage/object_store.zig");
 const snapshots = @import("storage/snapshot_store.zig");
 const key = @import("core/key.zig");
+const backend_mod = @import("storage/backend.zig");
+const log_mod = @import("storage/log_store.zig");
+const Log = log_mod.LogStore(backend_mod.FileSystem, log_mod.segment_limit);
+
+const state_operation: u8 = 1;
+const snapshot_operation: u8 = 2;
+const put_operation: u8 = 3;
+const max_state_bytes: usize = 60 * 1024 * 1024;
 
 pub const Engine = struct {
     allocator: Allocator,
     io: std.Io,
     root: []const u8,
+    log: Log,
+    state: []u8,
 
     pub fn open(allocator: Allocator, io: std.Io, root: []const u8) !Engine {
         try layout.ensure(allocator, io, root);
-        return .{ .allocator = allocator, .io = io, .root = try allocator.dupe(u8, root) };
+        var log = try Log.init(allocator, .{ .allocator = allocator, .io = io }, root);
+        errdefer log.deinit();
+        var self = Engine{
+            .allocator = allocator,
+            .io = io,
+            .root = try allocator.dupe(u8, root),
+            .log = log,
+            .state = try allocator.dupe(u8, ""),
+        };
+        errdefer {
+            allocator.free(self.root);
+            allocator.free(self.state);
+        }
+        _ = try self.log.replay(&self, Engine.applyRecoveredOperation);
+
+        // One-time migration: the old text manifest is read only when the WAL
+        // contains no committed transactions. It is never written by new code.
+        if (self.log.committed_transactions == 0) {
+            const legacy = try manifest.read(allocator, io, root, "state/working.manifest");
+            defer allocator.free(legacy);
+            if (legacy.len != 0) {
+                const payload = try allocator.alloc(u8, legacy.len + 1);
+                defer allocator.free(payload);
+                payload[0] = state_operation;
+                @memcpy(payload[1..], legacy);
+                try self.commitOperation(payload);
+            }
+        }
+        return self;
     }
 
     pub fn deinit(self: *Engine) void {
+        self.log.deinit();
+        self.allocator.free(self.state);
         self.allocator.free(self.root);
+    }
+
+    fn transactionId(self: *Engine, payload: []const u8) [16]u8 {
+        var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+        var seq: [8]u8 = undefined;
+        std.mem.writeInt(u64, &seq, self.log.next_sequence, .little);
+        hasher.update(&seq);
+        hasher.update(payload);
+        var digest: [32]u8 = undefined;
+        hasher.final(&digest);
+        var id: [16]u8 = undefined;
+        @memcpy(&id, digest[0..16]);
+        return id;
+    }
+
+    fn commitOperation(self: *Engine, payload: []const u8) !void {
+        if (payload.len > max_state_bytes + 258) return error.StateTooLarge;
+        const id = self.transactionId(payload);
+        try self.log.beginReserved(id, payload.len);
+        errdefer self.log.abort();
+        try self.log.operation(payload);
+        try self.log.commit();
+        // The commit record is durable. Publish in-memory state only afterwards.
+        try self.applyRecoveredOperation(id, payload);
+        self.log.checkpoint() catch |err| {
+            std.debug.print("kokob: checkpoint deferred: {s}\n", .{@errorName(err)});
+        };
+    }
+
+    fn applyRecoveredOperation(self: *Engine, _: [16]u8, payload: []const u8) !void {
+        if (payload.len == 0) return error.InvalidOperation;
+        switch (payload[0]) {
+            state_operation => {
+                const next = try self.allocator.dupe(u8, payload[1..]);
+                self.allocator.free(self.state);
+                self.state = next;
+            },
+            put_operation => {
+                if (payload.len < 3 + 64) return error.InvalidOperation;
+                const key_len = std.mem.readInt(u16, payload[1..3], .little);
+                if (key_len == 0 or key_len > 180 or payload.len != 3 + key_len + 64) return error.InvalidOperation;
+                const logical_key = payload[3 .. 3 + key_len];
+                const digest = payload[3 + key_len ..];
+                if (!key.isSafeName(logical_key)) return error.InvalidKey;
+                const next = try manifest.upsert(self.allocator, self.state, logical_key, digest);
+                self.allocator.free(self.state);
+                self.state = next;
+            },
+            snapshot_operation => {
+                if (payload.len < 3) return error.InvalidOperation;
+                const name_len = std.mem.readInt(u16, payload[1..3], .little);
+                if (name_len == 0 or payload.len < 3 + name_len) return error.InvalidOperation;
+                const name = payload[3 .. 3 + name_len];
+                if (!key.isSafeName(name)) return error.InvalidSnapshotName;
+                const data = payload[3 + name_len ..];
+                const path = try self.allocator.print("{s}/snapshots/{s}.manifest", .{ self.root, name });
+                defer self.allocator.free(path);
+                try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = path, .data = data });
+            },
+            else => return error.UnknownOperation,
+        }
     }
 
     pub fn putFile(self: *Engine, logical_key: []const u8, input_path: []const u8) !void {
@@ -26,29 +127,42 @@ pub const Engine = struct {
         const data = try std.Io.Dir.cwd().readFileAlloc(self.io, input_path, self.allocator, .limited(objects.max_object_bytes));
         defer self.allocator.free(data);
         const digest = try objects.put(self.allocator, self.io, self.root, data);
-        const current = try manifest.read(self.allocator, self.io, self.root, "state/working.manifest");
-        defer self.allocator.free(current);
-        const updated = try manifest.upsert(self.allocator, current, logical_key, &digest);
-        defer self.allocator.free(updated);
-        try manifest.write(self.allocator, self.io, self.root, "state/working.manifest", updated);
+        const payload = try self.allocator.alloc(u8, 3 + logical_key.len + digest.len);
+        defer self.allocator.free(payload);
+        payload[0] = put_operation;
+        std.mem.writeInt(u16, payload[1..3], @intCast(logical_key.len), .little);
+        @memcpy(payload[3 .. 3 + logical_key.len], logical_key);
+        @memcpy(payload[3 + logical_key.len ..], &digest);
+        try self.commitOperation(payload);
         std.debug.print("stored {s} ({d} bytes, sha256:{s})\n", .{ logical_key, data.len, &digest });
     }
 
     pub fn getFile(self: *Engine, logical_key: []const u8, output_path: []const u8) !void {
-        const current = try manifest.read(self.allocator, self.io, self.root, "state/working.manifest");
-        defer self.allocator.free(current);
-        const digest = manifest.find(current, logical_key) orelse return error.KeyNotFound;
+        const digest = manifest.find(self.state, logical_key) orelse return error.KeyNotFound;
         const data = try objects.get(self.allocator, self.io, self.root, digest);
         defer self.allocator.free(data);
         try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = output_path, .data = data });
     }
 
     pub fn snapshot(self: *Engine, name: []const u8) !void {
-        try snapshots.create(self.allocator, self.io, self.root, name);
+        if (!key.isSafeName(name) or name.len > 255) return error.InvalidSnapshotName;
+        const payload = try self.allocator.alloc(u8, 3 + name.len + self.state.len);
+        defer self.allocator.free(payload);
+        payload[0] = snapshot_operation;
+        std.mem.writeInt(u16, payload[1..3], @intCast(name.len), .little);
+        @memcpy(payload[3 .. 3 + name.len], name);
+        @memcpy(payload[3 + name.len ..], self.state);
+        try self.commitOperation(payload);
     }
 
     pub fn restore(self: *Engine, name: []const u8) !void {
-        try snapshots.restore(self.allocator, self.io, self.root, name);
+        const data = try snapshots.read(self.allocator, self.io, self.root, name);
+        defer self.allocator.free(data);
+        const payload = try self.allocator.alloc(u8, data.len + 1);
+        defer self.allocator.free(payload);
+        payload[0] = state_operation;
+        @memcpy(payload[1..], data);
+        try self.commitOperation(payload);
     }
 
     pub fn listSnapshots(self: *Engine) !void {
@@ -56,15 +170,49 @@ pub const Engine = struct {
     }
 
     pub fn verify(self: *Engine) !usize {
-        const current = try manifest.read(self.allocator, self.io, self.root, "state/working.manifest");
-        defer self.allocator.free(current);
         var checked: usize = 0;
-        var lines = std.mem.splitScalar(u8, current, '\n');
+        var lines = std.mem.splitScalar(u8, self.state, '\n');
         while (lines.next()) |line| {
-            const tab = std.mem.indexOfScalar(u8, line, '\t') orelse continue;
+            if (line.len == 0) continue;
+            const tab = std.mem.indexOfScalar(u8, line, '\t') orelse return error.InvalidManifest;
             try objects.verify(self.allocator, self.io, self.root, line[tab + 1 ..]);
             checked += 1;
         }
         return checked;
     }
+
+    pub fn checkpointValid(self: *const Engine) bool {
+        return self.log.checkpoint_valid;
+    }
 };
+
+
+test "engine put is visible only after commit and survives close reopen" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/store", .{tmp.sub_path});
+    defer a.free(root);
+    const input_path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/input.bin", .{tmp.sub_path});
+    defer a.free(input_path);
+    const output_path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/output.bin", .{tmp.sub_path});
+    defer a.free(output_path);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = input_path, .data = "durable engine payload" });
+
+    {
+        var engine = try Engine.open(a, std.testing.io, root);
+        try engine.putFile("sample", input_path);
+        try std.testing.expectEqual(@as(usize, 1), try engine.verify());
+        engine.deinit();
+    }
+    {
+        var reopened = try Engine.open(a, std.testing.io, root);
+        try std.testing.expectEqual(@as(usize, 1), try reopened.verify());
+        try reopened.getFile("sample", output_path);
+        const output = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, output_path, a, .limited(1024));
+        defer a.free(output);
+        try std.testing.expectEqualStrings("durable engine payload", output);
+        try std.testing.expect(reopened.checkpointValid());
+        reopened.deinit();
+    }
+}

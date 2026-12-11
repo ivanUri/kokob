@@ -1,0 +1,440 @@
+const std = @import("std");
+const format = @import("../core/format.zig");
+const segment = @import("segment.zig");
+
+pub const segment_limit: usize = 64 * 1024 * 1024;
+pub const ManagerError = error{NoActiveSegment, TransactionAlreadyActive, TransactionNotActive, TransactionTooLarge, SegmentSequenceGap, SegmentChainMismatch, CorruptSegment, CheckpointAheadOfLog};
+
+pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
+    return struct {
+        const Self = @This();
+        allocator: std.mem.Allocator,
+        backend: Backend,
+        root: []const u8,
+        segment_number: u64 = 0,
+        offset: usize = 0,
+        next_sequence: u64 = 1,
+        previous_digest: [format.digest_size]u8 = segment.zero_digest,
+        active_transaction: bool = false,
+        transaction_id: [16]u8 = @splat(0),
+        operation_count: u64 = 0,
+        transaction_hash: std.crypto.hash.sha2.Sha256 = std.crypto.hash.sha2.Sha256.init(.{}),
+        committed_transactions: u64 = 0,
+        committed_operations: u64 = 0,
+        generation: u64 = 0,
+        checkpoint_valid: bool = false,
+        poisoned: bool = false,
+        current_path: []const u8 = "",
+        segment_first_sequence: u64 = 0,
+        segment_last_sequence: u64 = 0,
+        segment_record_count: u64 = 0,
+
+        pub fn init(allocator: std.mem.Allocator, backend: Backend, root: []const u8) !Self {
+            var self = Self{ .allocator = allocator, .backend = backend, .root = try allocator.dupe(u8, root) };
+            errdefer allocator.free(self.root);
+            try self.backend.acquireLock(root);
+            errdefer self.backend.releaseLock();
+            try self.recoverSegments();
+            if (self.segment_number == 0) try self.createNextSegment();
+            try self.validateCheckpoint();
+            return self;
+        }
+        pub fn deinit(self: *Self) void {
+            if (self.current_path.len != 0) self.allocator.free(self.current_path);
+            self.backend.releaseLock();
+            self.allocator.free(self.root);
+        }
+        fn segmentPath(self: *Self, number: u64) ![]u8 {
+            return self.allocator.print("{s}/segments/segment-{d:0>8}.log", .{ self.root, number });
+        }
+        fn createNextSegment(self: *Self) !void {
+            self.segment_number += 1;
+            const path = try self.segmentPath(self.segment_number);
+            defer self.allocator.free(path);
+            try self.backend.create(path);
+            self.current_path = try self.allocator.dupe(u8, path);
+            self.offset = 0;
+            self.segment_first_sequence = 0;
+            self.segment_last_sequence = 0;
+            self.segment_record_count = 0;
+        }
+        fn recoverSegments(self: *Self) !void {
+            var number: u64 = 1;
+            while (true) : (number += 1) {
+                const path = try self.segmentPath(number);
+                defer self.allocator.free(path);
+                const maybe = try self.backend.readAll(path);
+                if (maybe == null) {
+                    const later_path = try self.segmentPath(number + 1);
+                    defer self.allocator.free(later_path);
+                    const later = try self.backend.readAll(later_path);
+                    if (later) |owned| {
+                        self.allocator.free(owned);
+                        return error.SegmentSequenceGap;
+                    }
+                    break;
+                }
+                const bytes = maybe.?;
+                var scan = segment.scanBytesFrom(self.allocator, bytes, true, self.next_sequence, self.previous_digest) catch return error.CorruptSegment;
+                // A transaction is never allowed to cross a segment boundary. If the
+                // process died before Commit, remove the entire transaction, not just
+                // a torn final frame, before accepting new appends.
+                var pending_begin: ?usize = null;
+                for (scan.records) |record| {
+                    switch (record.header.record_type) {
+                        .transaction_begin => {
+                            if (pending_begin != null) return error.CorruptSegment;
+                            pending_begin = record.offset;
+                        },
+                        .transaction_commit => {
+                            if (pending_begin == null) return error.CorruptSegment;
+                            pending_begin = null;
+                        },
+                        .transaction_operation => if (pending_begin == null) return error.CorruptSegment,
+                        else => if (pending_begin != null) return error.CorruptSegment,
+                    }
+                }
+                if (pending_begin) |begin_offset| {
+                    try self.backend.truncate(path, @intCast(begin_offset));
+                    self.allocator.free(scan.bytes);
+                    self.allocator.free(scan.records);
+                    const repaired = try self.backend.readAll(path) orelse return error.CorruptSegment;
+                    scan = try segment.scanBytesFrom(self.allocator, repaired, false, self.next_sequence, self.previous_digest);
+                }
+                defer scan.deinit(self.allocator);
+                if (scan.valid_length != scan.bytes.len) {
+                    try self.backend.truncate(path, scan.valid_length);
+                    try self.backend.sync(path);
+                }
+                self.segment_number = number;
+                self.offset = scan.valid_length;
+                self.next_sequence = scan.next_sequence;
+                self.previous_digest = scan.last_digest;
+                self.segment_first_sequence = scan.first_sequence;
+                self.segment_last_sequence = scan.last_sequence;
+                self.segment_record_count = scan.record_count;
+                if (scan.sealed) {
+                    const next_path = try self.segmentPath(number + 1);
+                    defer self.allocator.free(next_path);
+                    const next = try self.backend.readAll(next_path);
+                    if (next) |owned| {
+                        self.allocator.free(owned);
+                        continue;
+                    }
+                    try self.createNextSegment();
+                    return;
+                }
+                self.current_path = try self.allocator.dupe(u8, path);
+                return;
+            }
+        }
+        pub fn replay(self: *Self, context: anytype, comptime apply: anytype) !@import("recovery.zig").Summary {
+            const recovery = @import("recovery.zig");
+            var total: recovery.Summary = .{};
+            var number: u64 = 1;
+            var sequence: u64 = 1;
+            var previous = segment.zero_digest;
+            while (number <= self.segment_number) : (number += 1) {
+                const path = try self.segmentPath(number);
+                defer self.allocator.free(path);
+                const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
+                const scan = try segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous);
+                defer scan.deinit(self.allocator);
+                const part = try recovery.recover(self.allocator, &scan, context, apply);
+                total.committed_transactions += part.committed_transactions;
+                total.committed_operations += part.committed_operations;
+                total.last_committed_sequence = part.last_committed_sequence;
+                total.last_committed_digest = part.last_committed_digest;
+                total.ignored_incomplete_transactions += part.ignored_incomplete_transactions;
+                sequence = scan.next_sequence;
+                previous = scan.last_digest;
+            }
+            self.committed_transactions = total.committed_transactions;
+            self.committed_operations = total.committed_operations;
+            return total;
+        }
+
+        fn validateCheckpoint(self: *Self) !void {
+            const checkpoint_mod = @import("checkpoint.zig");
+            var candidate: ?checkpoint_mod.Checkpoint = null;
+            for ([_]u8{ 0, 1 }) |slot| {
+                const path = try self.allocator.print("{s}/state/checkpoint-{d}.bin", .{ self.root, slot });
+                defer self.allocator.free(path);
+                const bytes = try self.backend.readAll(path) orelse continue;
+                defer self.allocator.free(bytes);
+                const decoded = checkpoint_mod.decode(bytes) catch continue;
+                if (candidate == null or decoded.generation > candidate.?.generation) candidate = decoded;
+            }
+            if (candidate) |cp| {
+                self.generation = cp.generation;
+                if (cp.last_sequence == 0 and std.mem.eql(u8, &cp.log_digest, &segment.zero_digest)) {
+                    self.checkpoint_valid = true;
+                    return;
+                }
+                var sequence: u64 = 1;
+                var previous = segment.zero_digest;
+                var found = false;
+                var committed_transactions: u64 = 0;
+                var committed_operations: u64 = 0;
+                var number: u64 = 1;
+                while (number <= self.segment_number) : (number += 1) {
+                    const path = try self.segmentPath(number);
+                    defer self.allocator.free(path);
+                    const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
+                    const scan = try segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous);
+                    defer scan.deinit(self.allocator);
+                    for (scan.records) |record| {
+                        if (record.header.sequence > cp.last_sequence) break;
+                        if (record.header.record_type == .transaction_commit) committed_transactions += 1;
+                        if (record.header.record_type == .transaction_operation) committed_operations += 1;
+                        if (record.header.sequence == cp.last_sequence and std.mem.eql(u8, &record.digest, &cp.log_digest)) {
+                            found = true;
+                            break;
+                        }
+                    }
+                    sequence = scan.next_sequence;
+                    previous = scan.last_digest;
+                    if (found) break;
+                }
+                self.checkpoint_valid = found and
+                    committed_transactions == cp.committed_transactions and
+                    committed_operations == cp.committed_operations;
+            }
+        }
+
+        fn rotate(self: *Self) !void {
+            if (self.active_transaction) return error.TransactionTooLarge;
+            if (self.poisoned) return error.WriterPoisoned;
+            var payload: [segment.footer_payload_size]u8 = @splat(0);
+            @memcpy(payload[0..4], segment.footer_magic);
+            std.mem.writeInt(u64, payload[4..12], self.segment_first_sequence, .little);
+            std.mem.writeInt(u64, payload[12..20], self.segment_last_sequence, .little);
+            std.mem.writeInt(u64, payload[20..28], self.segment_record_count, .little);
+            @memcpy(payload[28..60], &self.previous_digest);
+            const encoded = try format.encodeFrame(self.allocator, .segment_footer, 0, self.next_sequence, self.previous_digest, &payload);
+            defer self.allocator.free(encoded);
+            self.backend.writeAt(self.current_path, @intCast(self.offset), encoded) catch |err| {
+                self.poisoned = true;
+                return err;
+            };
+            self.offset += encoded.len;
+            self.previous_digest = format.frameDigest(encoded[0..format.header_size], &payload);
+            self.next_sequence += 1;
+            self.backend.sync(self.current_path) catch |err| {
+                self.poisoned = true;
+                return err;
+            };
+            self.allocator.free(self.current_path);
+            self.segment_number += 1;
+            const next_path = try self.segmentPath(self.segment_number);
+            errdefer self.allocator.free(next_path);
+            try self.backend.create(next_path);
+            self.current_path = next_path;
+            self.offset = 0;
+            self.segment_first_sequence = 0;
+            self.segment_last_sequence = 0;
+            self.segment_record_count = 0;
+        }
+
+        fn appendRecord(self: *Self, kind: format.RecordType, payload: []const u8) !void {
+            if (self.poisoned) return error.WriterPoisoned;
+            const required = format.header_size + payload.len;
+            if (self.offset + required + format.header_size + segment.footer_payload_size > max_bytes) try self.rotate();
+            const encoded = try format.encodeFrame(self.allocator, kind, 0, self.next_sequence, self.previous_digest, payload);
+            defer self.allocator.free(encoded);
+            self.backend.writeAt(self.current_path, self.offset, encoded) catch |err| {
+                self.poisoned = true;
+                return err;
+            };
+            self.offset += encoded.len;
+            self.previous_digest = format.frameDigest(encoded[0..format.header_size], payload);
+            self.next_sequence += 1;
+            if (self.segment_record_count == 0) self.segment_first_sequence = self.next_sequence - 1;
+            self.segment_last_sequence = self.next_sequence - 1;
+            self.segment_record_count += 1;
+        }
+
+        pub fn begin(self: *Self, id: [16]u8) !void {
+            return self.beginReserved(id, 0);
+        }
+        pub fn beginReserved(self: *Self, id: [16]u8, operation_payload_bytes: usize) !void {
+            if (self.active_transaction) return error.TransactionAlreadyActive;
+            if (self.poisoned) return error.WriterPoisoned;
+            const required = 4 * format.header_size + 32 + operation_payload_bytes + 56 + segment.footer_payload_size;
+            if (required > max_bytes) return error.TransactionTooLarge;
+            if (self.offset + required > max_bytes) try self.rotate();
+            self.transaction_id = id;
+            self.operation_count = 0;
+            self.transaction_hash = std.crypto.hash.sha2.Sha256.init(.{});
+            try self.appendRecord(.transaction_begin, &id);
+            self.active_transaction = true;
+        }
+        pub fn operation(self: *Self, payload: []const u8) !void {
+            if (!self.active_transaction) return error.TransactionNotActive;
+            if (self.poisoned) return error.WriterPoisoned;
+            if (payload.len > format.max_record_payload - 16) return error.PayloadTooLarge;
+            const bytes = try self.allocator.alloc(u8, 16 + payload.len);
+            defer self.allocator.free(bytes);
+            @memcpy(bytes[0..16], &self.transaction_id);
+            @memcpy(bytes[16..], payload);
+            try self.appendRecord(.transaction_operation, bytes);
+            self.transaction_hash.update(payload);
+            self.operation_count += 1;
+        }
+        pub fn commit(self: *Self) !void {
+            if (!self.active_transaction) return error.TransactionNotActive;
+            if (self.poisoned) return error.WriterPoisoned;
+            var payload: [56]u8 = @splat(0);
+            @memcpy(payload[0..16], &self.transaction_id);
+            std.mem.writeInt(u64, payload[16..24], self.operation_count, .little);
+            var digest: [32]u8 = undefined;
+            self.transaction_hash.final(&digest);
+            @memcpy(payload[24..56], &digest);
+            try self.appendRecord(.transaction_commit, &payload);
+            self.backend.sync(self.current_path) catch |err| {
+                self.poisoned = true;
+                return err;
+            };
+            self.active_transaction = false;
+            self.committed_transactions += 1;
+            self.committed_operations += self.operation_count;
+        }
+        pub fn abort(self: *Self) void {
+            if (self.active_transaction) self.poisoned = true;
+            self.active_transaction = false;
+        }
+        pub fn checkpoint(self: *Self) !void {
+            const checkpoint_mod = @import("checkpoint.zig");
+            self.generation += 1;
+            const value = checkpoint_mod.Checkpoint{
+                .generation = self.generation,
+                .last_sequence = self.next_sequence - 1,
+                .committed_transactions = self.committed_transactions,
+                .committed_operations = self.committed_operations,
+                .log_digest = self.previous_digest,
+            };
+            const path = try self.allocator.print("{s}/state/checkpoint-{d}.bin", .{ self.root, self.generation % 2 });
+            defer self.allocator.free(path);
+            const existing = try self.backend.readAll(path);
+            if (existing) |old| {
+                self.allocator.free(old);
+                try self.backend.truncate(path, 0);
+            } else {
+                try self.backend.create(path);
+            }
+            const bytes = checkpoint_mod.encode(value);
+            try self.backend.writeAt(path, 0, &bytes);
+            try self.backend.sync(path);
+            self.checkpoint_valid = true;
+        }
+    };
+}
+
+
+test "multi-segment log commits replay after reopen and crash" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    backend.max_write_size = 3;
+    const TestLog = LogStore(*backend_mod.MemoryFault, 768);
+    {
+        var log = try TestLog.init(a, &backend, "test-store");
+        const id1: [16]u8 = @splat(1);
+        try log.beginReserved(id1, "first transaction payload - enough bytes to exercise segment boundaries".len);
+        try log.operation("first transaction payload - enough bytes to exercise segment boundaries");
+        try log.commit();
+        const id2: [16]u8 = @splat(2);
+        try log.beginReserved(id2, "second transaction payload - enough bytes to exercise segment boundaries".len);
+        try log.operation("second transaction payload - enough bytes to exercise segment boundaries");
+        try log.commit();
+        try log.checkpoint();
+        log.deinit();
+    }
+    try backend.crash();
+    {
+        var reopened = try TestLog.init(a, &backend, "test-store");
+        const Context = struct {
+            count: usize = 0,
+            pub fn apply(self: *@This(), _: [16]u8, _: []const u8) !void {
+                self.count += 1;
+            }
+        };
+        var ctx: Context = .{};
+        const summary = try reopened.replay(&ctx, Context.apply);
+        try std.testing.expectEqual(@as(u64, 2), summary.committed_transactions);
+        try std.testing.expectEqual(@as(usize, 2), ctx.count);
+        try std.testing.expect(reopened.segment_number >= 2);
+        try std.testing.expect(reopened.checkpoint_valid);
+        reopened.deinit();
+    }
+}
+
+test "fault injected sync failure does not report a durable commit" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
+    var log = try TestLog.init(a, &backend, "fault-store");
+    defer log.deinit();
+    backend.fail_sync = true;
+    try log.beginReserved(@splat(3), "not durable".len);
+    try log.operation("not durable");
+    try std.testing.expectError(error.InjectedSyncFailure, log.commit());
+    try std.testing.expect(log.poisoned);
+}
+
+
+test "recovery truncates a complete but uncommitted transaction before new writes" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
+    {
+        var log = try TestLog.init(a, &backend, "incomplete-store");
+        try log.beginReserved(@splat(7), "abandoned".len);
+        try log.operation("abandoned");
+        // Model bytes reaching the device cache although no commit was written.
+        try backend.sync(log.current_path);
+        log.deinit();
+    }
+    try backend.crash();
+    {
+        var recovered = try TestLog.init(a, &backend, "incomplete-store");
+        const Context = struct { count: usize = 0, pub fn apply(self: *@This(), _: [16]u8, _: []const u8) !void { self.count += 1; } };
+        var ctx: Context = .{};
+        const summary = try recovered.replay(&ctx, Context.apply);
+        try std.testing.expectEqual(@as(u64, 0), summary.committed_transactions);
+        try std.testing.expectEqual(@as(usize, 0), ctx.count);
+        try recovered.beginReserved(@splat(8), "survivor".len);
+        try recovered.operation("survivor");
+        try recovered.commit();
+        recovered.deinit();
+    }
+    try backend.crash();
+    {
+        var reopened = try TestLog.init(a, &backend, "incomplete-store");
+        const Context = struct { count: usize = 0, pub fn apply(self: *@This(), _: [16]u8, _: []const u8) !void { self.count += 1; } };
+        var ctx: Context = .{};
+        const summary = try reopened.replay(&ctx, Context.apply);
+        try std.testing.expectEqual(@as(u64, 1), summary.committed_transactions);
+        try std.testing.expectEqual(@as(usize, 1), ctx.count);
+        reopened.deinit();
+    }
+}
+
+
+test "write failure injected beneath LogStore poisons writer" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
+    var log = try TestLog.init(a, &backend, "write-fault-store");
+    defer log.deinit();
+    backend.fail_after_bytes = 10;
+    try std.testing.expectError(error.InjectedWriteFailure, log.beginReserved(@splat(4), "failure".len));
+    try std.testing.expect(log.poisoned);
+}

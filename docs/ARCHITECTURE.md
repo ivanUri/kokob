@@ -280,3 +280,27 @@ A small deterministic single-process simulator is a higher priority than attempt
 5. Add fault simulation before adding chunking or compaction.
 6. Add streaming chunk/pack storage and rebuildable indexes.
 7. Benchmark index alternatives; consider LSM only when workloads justify it.
+
+
+## 18. Implemented local WAL integration (December 2026)
+
+The current implementation adds a filesystem-backed multi-segment WAL and routes the public Engine mutation path through committed operations.
+
+- Segment sequence and SHA-256 chaining continue across segment footers; a transaction is kept within one segment by reserving its encoded footprint before Begin.
+- The filesystem backend holds a store-wide exclusive writer lock. The in-memory fault backend implements the same backend contract and is used to test the LogStore itself.
+- Recovery validates every segment in order, truncates a torn final frame, and removes a trailing transaction without Commit before new writes are accepted.
+- Engine writes immutable blob bytes and syncs the blob before committing the catalog mutation. The in-memory catalog changes only after the WAL Commit has synced.
+- Snapshot creation is recorded in the WAL; recovery recreates its manifest file when needed. Restore is a committed state replacement.
+- Legacy \`working.manifest\` is read only for one-time migration when no committed WAL transaction exists.
+
+### Checkpoint semantics in this implementation
+
+Checkpoint slots currently store a versioned, CRC-protected anchor: generation, committed sequence, transaction/operation counts and the record digest. Startup validates that anchor against the actual WAL. A bad or stale checkpoint is ignored and full replay is performed.
+
+This is intentionally not yet a checkpoint fast-recovery implementation: no materialized catalog image is persisted, so startup does not skip the prefix. The next step is to atomically persist the catalog image with the checkpoint, verify the exact log anchor, then replay only the committed suffix.
+
+### Durability boundary
+
+Blob contents are synced before their references can commit. WAL Commit and checkpoint files are synced before success is returned. The filesystem backend also holds a writer lock for the lifetime of the store.
+
+Directory-entry durability and power-loss guarantees still require platform-specific directory sync and process-kill testing. Do not describe the current implementation as proven power-loss safe on every filesystem.

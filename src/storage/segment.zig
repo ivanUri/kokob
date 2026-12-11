@@ -72,7 +72,7 @@ pub const Writer = struct {
     }
 };
 
-pub const RecordView = struct { header: format.Header, payload: []const u8, digest: [format.digest_size]u8 };
+pub const RecordView = struct { header: format.Header, payload: []const u8, digest: [format.digest_size]u8, offset: usize };
 pub const Scan = struct {
     bytes: []u8,
     records: []RecordView,
@@ -81,6 +81,8 @@ pub const Scan = struct {
     last_sequence: u64,
     record_count: u64,
     last_digest: [format.digest_size]u8,
+    next_sequence: u64,
+    valid_length: usize,
     pub fn deinit(self: *const Scan, allocator: std.mem.Allocator) void {
         allocator.free(self.records);
         allocator.free(self.bytes);
@@ -88,11 +90,15 @@ pub const Scan = struct {
 };
 
 pub fn scanBytes(allocator: std.mem.Allocator, bytes: []u8, allow_torn_tail: bool) !Scan {
+    return scanBytesFrom(allocator, bytes, allow_torn_tail, 1, zero_digest);
+}
+
+pub fn scanBytesFrom(allocator: std.mem.Allocator, bytes: []u8, allow_torn_tail: bool, initial_sequence: u64, initial_digest: [format.digest_size]u8) !Scan {
     var records: std.ArrayList(RecordView) = .empty;
     errdefer records.deinit(allocator);
     var offset: usize = 0;
-    var expected: u64 = 1;
-    var previous = zero_digest;
+    var expected: u64 = initial_sequence;
+    var previous = initial_digest;
     var sealed = false;
     var first: u64 = 0;
     var last: u64 = 0;
@@ -123,7 +129,7 @@ pub fn scanBytes(allocator: std.mem.Allocator, bytes: []u8, allow_torn_tail: boo
             last = frame.header.sequence;
             count += 1;
         }
-        try records.append(allocator, .{ .header = frame.header, .payload = frame.payload, .digest = frame.digest });
+        try records.append(allocator, .{ .header = frame.header, .payload = frame.payload, .digest = frame.digest, .offset = offset });
         previous = frame.digest;
         expected += 1;
         offset += total;
@@ -133,6 +139,7 @@ pub fn scanBytes(allocator: std.mem.Allocator, bytes: []u8, allow_torn_tail: boo
     return .{
         .bytes = bytes, .records = try records.toOwnedSlice(allocator), .sealed = sealed,
         .first_sequence = first, .last_sequence = last, .record_count = count, .last_digest = last_digest,
+        .next_sequence = expected, .valid_length = offset,
     };
 }
 

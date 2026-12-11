@@ -18,17 +18,18 @@ The roadmap is use-case neutral. It prioritizes correctness and a stable general
 - [x] Recovery validates and applies only committed transactions (single-segment callback API).
 - [x] Versioned checksummed checkpoint encoding with alternating slots.
 - [x] Initial fault simulator for short writes, sync failure and torn tails.
-- [ ] Replace prototype text manifest with transactionally published catalog.
-- [ ] Integrate durable transaction/recovery/checkpoint into public Engine and CLI.
-- [ ] Atomic publication of committed metadata.
-- [ ] Recovery after process interruption across multiple segments and Engine reopen.
-- [ ] Single-writer cross-process locking.
+- [x] Replace mutable manifest writes in Engine with committed WAL state operations; retain one-time legacy import.
+- [x] Integrate durable transaction/recovery/checkpoint validation into Engine put/get/snapshot/restore.
+- [x] Multi-segment global sequence and cross-segment SHA-256 chain.
+- [x] Recover and truncate torn/incomplete transaction tails; resume the final open segment.
+- [x] Hold an exclusive store-wide writer lock in the filesystem backend.
+- [x] Deterministic in-memory backend exercises the same LogStore code path for short/failed writes and failed sync.
+- [x] Engine close/reopen test verifies committed catalog and blob readback.
+- [ ] Atomic directory metadata publication and cross-platform directory sync verification.
 - [ ] Multiple-reader committed-state semantics.
-- [ ] Deterministic storage-backend simulator with reproducible fault seeds.
-- [ ] Fault injection at every write/sync/commit/checkpoint boundary.
-- [ ] Full integrity verification.
-- [ ] Resource budgets for buffers, queues, batches and in-flight I/O.
-- [ ] Recovery from latest valid checkpoint plus committed log suffix.
+- [ ] Seeded randomized fault schedules and process-kill tests at every durability boundary.
+- [ ] Full integrity verification and explicit resource budgets for buffers, queues, batches and replay.
+- [ ] Persist checkpoint catalog image and replay only the committed log suffix.
 
 **Exit:** interrupted operations recover deterministically; no incomplete transaction is exposed as committed.
 
