@@ -856,10 +856,11 @@ test "directory sync failure during rotation poisons writer" {
     const TestLog = LogStore(*backend_mod.MemoryFault, 768);
     var log = try TestLog.init(a, &backend, "dirsync-rotate-store");
     defer log.deinit();
-    try log.beginReserved(@splat(0x71), 180);
-    try log.operation("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    const payload: [180]u8 = @splat('a');
+    try log.beginReserved(@splat(0x71), payload.len);
+    try log.operation(&payload);
     try log.commit();
     backend.fail_directory_sync = true;
-    try std.testing.expectError(error.InjectedDirectorySyncFailure, log.beginReserved(@splat(0x72), 180));
+    try std.testing.expectError(error.InjectedDirectorySyncFailure, log.beginReserved(@splat(0x72), payload.len));
     try std.testing.expect(log.poisoned);
 }
