@@ -266,3 +266,14 @@ Build a controllable storage backend for tests and run the actual record, transa
 - Batch operation count is capped at 4,096; aggregate payload is capped at 60 MiB and further constrained by segment reservation.
 - Segment reads are bounded by the 64 MiB segment size.
 - Whole-object in-memory APIs remain capped at 1 GiB and will be replaced by streaming APIs in Phase 2.
+
+
+## ADR-026 — Directory metadata sync is part of the backend contract
+
+**Status:** Implemented on POSIX; Windows capability explicitly unsupported.
+
+- Storage backend exposes directory and parent-directory sync operations alongside file sync.
+- Atomic publication and segment creation/rotation must sync namespace metadata before reporting durable success.
+- MemoryFault can inject directory-sync failure through the same backend interface used by LogStore.
+- If directory sync fails, publication fails and the writer fails closed where the WAL may have advanced.
+- Windows currently reports directory sync unsupported. File sync alone is not described as full namespace power-loss durability; the library exposes capability and CLI emits a warning.
