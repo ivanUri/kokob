@@ -19,7 +19,7 @@ fn verifyJsonAlloc(allocator: std.mem.Allocator, report: Engine.IntegrityReport)
         "corrupt"
     else if (report.recovery_required)
         "recovery_required"
-    else if (report.invalid_checkpoint_slots != 0 or report.checkpoint_image_fallback or report.stale_temporary != 0 or !report.directory_sync_supported)
+    else if (report.invalid_checkpoint_slots != 0 or report.checkpoint_image_fallback or report.stale_temporary != 0 or !report.directory_sync_supported or !report.directory_sync_supported)
         "degraded"
     else
         "healthy";
@@ -94,7 +94,7 @@ pub fn main(init: std.process.Init) void {
             std.Io.File.stdout().writeStreamingAll(init.io, "\n") catch {};
         } else if (!json_mode) {
             std.debug.print("kokob: {s}\n", .{@errorName(err)});
-            usage();
+            if (err != error.IntegrityCheckFailed and err != error.RecoveryRequired and err != error.Degraded) usage();
         }
         const exit_code: u8 = if (isCorruptionError(err) or err == error.IntegrityCheckFailed) 3 else if (isRecoveryError(err)) 2 else if (isDegradedError(err)) 4 else 1;
         std.process.exit(exit_code);
