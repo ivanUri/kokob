@@ -4,8 +4,8 @@
 **Branch:** feature/p0-reliable-local-store-exit-gate  
 **Base:** main at b00cb6b01139bb53cdbb060edba5c8bc39feb4f5  
 **Toolchain:** Zig 0.17.1  
-**CI baseline:** main commit b00cb6b01139bb53cdbb060edba5c8bc39feb4f5 — Linux build/unit/cross-process lock/process-kill/crash matrix PASS; Windows build/unit PASS; macOS queued in run 48866411990.  
-**Current feature batch:** implementation commits are listed in the latest execution note below. Exact feature-head CI is UNVERIFIED until its PR workflow completes.  
+**CI baseline:** main commit b00cb6b01139bb53cdbb060edba5c8bc39feb4f5 — Linux, Windows and macOS build/unit PASS; Linux cross-process lock/process-kill/crash matrix PASS in run 48866411990.  
+**Current feature batch:** exact head `d123802c3818dd788dc12f27d62d2459c612b940` — all three OS build/unit PASS; Linux cross-process lock, process-kill and expanded crash matrix PASS in PR run 48871517429.  
 **Purpose:** authoritative implementation handoff. Update this file in every implementation batch.
 
 ## Product and architecture invariants
@@ -191,6 +191,8 @@ P0 exit gate remains OPEN; user will run tests later. P1.1 partial: 81b9dc8 boun
 - `46e499ff685e882cf37f3634816f1cdf226159be` — process-kill matrix expanded for checkpoint internals, multi-operation atomicity and actual segment rotation.
 - `b5b734651c62ad4112bfb392923e4d0f00d7f8ba` — include the legacy working manifest in the known state inventory.
 - `48d2abdf85eac9a44b1736c136ba8df544218afe` — qualify diagnostic enum references in regression tests.
+- `e9ff9de3311f7cc742c0bfd8accb6ddebeaa860f` — initial PR head; CI exposed invalid Zig array-repeat whitespace syntax.
+- `d123802c3818dd788dc12f27d62d2459c612b940` — replace array initialization with `@splat`/undefined bounded storage; exact-head CI PASS.
 
 **Implemented, not yet certified:**
 - Inventory reports missing referenced objects, corrupt referenced objects, stale temporary files and unexpected entries with a fixed 128-entry diagnostic cap.
@@ -201,15 +203,17 @@ P0 exit gate remains OPEN; user will run tests later. P1.1 partial: 81b9dc8 boun
 - Process-kill tests now assert all-old/all-new for two-operation transactions and that a rotation-triggering candidate is not exposed.
 
 **Verification:**
-- New feature-branch Zig build: UNVERIFIED.
-- New feature-branch unit tests: UNVERIFIED.
-- Expanded Linux crash matrix: UNVERIFIED.
-- No local Zig executable/build environment was available in the execution container; rely on the exact-head GitHub Actions workflow before any PASS claim.
-- Main baseline CI run 48866411990: Linux PASS, Windows PASS, macOS queued at last inspection.
+- Exact feature-head build: PASS on Ubuntu, Windows and macOS.
+- Exact feature-head unit tests: PASS on Ubuntu, Windows and macOS.
+- Linux cross-process writer lock: PASS.
+- Linux process-kill recovery: PASS.
+- Expanded Linux persistence-boundary crash matrix: PASS, including checkpoint temp write/sync/rename/directory sync, image temp write/sync/rename/directory sync, multi-operation all-old/all-new, and segment footer/create/directory-sync boundaries.
+- Exact-head PR run: [48871517429](https://github.com/ivanUri/kokob/actions/runs/48871517429), head `d123802c3818dd788dc12f27d62d2459c612b940`.
+- Local build was unavailable in the execution container; CI is the verified build/test source.
 
 **Known remaining P0 work:**
 - Complete MemoryFault's separate durable-file-byte and durable-directory-entry model, including deterministic operation-index/fault-kind schedules and both possible outcomes around failed namespace sync.
-- Verify the expanded process-kill matrix on Linux at the exact feature head.
-- Wait for macOS baseline and feature CI; Windows directory metadata sync remains unsupported and is explicitly not a power-loss durability claim.
+- Exact-head CI and the expanded Linux process-kill matrix are green; keep them as regression gates on subsequent commits.
+- Windows directory metadata sync remains unsupported and is explicitly not a power-loss durability claim.
 - Decide/document historical WAL reference retention for inventory; orphan classification is not deletion authorization.
 - Re-run full P0 exit-gate review only after all exact-head tests are green. P0 remains OPEN; P1 remains gated.
