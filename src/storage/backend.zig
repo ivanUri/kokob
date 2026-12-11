@@ -1,0 +1,134 @@
+const std = @import("std");
+
+/// Minimal storage contract used by the log engine. Implementations must make
+/// writeAt append-safe, sync durable, and truncate persistent before returning.
+pub const FileSystem = struct {
+    allocator: std.mem.Allocator,
+    io: std.Io,
+
+    pub fn readAll(self: *FileSystem, path: []const u8) !?[]u8 {
+        return std.Io.Dir.cwd().readFileAlloc(self.io, path, self.allocator, .limited(64 * 1024 * 1024)) catch |err| switch (err) {
+            error.FileNotFound => null,
+            else => return err,
+        };
+    }
+    pub fn create(self: *FileSystem, path: []const u8) !void {
+        const file = try std.Io.Dir.cwd().createFile(self.io, path, .{ .exclusive = true, .read = true, .lock = .exclusive });
+        file.close(self.io);
+    }
+    pub fn writeAt(self: *FileSystem, path: []const u8, offset: u64, bytes: []const u8) !void {
+        const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive });
+        defer file.close(self.io);
+        try file.writePositionalAll(self.io, bytes, offset);
+    }
+    pub fn truncate(self: *FileSystem, path: []const u8, length: u64) !void {
+        const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive });
+        defer file.close(self.io);
+        try file.setLength(self.io, length);
+        try file.sync(self.io);
+    }
+    pub fn sync(self: *FileSystem, path: []const u8) !void {
+        const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive });
+        defer file.close(self.io);
+        try file.sync(self.io);
+    }
+};
+
+/// Deterministic in-memory backend used by the real LogStore implementation in tests.
+pub const MemoryFault = struct {
+    allocator: std.mem.Allocator,
+    files: std.StringHashMap(std.ArrayList(u8)),
+    fail_after_bytes: ?usize = null,
+    max_write_size: usize = std.math.maxInt(usize),
+    fail_sync: bool = false,
+    written: usize = 0,
+    durable: std.StringHashMap([]u8),
+
+    pub fn init(allocator: std.mem.Allocator) MemoryFault {
+        return .{
+            .allocator = allocator,
+            .files = std.StringHashMap(std.ArrayList(u8)).init(allocator),
+            .durable = std.StringHashMap([]u8).init(allocator),
+        };
+    }
+    pub fn deinit(self: *MemoryFault) void {
+        var it = self.files.iterator();
+        while (it.next()) |entry| {
+            self.allocator.free(entry.key_ptr.*);
+            entry.value_ptr.deinit(self.allocator);
+        }
+        self.files.deinit();
+        var dit = self.durable.iterator();
+        while (dit.next()) |entry| {
+            self.allocator.free(entry.key_ptr.*);
+            self.allocator.free(entry.value_ptr.*);
+        }
+        self.durable.deinit();
+    }
+    fn get(self: *MemoryFault, path: []const u8) !*std.ArrayList(u8) {
+        const entry = try self.files.getOrPut(path);
+        if (!entry.found_existing) {
+            entry.key_ptr.* = try self.allocator.dupe(u8, path);
+            entry.value_ptr.* = .empty;
+        }
+        return entry.value_ptr;
+    }
+    pub fn readAll(self: *MemoryFault, path: []const u8) !?[]u8 {
+        const entry = self.files.get(path) orelse return null;
+        return try self.allocator.dupe(u8, entry.items);
+    }
+    pub fn create(self: *MemoryFault, path: []const u8) !void {
+        if (self.files.contains(path)) return error.PathAlreadyExists;
+        _ = try self.get(path);
+    }
+    pub fn writeAt(self: *MemoryFault, path: []const u8, offset: u64, bytes: []const u8) !void {
+        const target = try self.get(path);
+        const start: usize = @intCast(offset);
+        if (target.items.len != start) return error.InvalidWriteOffset;
+        var pos: usize = 0;
+        while (pos < bytes.len) {
+            if (self.fail_after_bytes) |limit| {
+                if (self.written >= limit) return error.InjectedWriteFailure;
+            }
+            const amount = if (self.fail_after_bytes) |limit|
+                @min(bytes.len - pos, @min(self.max_write_size, limit - self.written))
+            else
+                @min(bytes.len - pos, self.max_write_size);
+            if (amount == 0) return error.InjectedWriteFailure;
+            try target.appendSlice(self.allocator, bytes[pos .. pos + amount]);
+            pos += amount;
+            self.written += amount;
+        }
+    }
+    pub fn truncate(self: *MemoryFault, path: []const u8, length: u64) !void {
+        const target = try self.get(path);
+        const n: usize = @intCast(length);
+        if (n > target.items.len) return error.InvalidTruncate;
+        target.shrinkRetainingCapacity(n);
+    }
+    pub fn sync(self: *MemoryFault, path: []const u8) !void {
+        if (self.fail_sync) return error.InjectedSyncFailure;
+        const target = self.files.get(path) orelse return error.FileNotFound;
+        const copy = try self.allocator.dupe(u8, target.items);
+        if (self.durable.fetchRemove(path)) |old| {
+            self.allocator.free(old.key);
+            self.allocator.free(old.value);
+        }
+        try self.durable.put(try self.allocator.dupe(u8, path), copy);
+    }
+    /// Simulates power loss by restoring every file from its last successful sync.
+    pub fn crash(self: *MemoryFault) !void {
+        var it = self.files.iterator();
+        while (it.next()) |entry| entry.value_ptr.deinit(self.allocator);
+        self.files.clearRetainingCapacity();
+        var dit = self.durable.iterator();
+        while (dit.next()) |entry| {
+            const copy = try self.allocator.dupe(u8, entry.value_ptr.*);
+            var list: std.ArrayList(u8) = .empty;
+            try list.appendSlice(self.allocator, copy);
+            try self.files.put(try self.allocator.dupe(u8, entry.key_ptr.*), list);
+            self.allocator.free(copy);
+        }
+        self.written = 0;
+    }
+};
