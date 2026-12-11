@@ -23,6 +23,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
         committed_operations: u64 = 0,
         generation: u64 = 0,
         checkpoint_valid: bool = false,
+        invalid_checkpoint_slots: u64 = 0,
         checkpoint_sequence: u64 = 0,
         checkpoint_transactions: u64 = 0,
         checkpoint_operations: u64 = 0,
@@ -301,14 +302,21 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
 
         fn validateCheckpoint(self: *Self) !void {
             const checkpoint_mod = @import("checkpoint.zig");
+            self.invalid_checkpoint_slots = 0;
             var candidates: [2]?checkpoint_mod.Checkpoint = .{ null, null };
             for ([_]u8{ 0, 1 }) |slot| {
                 const path = try self.allocator.print("{s}/state/checkpoint-{d}.bin", .{ self.root, slot });
                 defer self.allocator.free(path);
                 const bytes = try self.backend.readAll(path) orelse continue;
                 defer self.allocator.free(bytes);
-                const decoded = checkpoint_mod.decode(bytes) catch continue;
-                if (decoded.generation % 2 != slot) continue;
+                const decoded = checkpoint_mod.decode(bytes) catch {
+                    self.invalid_checkpoint_slots += 1;
+                    continue;
+                };
+                if (decoded.generation % 2 != slot) {
+                    self.invalid_checkpoint_slots += 1;
+                    continue;
+                }
                 candidates[slot] = decoded;
             }
             if (candidates[1] != null and (candidates[0] == null or candidates[1].?.generation > candidates[0].?.generation)) std.mem.swap(?checkpoint_mod.Checkpoint, &candidates[0], &candidates[1]);
@@ -363,6 +371,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                     self.generation = cp.generation;
                     return;
                 }
+                self.invalid_checkpoint_slots += 1;
             }
         }
 
