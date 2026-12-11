@@ -520,3 +520,30 @@ test "missing blob reference cannot commit" {
     try std.testing.expectError(error.InvalidManifest, engine.transact(&.{.{ .snapshot = .{ .name = "bad", .state = "invalid" } }}));
     try std.testing.expectEqual(before, engine.log.committed_transactions);
 }
+
+test "snapshot registry survives checkpoint reopen without manifest files" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/snapshot-registry", .{tmp.sub_path});
+    defer a.free(root);
+    const digest = blk: {
+        var engine = try Engine.open(a, std.testing.io, root);
+        defer engine.deinit();
+        const d = try objects.put(a, std.testing.io, root, "snapshot-only content");
+        try engine.transact(&.{.{ .put_reference = .{ .key = "sample", .digest = d } }});
+        try engine.snapshot("saved");
+        try engine.transact(&.{.{ .replace_state = "" }});
+        break :blk d;
+    };
+    {
+        var reader = try Engine.openReadOnly(a, std.testing.io, root);
+        defer reader.deinit();
+        try std.testing.expect(reader.registry.entries.contains("saved"));
+        try std.testing.expectEqual(@as(usize, 0), try reader.verify());
+    }
+    var writer = try Engine.open(a, std.testing.io, root);
+    defer writer.deinit();
+    try writer.restore("saved");
+    try std.testing.expectEqual(digest, writer.catalog.find("sample").?);
+}
