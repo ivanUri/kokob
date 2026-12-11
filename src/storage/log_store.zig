@@ -23,6 +23,10 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
         committed_operations: u64 = 0,
         generation: u64 = 0,
         checkpoint_valid: bool = false,
+        checkpoint_sequence: u64 = 0,
+        checkpoint_transactions: u64 = 0,
+        checkpoint_operations: u64 = 0,
+        checkpoint_digest: [format.digest_size]u8 = segment.zero_digest,
         poisoned: bool = false,
         current_path: []const u8 = "",
         segment_first_sequence: u64 = 0,
@@ -157,6 +161,49 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             return total;
         }
 
+        /// Restore from a validated catalog checkpoint and apply only committed
+        /// operations after its WAL anchor. The prefix is still scanned for chain
+        /// integrity; only transaction decoding/application is skipped.
+        pub fn replayAfterCheckpoint(self: *Self, context: anytype, comptime apply: anytype) !@import("recovery.zig").Summary {
+            if (!self.checkpoint_valid) return self.replay(context, apply);
+            const recovery = @import("recovery.zig");
+            var total: recovery.Summary = .{
+                .committed_transactions = self.checkpoint_transactions,
+                .committed_operations = self.checkpoint_operations,
+                .last_committed_sequence = self.checkpoint_sequence,
+                .last_committed_digest = self.checkpoint_digest,
+            };
+            var number: u64 = 1;
+            var sequence: u64 = 1;
+            var previous = segment.zero_digest;
+            while (number <= self.segment_number) : (number += 1) {
+                const path = try self.segmentPath(number);
+                defer self.allocator.free(path);
+                const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
+                const scan = try segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous);
+                defer scan.deinit(self.allocator);
+                var first_suffix: usize = 0;
+                while (first_suffix < scan.records.len and scan.records[first_suffix].header.sequence <= self.checkpoint_sequence) : (first_suffix += 1) {}
+                if (first_suffix < scan.records.len) {
+                    var suffix = scan;
+                    suffix.records = scan.records[first_suffix..];
+                    const part = try recovery.recover(self.allocator, &suffix, context, apply);
+                    total.committed_transactions += part.committed_transactions;
+                    total.committed_operations += part.committed_operations;
+                    if (part.committed_transactions != 0) {
+                        total.last_committed_sequence = part.last_committed_sequence;
+                        total.last_committed_digest = part.last_committed_digest;
+                    }
+                    total.ignored_incomplete_transactions += part.ignored_incomplete_transactions;
+                }
+                sequence = scan.next_sequence;
+                previous = scan.last_digest;
+            }
+            self.committed_transactions = total.committed_transactions;
+            self.committed_operations = total.committed_operations;
+            return total;
+        }
+
         fn validateCheckpoint(self: *Self) !void {
             const checkpoint_mod = @import("checkpoint.zig");
             var candidate: ?checkpoint_mod.Checkpoint = null;
@@ -172,6 +219,10 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 self.generation = cp.generation;
                 if (cp.last_sequence == 0 and std.mem.eql(u8, &cp.log_digest, &segment.zero_digest)) {
                     self.checkpoint_valid = true;
+                    self.checkpoint_sequence = cp.last_sequence;
+                    self.checkpoint_transactions = cp.committed_transactions;
+                    self.checkpoint_operations = cp.committed_operations;
+                    self.checkpoint_digest = cp.log_digest;
                     return;
                 }
                 var sequence: u64 = 1;
@@ -202,6 +253,12 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 self.checkpoint_valid = found and
                     committed_transactions == cp.committed_transactions and
                     committed_operations == cp.committed_operations;
+                if (self.checkpoint_valid) {
+                    self.checkpoint_sequence = cp.last_sequence;
+                    self.checkpoint_transactions = cp.committed_transactions;
+                    self.checkpoint_operations = cp.committed_operations;
+                    self.checkpoint_digest = cp.log_digest;
+                }
             }
         }
 
@@ -321,17 +378,13 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             };
             const path = try self.allocator.print("{s}/state/checkpoint-{d}.bin", .{ self.root, self.generation % 2 });
             defer self.allocator.free(path);
-            const existing = try self.backend.readAll(path);
-            if (existing) |old| {
-                self.allocator.free(old);
-                try self.backend.truncate(path, 0);
-            } else {
-                try self.backend.create(path);
-            }
             const bytes = checkpoint_mod.encode(value);
-            try self.backend.writeAt(path, 0, &bytes);
-            try self.backend.sync(path);
+            try self.backend.atomicWrite(path, &bytes);
             self.checkpoint_valid = true;
+            self.checkpoint_sequence = value.last_sequence;
+            self.checkpoint_transactions = value.committed_transactions;
+            self.checkpoint_operations = value.committed_operations;
+            self.checkpoint_digest = value.log_digest;
         }
     };
 }
