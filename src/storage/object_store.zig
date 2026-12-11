@@ -32,6 +32,10 @@ pub fn put(allocator: Allocator, io: std.Io, root: []const u8, data: []const u8)
         error.PathAlreadyExists => {},
         else => return err,
     };
+    // WAL Commit must never become durable before the referenced immutable blob.
+    const file = try cwd.openFile(io, target, .{ .mode = .read_write });
+    defer file.close(io);
+    try file.sync(io);
     return digest;
 }
 
