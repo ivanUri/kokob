@@ -30,8 +30,11 @@ pub fn put(allocator: Allocator, io: std.Io, root: []const u8, data: []const u8)
     // Publish immutable objects atomically: readers never observe a partial blob.
     var atomic = try cwd.createFileAtomic(io, target, .{ .replace = false, .make_path = true });
     defer atomic.deinit(io);
+    @import("crash_hook.zig").hit("blob-before-write");
     try atomic.file.writePositionalAll(io, data, 0);
+    @import("crash_hook.zig").hit("blob-written");
     try atomic.file.sync(io);
+    @import("crash_hook.zig").hit("blob-synced");
     atomic.link(io) catch |err| switch (err) {
         error.PathAlreadyExists => {
             try verify(allocator, io, root, &digest);
@@ -41,8 +44,10 @@ pub fn put(allocator: Allocator, io: std.Io, root: []const u8, data: []const u8)
         },
         else => return err,
     };
+    @import("crash_hook.zig").hit("blob-linked");
     durability.syncParentDirectory(allocator, target) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
     // The object file and its directory entry are durable before a WAL transaction can reference it.
+    @import("crash_hook.zig").hit("blob-directory-synced");
     return digest;
 }
 
