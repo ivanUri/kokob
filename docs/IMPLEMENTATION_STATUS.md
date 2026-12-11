@@ -4,7 +4,7 @@
 **Branch:** feature/p0-recovery-hardening  
 **Base:** main at 8dc6ab9e04207ff77f17ecd42a7859ff5d20b7df  
 **Toolchain:** Zig 0.17.1  
-**CI:** Linux build, unit tests and process-kill test passed on commit 2acfb8c015db9d0effbbde80b438dbc0f98bf264. Linux/macOS/Windows matrix was added afterward; latest matrix run pending.  
+**CI:** Linux build, unit tests and process-kill test passed on commit 2acfb8c015db9d0effbbde80b438dbc0f98bf264. Linux/macOS/Windows matrix and cross-process lock test were added afterward; latest runs pending.  
 **Purpose:** authoritative implementation handoff. Update this file in every implementation batch.
 
 ## Product and architecture invariants
@@ -54,6 +54,9 @@
 - [x] Bit-flip detection matrix: 32 seeds.
 - [x] Record reordering rejection.
 - [x] Truncated commit tail is discarded and never replayed as committed.
+- [x] Corrupt catalog checkpoint image falls back to authoritative WAL replay.
+- [x] Directory-sync failures are injected through the Storage Backend interface; failed atomic publication preserves the previous durable image in MemoryFault.
+- [x] Directory-sync failure during segment creation/rotation fails closed and poisons a partially rotated writer.
 - [x] Recovery pending transaction bound: 4,096 operations / 60 MiB payload.
 - [x] Batch bound: 4,096 operations / aggregate payload capped at 60 MiB and segment reservation.
 - [x] Segment reads are capped at 64 MiB; individual object reads remain capped at 1 GiB.
@@ -75,9 +78,8 @@
 8. Snapshot files are derived from WAL operations and atomically published; crash injection at every snapshot publication boundary remains to be added.
 
 ## Remaining Phase 1 work — ordered
-1. Wait for and fix the Linux/macOS/Windows CI matrix.
-2. Add cross-process lock contention integration test, including reader-reader sharing and writer exclusion.
-3. Add child-process crash tests around WAL append, Commit sync, checkpoint slot/image publication and directory sync.
+1. Wait for and fix the latest Linux/macOS/Windows CI matrix and cross-process lock job.
+2. Add child-process crash tests around WAL append, Commit sync, checkpoint slot/image publication and directory sync.
 4. Decide and document the Windows durability contract; implement a real directory metadata flush if the platform supports a reliable primitive, otherwise expose the limitation through a public capability/status API and CLI warning.
 5. Add seeded fault schedules for sync failures, checkpoint publication and directory metadata failures.
 6. Reconcile this status and roadmap after all tests pass; only then mark Phase 1 complete.
