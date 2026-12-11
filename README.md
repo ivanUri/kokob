@@ -70,6 +70,25 @@ KokoB is a storage primitive, not a crawler, backup scheduler, document editor, 
 
 ## Architecture
 
+### Source layout
+
+```text
+src/
+  main.zig                 CLI entry point only
+  engine.zig               Public orchestration facade (Engine)
+  core/
+    hash.zig               Content digest primitives
+    key.zig                Logical-key and snapshot-name validation
+  storage/
+    layout.zig             On-disk directory layout
+    manifest.zig           Working manifest read/update
+    object_store.zig       Immutable content-addressed objects
+    snapshot_store.zig     Snapshot create/list/restore
+```
+
+The CLI calls the `Engine` facade. The engine coordinates storage modules; storage modules do not depend on CLI code. Keep format-specific adapters outside the storage core.
+
+
 The planned architecture separates logical versions from immutable physical content.
 
 ```text
