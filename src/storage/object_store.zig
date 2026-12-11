@@ -24,6 +24,7 @@ pub fn put(allocator: Allocator, io: std.Io, root: []const u8, data: []const u8)
     defer allocator.free(parent);
     const cwd = std.Io.Dir.cwd();
     try cwd.createDirPath(io, parent);
+    durability.syncParentDirectory(allocator, parent) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
 
     // Publish immutable objects atomically: readers never observe a partial blob.
     var atomic = try cwd.createFileAtomic(io, target, .{ .replace = false, .make_path = true });
@@ -46,8 +47,23 @@ pub fn get(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u
 }
 
 pub fn verify(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u8) !void {
-    const data = try get(allocator, io, root, digest);
-    defer allocator.free(data);
-    const actual = hash.sha256Hex(data);
+    const path = try objectPath(allocator, root, digest);
+    defer allocator.free(path);
+    const file = try std.Io.Dir.cwd().openFile(io, path, .{});
+    defer file.close(io);
+    const size = (try file.stat(io)).size;
+    if (size > max_object_bytes) return error.ObjectTooLarge;
+    var buffer: [64 * 1024]u8 = undefined;
+    var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+    var offset: u64 = 0;
+    while (offset < size) {
+        const count: usize = @intCast(@min(size - offset, buffer.len));
+        if (try file.readPositionalAll(io, buffer[0..count], offset) != count) return error.IntegrityCheckFailed;
+        hasher.update(buffer[0..count]);
+        offset += count;
+    }
+    var raw: [32]u8 = undefined;
+    hasher.final(&raw);
+    const actual = std.fmt.bytesToHex(raw, .lower);
     if (!std.mem.eql(u8, &actual, digest)) return error.IntegrityCheckFailed;
 }
