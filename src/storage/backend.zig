@@ -15,6 +15,7 @@ pub const FileSystem = struct {
             error.FileNotFound => try std.Io.Dir.cwd().createFile(self.io, path, .{ .read = true, .lock = .exclusive }),
             else => return err,
         };
+        durability.syncParentDirectory(self.allocator, path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
     }
     pub fn releaseLock(self: *FileSystem) void {
         if (self.lock_file) |file| file.close(self.io);
