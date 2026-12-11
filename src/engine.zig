@@ -16,6 +16,12 @@ const snapshot_operation: u8 = 2;
 const put_operation: u8 = 3;
 const max_state_bytes: usize = 60 * 1024 * 1024;
 
+pub const Mutation = union(enum) {
+    replace_state: []const u8,
+    put_reference: struct { key: []const u8, digest: [64]u8 },
+    snapshot: struct { name: []const u8, state: []const u8 },
+};
+
 pub const Engine = struct {
     allocator: Allocator,
     io: std.Io,
@@ -109,12 +115,17 @@ pub const Engine = struct {
         self.allocator.free(self.root);
     }
 
-    fn transactionId(self: *Engine, payload: []const u8) [16]u8 {
+    fn transactionIdForOperations(self: *Engine, operations: []const []const u8) [16]u8 {
         var hasher = std.crypto.hash.sha2.Sha256.init(.{});
         var seq: [8]u8 = undefined;
         std.mem.writeInt(u64, &seq, self.log.next_sequence, .little);
         hasher.update(&seq);
-        hasher.update(payload);
+        for (operations) |payload| {
+            var len: [8]u8 = undefined;
+            std.mem.writeInt(u64, &len, payload.len, .little);
+            hasher.update(&len);
+            hasher.update(payload);
+        }
         var digest: [32]u8 = undefined;
         hasher.final(&digest);
         var id: [16]u8 = undefined;
@@ -122,20 +133,61 @@ pub const Engine = struct {
         return id;
     }
 
-    fn commitOperation(self: *Engine, payload: []const u8) !void {
+    fn applyCatalogMutation(allocator: Allocator, current: []const u8, payload: []const u8) ![]u8 {
+        if (payload.len == 0) return error.InvalidOperation;
+        switch (payload[0]) {
+            state_operation => return allocator.dupe(u8, payload[1..]),
+            put_operation => {
+                if (payload.len < 3 + 64) return error.InvalidOperation;
+                const key_len = std.mem.readInt(u16, payload[1..3], .little);
+                if (key_len == 0 or key_len > 180 or payload.len != 3 + key_len + 64) return error.InvalidOperation;
+                const logical_key = payload[3 .. 3 + key_len];
+                if (!key.isSafeName(logical_key)) return error.InvalidKey;
+                return manifest.upsert(allocator, current, logical_key, payload[3 + key_len ..]);
+            },
+            snapshot_operation => {
+                if (payload.len < 3) return error.InvalidOperation;
+                const name_len = std.mem.readInt(u16, payload[1..3], .little);
+                if (name_len == 0 or name_len > 180 or payload.len < 3 + name_len) return error.InvalidOperation;
+                if (!key.isSafeName(payload[3 .. 3 + name_len])) return error.InvalidSnapshotName;
+                return allocator.dupe(u8, current);
+            },
+            else => return error.UnknownOperation,
+        }
+    }
+
+    fn commitOperations(self: *Engine, operations: []const []const u8) !void {
         if (self.read_only) return error.ReadOnly;
         if (self.log.poisoned) return error.WriterPoisoned;
-        if (payload.len > max_state_bytes + 258) return error.StateTooLarge;
-        const id = self.transactionId(payload);
-        try self.log.beginReserved(id, payload.len);
+        if (operations.len == 0 or operations.len > Log.max_batch_operations) return error.InvalidBatchOperationCount;
+        var total_bytes: usize = 0;
+        for (operations) |payload| {
+            if (payload.len > @import("core/format.zig").max_record_payload - 16) return error.PayloadTooLarge;
+            total_bytes = std.math.add(usize, total_bytes, payload.len) catch return error.TransactionTooLarge;
+            if (total_bytes > max_state_bytes) return error.TransactionTooLarge;
+        }
+
+        var staged_state = try self.allocator.dupe(u8, self.state);
+        errdefer self.allocator.free(staged_state);
+        for (operations) |payload| {
+            const next = try applyCatalogMutation(self.allocator, staged_state, payload);
+            self.allocator.free(staged_state);
+            staged_state = next;
+        }
+
+        const id = self.transactionIdForOperations(operations);
+        try self.log.beginReservedBatch(id, operations.len, total_bytes);
         errdefer self.log.abort();
-        try self.log.operation(payload);
+        for (operations) |payload| try self.log.operation(payload);
         try self.log.commit();
-        // The commit record is durable. Publish in-memory state only afterwards.
-        self.applyRecoveredOperation(id, payload) catch |err| {
-            self.log.poisoned = true;
-            return err;
-        };
+
+        self.allocator.free(self.state);
+        self.state = staged_state;
+        errdefer self.log.poisoned = true;
+        for (operations) |payload| {
+            if (payload.len != 0 and payload[0] == snapshot_operation) try self.applyRecoveredOperation(id, payload);
+        }
+
         self.log.checkpoint() catch |err| {
             std.debug.print("kokob: checkpoint deferred: {s}\n", .{@errorName(err)});
             return;
@@ -143,8 +195,8 @@ pub const Engine = struct {
         const image = checkpoint_image.encode(self.allocator, .{
             .generation = self.log.generation,
             .last_sequence = self.log.checkpoint_sequence,
-            .committed_transactions = self.log.committed_transactions,
-            .committed_operations = self.log.committed_operations,
+            .committed_transactions = self.log.checkpoint_transactions,
+            .committed_operations = self.log.checkpoint_operations,
             .log_digest = self.log.checkpoint_digest,
             .state = self.state,
         }) catch |err| {
@@ -162,38 +214,71 @@ pub const Engine = struct {
         };
     }
 
+    pub fn transact(self: *Engine, mutations: []const Mutation) !void {
+        if (self.read_only) return error.ReadOnly;
+        if (mutations.len == 0 or mutations.len > Log.max_batch_operations) return error.InvalidBatchOperationCount;
+        const encoded = try self.allocator.alloc([]u8, mutations.len);
+        defer {
+            for (encoded) |payload| self.allocator.free(payload);
+            self.allocator.free(encoded);
+        }
+        const views = try self.allocator.alloc([]const u8, mutations.len);
+        defer self.allocator.free(views);
+        for (mutations, 0..) |mutation, i| {
+            encoded[i] = switch (mutation) {
+                .replace_state => |data| blk: {
+                    if (data.len > max_state_bytes) return error.StateTooLarge;
+                    const payload = try self.allocator.alloc(u8, data.len + 1);
+                    payload[0] = state_operation;
+                    @memcpy(payload[1..], data);
+                    break :blk payload;
+                },
+                .put_reference => |put| blk: {
+                    if (!key.isSafeName(put.key) or put.key.len > 180) return error.InvalidKey;
+                    const payload = try self.allocator.alloc(u8, 3 + put.key.len + 64);
+                    payload[0] = put_operation;
+                    std.mem.writeInt(u16, payload[1..3], @intCast(put.key.len), .little);
+                    @memcpy(payload[3 .. 3 + put.key.len], put.key);
+                    @memcpy(payload[3 + put.key.len ..], &put.digest);
+                    break :blk payload;
+                },
+                .snapshot => |snap| blk: {
+                    if (!key.isSafeName(snap.name) or snap.name.len > 180) return error.InvalidSnapshotName;
+                    if (snap.state.len > max_state_bytes) return error.StateTooLarge;
+                    const payload = try self.allocator.alloc(u8, 3 + snap.name.len + snap.state.len);
+                    payload[0] = snapshot_operation;
+                    std.mem.writeInt(u16, payload[1..3], @intCast(snap.name.len), .little);
+                    @memcpy(payload[3 .. 3 + snap.name.len], snap.name);
+                    @memcpy(payload[3 + snap.name.len ..], snap.state);
+                    break :blk payload;
+                },
+            };
+            views[i] = encoded[i];
+        }
+        try self.commitOperations(views);
+    }
+
+    fn commitOperation(self: *Engine, payload: []const u8) !void {
+        const operations = [_][]const u8{payload};
+        return self.commitOperations(&operations);
+    }
+
     fn applyRecoveredOperation(self: *Engine, _: [16]u8, payload: []const u8) !void {
         if (payload.len == 0) return error.InvalidOperation;
-        switch (payload[0]) {
-            state_operation => {
-                const next = try self.allocator.dupe(u8, payload[1..]);
-                self.allocator.free(self.state);
-                self.state = next;
-            },
-            put_operation => {
-                if (payload.len < 3 + 64) return error.InvalidOperation;
-                const key_len = std.mem.readInt(u16, payload[1..3], .little);
-                if (key_len == 0 or key_len > 180 or payload.len != 3 + key_len + 64) return error.InvalidOperation;
-                const logical_key = payload[3 .. 3 + key_len];
-                const digest = payload[3 + key_len ..];
-                if (!key.isSafeName(logical_key)) return error.InvalidKey;
-                const next = try manifest.upsert(self.allocator, self.state, logical_key, digest);
-                self.allocator.free(self.state);
-                self.state = next;
-            },
-            snapshot_operation => {
-                if (payload.len < 3) return error.InvalidOperation;
-                const name_len = std.mem.readInt(u16, payload[1..3], .little);
-                if (name_len == 0 or payload.len < 3 + name_len) return error.InvalidOperation;
-                const name = payload[3 .. 3 + name_len];
-                if (!key.isSafeName(name)) return error.InvalidSnapshotName;
-                const data = payload[3 + name_len ..];
-                const path = try self.allocator.print("{s}/snapshots/{s}.manifest", .{ self.root, name });
-                defer self.allocator.free(path);
-                try self.log.backend.atomicWrite(path, data);
-            },
-            else => return error.UnknownOperation,
+        if (payload[0] == snapshot_operation) {
+            if (payload.len < 3) return error.InvalidOperation;
+            const name_len = std.mem.readInt(u16, payload[1..3], .little);
+            if (name_len == 0 or name_len > 180 or payload.len < 3 + name_len) return error.InvalidOperation;
+            const name = payload[3 .. 3 + name_len];
+            if (!key.isSafeName(name)) return error.InvalidSnapshotName;
+            const data = payload[3 + name_len ..];
+            const path = try self.allocator.print("{s}/snapshots/{s}.manifest", .{ self.root, name });
+            defer self.allocator.free(path);
+            return self.log.backend.atomicWrite(path, data);
         }
+        const next = try applyCatalogMutation(self.allocator, self.state, payload);
+        self.allocator.free(self.state);
+        self.state = next;
     }
 
     pub fn putFile(self: *Engine, logical_key: []const u8, input_path: []const u8) !void {
@@ -202,13 +287,7 @@ pub const Engine = struct {
         const data = try std.Io.Dir.cwd().readFileAlloc(self.io, input_path, self.allocator, .limited(objects.max_object_bytes));
         defer self.allocator.free(data);
         const digest = try objects.put(self.allocator, self.io, self.root, data);
-        const payload = try self.allocator.alloc(u8, 3 + logical_key.len + digest.len);
-        defer self.allocator.free(payload);
-        payload[0] = put_operation;
-        std.mem.writeInt(u16, payload[1..3], @intCast(logical_key.len), .little);
-        @memcpy(payload[3 .. 3 + logical_key.len], logical_key);
-        @memcpy(payload[3 + logical_key.len ..], &digest);
-        try self.commitOperation(payload);
+        try self.transact(&.{.{ .put_reference = .{ .key = logical_key, .digest = digest } }});
         std.debug.print("stored {s} ({d} bytes, sha256:{s})\n", .{ logical_key, data.len, &digest });
     }
 
@@ -222,25 +301,15 @@ pub const Engine = struct {
 
     pub fn snapshot(self: *Engine, name: []const u8) !void {
         if (self.read_only) return error.ReadOnly;
-        if (!key.isSafeName(name) or name.len > 255) return error.InvalidSnapshotName;
-        const payload = try self.allocator.alloc(u8, 3 + name.len + self.state.len);
-        defer self.allocator.free(payload);
-        payload[0] = snapshot_operation;
-        std.mem.writeInt(u16, payload[1..3], @intCast(name.len), .little);
-        @memcpy(payload[3 .. 3 + name.len], name);
-        @memcpy(payload[3 + name.len ..], self.state);
-        try self.commitOperation(payload);
+        if (!key.isSafeName(name) or name.len > 180) return error.InvalidSnapshotName;
+        try self.transact(&.{.{ .snapshot = .{ .name = name, .state = self.state } }});
     }
 
     pub fn restore(self: *Engine, name: []const u8) !void {
         if (self.read_only) return error.ReadOnly;
         const data = try snapshots.read(self.allocator, self.io, self.root, name);
         defer self.allocator.free(data);
-        const payload = try self.allocator.alloc(u8, data.len + 1);
-        defer self.allocator.free(payload);
-        payload[0] = state_operation;
-        @memcpy(payload[1..], data);
-        try self.commitOperation(payload);
+        try self.transact(&.{.{ .replace_state = data }});
     }
 
     pub fn listSnapshots(self: *Engine) !void {
