@@ -34,6 +34,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             errdefer allocator.free(self.root);
             try self.backend.acquireLock(root);
             errdefer self.backend.releaseLock();
+            errdefer if (self.current_path.len != 0) allocator.free(self.current_path);
             try self.recoverSegments();
             if (self.segment_number == 0) try self.createNextSegment();
             try self.validateCheckpoint();
@@ -143,8 +144,10 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 const part = try recovery.recover(self.allocator, &scan, context, apply);
                 total.committed_transactions += part.committed_transactions;
                 total.committed_operations += part.committed_operations;
-                total.last_committed_sequence = part.last_committed_sequence;
-                total.last_committed_digest = part.last_committed_digest;
+                if (part.committed_transactions != 0) {
+                    total.last_committed_sequence = part.last_committed_sequence;
+                    total.last_committed_digest = part.last_committed_digest;
+                }
                 total.ignored_incomplete_transactions += part.ignored_incomplete_transactions;
                 sequence = scan.next_sequence;
                 previous = scan.last_digest;
@@ -224,11 +227,12 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 self.poisoned = true;
                 return err;
             };
-            self.allocator.free(self.current_path);
-            self.segment_number += 1;
-            const next_path = try self.segmentPath(self.segment_number);
+            errdefer self.poisoned = true;
+            const next_path = try self.segmentPath(self.segment_number + 1);
             errdefer self.allocator.free(next_path);
             try self.backend.create(next_path);
+            self.allocator.free(self.current_path);
+            self.segment_number += 1;
             self.current_path = next_path;
             self.offset = 0;
             self.segment_first_sequence = 0;
@@ -305,6 +309,8 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
         }
         pub fn checkpoint(self: *Self) !void {
             const checkpoint_mod = @import("checkpoint.zig");
+            if (self.poisoned) return error.WriterPoisoned;
+            if (self.active_transaction) return error.TransactionAlreadyActive;
             self.generation += 1;
             const value = checkpoint_mod.Checkpoint{
                 .generation = self.generation,
@@ -437,4 +443,45 @@ test "write failure injected beneath LogStore poisons writer" {
     backend.fail_after_bytes = 10;
     try std.testing.expectError(error.InjectedWriteFailure, log.beginReserved(@splat(4), "failure".len));
     try std.testing.expect(log.poisoned);
+}
+
+
+test "every transaction write cut preserves the previous durable commit" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
+    const Context = struct {
+        count: usize = 0,
+        pub fn apply(self: *@This(), _: [16]u8, payload: []const u8) !void {
+            try std.testing.expectEqualStrings("baseline", payload);
+            self.count += 1;
+        }
+        fn attempt(writer: *TestLog) !void {
+            try writer.beginReserved(@splat(2), "candidate".len);
+            try writer.operation("candidate");
+            try writer.commit();
+        }
+    };
+    const footprint = 3 * format.header_size + 32 + "candidate".len + 56;
+    for (0..footprint) |cut| {
+        var backend = backend_mod.MemoryFault.init(a);
+        defer backend.deinit();
+        {
+            var log = try TestLog.init(a, &backend, "cut-store");
+            defer log.deinit();
+            try log.beginReserved(@splat(1), "baseline".len);
+            try log.operation("baseline");
+            try log.commit();
+            backend.fail_after_bytes = backend.written + cut;
+            try std.testing.expectError(error.InjectedWriteFailure, Context.attempt(&log));
+        }
+        try backend.crash();
+        backend.fail_after_bytes = null;
+        var reopened = try TestLog.init(a, &backend, "cut-store");
+        defer reopened.deinit();
+        var ctx: Context = .{};
+        const summary = try reopened.replay(&ctx, Context.apply);
+        try std.testing.expectEqual(@as(u64, 1), summary.committed_transactions);
+        try std.testing.expectEqual(@as(usize, 1), ctx.count);
+    }
 }
