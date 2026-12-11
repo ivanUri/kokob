@@ -122,27 +122,101 @@ pub const FileSystem = struct {
 
 /// Deterministic in-memory backend used by the real LogStore implementation in tests.
 pub const MemoryFault = struct {
+    pub const FaultKind = enum { create, write, file_sync, directory_sync, rename, truncate, remove };
+    pub const FaultSchedule = struct {
+        seed: u64,
+        operation_index: usize,
+        kind: FaultKind,
+        after_effect: bool = false,
+    };
+
     allocator: std.mem.Allocator,
     files: std.StringHashMap(std.ArrayList(u8)),
+    // Durable bytes and durable names are deliberately separate. A synced
+    // inode may exist without a durable directory entry, and vice versa.
+    durable: std.StringHashMap([]u8),
+    durable_entries: std.StringHashMap(void),
+    pending_renames: std.StringHashMap([]u8),
     fail_after_bytes: ?usize = null,
     max_write_size: usize = std.math.maxInt(usize),
     fail_sync: bool = false,
+    fail_sync_after_effect: bool = false,
     fail_rename: bool = false,
+    fail_rename_after_effect: bool = false,
     fail_truncate: bool = false,
+    fail_truncate_after_effect: bool = false,
+    fail_remove: bool = false,
+    fail_remove_after_effect: bool = false,
     fail_directory_sync: bool = false,
+    directory_sync_failure_persists_changes: bool = false,
     directory_sync_fail_after: ?usize = null,
     directory_sync_count: usize = 0,
     written: usize = 0,
     fault_seed: u64 = 0,
-    durable: std.StringHashMap([]u8),
+    fault_schedule: ?FaultSchedule = null,
+    operation_index: usize = 0,
+    fault_events: usize = 0,
+    atomic_temp_counter: u64 = 1,
 
     pub fn init(allocator: std.mem.Allocator) MemoryFault {
         return .{
             .allocator = allocator,
             .files = std.StringHashMap(std.ArrayList(u8)).init(allocator),
             .durable = std.StringHashMap([]u8).init(allocator),
+            .durable_entries = std.StringHashMap(void).init(allocator),
+            .pending_renames = std.StringHashMap([]u8).init(allocator),
         };
     }
+
+    fn takeScheduledFault(self: *MemoryFault, kind: FaultKind) ?bool {
+        const index = self.operation_index;
+        self.operation_index += 1;
+        const schedule = self.fault_schedule orelse return null;
+        if (schedule.operation_index != index or schedule.kind != kind) return null;
+        self.fault_schedule = null;
+        self.fault_events += 1;
+        std.debug.print("MemoryFault seed=0x{x} operation={d} kind={s} outcome={s}\n", .{
+            schedule.seed,
+            index,
+            @tagName(kind),
+            if (schedule.after_effect) "after-effect" else "before-effect",
+        });
+        return schedule.after_effect;
+    }
+
+    /// Schedule one fault at an exact operation index and kind. The seed is
+    /// retained in diagnostics so a failing schedule can be reproduced.
+    pub fn setFaultSchedule(self: *MemoryFault, seed: u64, operation_index: usize, kind: FaultKind, after_effect: bool) void {
+        self.fault_seed = seed;
+        self.operation_index = 0;
+        self.fault_schedule = .{
+            .seed = seed,
+            .operation_index = operation_index,
+            .kind = kind,
+            .after_effect = after_effect,
+        };
+    }
+
+    /// Derive an operation index, fault kind and before/after outcome from a
+    /// seed. Re-running the same seed and operation budget yields the same plan.
+    pub fn setSeededOperationFault(self: *MemoryFault, seed: u64, operation_count: usize) void {
+        if (operation_count == 0) {
+            self.fault_schedule = null;
+            return;
+        }
+        var z = seed +% 0x9e3779b97f4a7c15;
+        z = (z ^ (z >> 30)) *% 0xbf58476d1ce4e5b9;
+        z = (z ^ (z >> 27)) *% 0x94d049bb133111eb;
+        z ^= z >> 31;
+        const kinds = [_]FaultKind{ .create, .write, .file_sync, .directory_sync, .rename, .truncate, .remove };
+        self.setFaultSchedule(
+            seed,
+            @intCast(z % operation_count),
+            kinds[@intCast((z >> 32) % kinds.len)],
+            (z & 1) != 0,
+        );
+    }
+
     /// Select a deterministic byte offset from a reproducible seed.
     pub fn setSeededWriteFailure(self: *MemoryFault, seed: u64, max_offset: usize) void {
         var z = seed +% 0x9e3779b97f4a7c15;
@@ -152,15 +226,26 @@ pub const MemoryFault = struct {
         self.fault_seed = seed;
         self.fail_after_bytes = self.written + (if (max_offset == 0) 0 else @as(usize, @intCast(z % max_offset)));
     }
+
     pub fn clearFaults(self: *MemoryFault) void {
         self.fail_after_bytes = null;
         self.fail_sync = false;
+        self.fail_sync_after_effect = false;
         self.fail_rename = false;
+        self.fail_rename_after_effect = false;
         self.fail_truncate = false;
+        self.fail_truncate_after_effect = false;
+        self.fail_remove = false;
+        self.fail_remove_after_effect = false;
         self.fail_directory_sync = false;
+        self.directory_sync_failure_persists_changes = false;
         self.directory_sync_fail_after = null;
         self.max_write_size = std.math.maxInt(usize);
+        self.fault_schedule = null;
+        self.operation_index = 0;
+        self.fault_events = 0;
     }
+
     pub fn deinit(self: *MemoryFault) void {
         var it = self.files.iterator();
         while (it.next()) |entry| {
@@ -168,13 +253,26 @@ pub const MemoryFault = struct {
             entry.value_ptr.deinit(self.allocator);
         }
         self.files.deinit();
+
         var dit = self.durable.iterator();
         while (dit.next()) |entry| {
             self.allocator.free(entry.key_ptr.*);
             self.allocator.free(entry.value_ptr.*);
         }
         self.durable.deinit();
+
+        var eit = self.durable_entries.keyIterator();
+        while (eit.next()) |key| self.allocator.free(key.*);
+        self.durable_entries.deinit();
+
+        var pit = self.pending_renames.iterator();
+        while (pit.next()) |entry| {
+            self.allocator.free(entry.key_ptr.*);
+            self.allocator.free(entry.value_ptr.*);
+        }
+        self.pending_renames.deinit();
     }
+
     fn get(self: *MemoryFault, path: []const u8) !*std.ArrayList(u8) {
         const entry = try self.files.getOrPut(path);
         if (!entry.found_existing) {
@@ -183,22 +281,110 @@ pub const MemoryFault = struct {
         }
         return entry.value_ptr;
     }
+
+    fn isDirectChild(path: []const u8, directory: []const u8) bool {
+        const index = std.mem.lastIndexOfScalar(u8, path, '/');
+        const parent = if (index == null) "." else if (index.? == 0) "/" else path[0..index.?];
+        return std.mem.eql(u8, parent, directory);
+    }
+
+    fn replaceDurableBytes(self: *MemoryFault, path: []const u8, bytes: []const u8) !void {
+        const copy = try self.allocator.dupe(u8, bytes);
+        if (self.durable.fetchRemove(path)) |old| {
+            self.allocator.free(old.key);
+            self.allocator.free(old.value);
+        }
+        try self.durable.put(try self.allocator.dupe(u8, path), copy);
+    }
+
+    fn persistDirectory(self: *MemoryFault, directory: []const u8) !void {
+        var pending_to_remove: std.ArrayList([]u8) = .empty;
+        defer {
+            for (pending_to_remove.items) |key| self.allocator.free(key);
+            pending_to_remove.deinit(self.allocator);
+        }
+
+        var pending_it = self.pending_renames.iterator();
+        while (pending_it.next()) |entry| {
+            const target = entry.key_ptr.*;
+            if (!isDirectChild(target, directory)) continue;
+            const temp = entry.value_ptr.*;
+            if (self.durable.fetchRemove(temp)) |temp_bytes| {
+                if (self.durable.fetchRemove(target)) |old_target| {
+                    self.allocator.free(old_target.key);
+                    self.allocator.free(old_target.value);
+                }
+                try self.durable.put(try self.allocator.dupe(u8, target), temp_bytes.value);
+                self.allocator.free(temp_bytes.key);
+            }
+            try pending_to_remove.append(self.allocator, try self.allocator.dupe(u8, target));
+        }
+        for (pending_to_remove.items) |target| {
+            if (self.pending_renames.fetchRemove(target)) |old| {
+                self.allocator.free(old.key);
+                self.allocator.free(old.value);
+            }
+        }
+
+        var stale_entries: std.ArrayList([]u8) = .empty;
+        defer {
+            for (stale_entries.items) |key| self.allocator.free(key);
+            stale_entries.deinit(self.allocator);
+        }
+        var durable_it = self.durable_entries.keyIterator();
+        while (durable_it.next()) |key| {
+            if (isDirectChild(key.*, directory) and !self.files.contains(key.*)) {
+                try stale_entries.append(self.allocator, try self.allocator.dupe(u8, key.*));
+            }
+        }
+        for (stale_entries.items) |key| {
+            if (self.durable_entries.fetchRemove(key)) |old| self.allocator.free(old.key);
+        }
+
+        var live_it = self.files.keyIterator();
+        while (live_it.next()) |key| {
+            if (!isDirectChild(key.*, directory) or self.durable_entries.contains(key.*)) continue;
+            try self.durable_entries.put(try self.allocator.dupe(u8, key.*), {});
+        }
+    }
+
+    fn temporaryPath(self: *MemoryFault, path: []const u8) ![]u8 {
+        const index = std.mem.lastIndexOfScalar(u8, path, '/');
+        const parent = if (index == null) "." else if (index.? == 0) "/" else path[0..index.?];
+        const raw = try self.allocator.allocPrint("{x}", .{self.atomic_temp_counter});
+        defer self.allocator.free(raw);
+        self.atomic_temp_counter +%= 1;
+        const name = try self.allocator.alloc(u8, 16);
+        @memset(name, '0');
+        @memcpy(name[16 - raw.len ..], raw);
+        defer self.allocator.free(name);
+        return if (std.mem.eql(u8, parent, "/"))
+            try self.allocator.print("/{s}", .{name})
+        else
+            try self.allocator.print("{s}/{s}", .{ parent, name });
+    }
+
     pub fn acquireLock(_: *MemoryFault, _: []const u8) !void {}
     pub fn acquireReadLock(_: *MemoryFault, _: []const u8) !void {}
     pub fn tryAcquireLock(_: *MemoryFault, _: []const u8) !void {}
     pub fn releaseLock(_: *MemoryFault) void {}
-    pub fn syncDirectory(self: *MemoryFault, _: []const u8) !void {
-        if (self.fail_directory_sync) return error.InjectedDirectorySyncFailure;
-        if (self.directory_sync_fail_after) |limit| {
-            if (self.directory_sync_count >= limit) return error.InjectedDirectorySyncFailure;
-        }
+
+    pub fn syncDirectory(self: *MemoryFault, path: []const u8) !void {
+        const scheduled = self.takeScheduledFault(.directory_sync);
+        const threshold_failed = if (self.directory_sync_fail_after) |limit| self.directory_sync_count >= limit else false;
+        const failed = self.fail_directory_sync or threshold_failed or scheduled != null;
+        const after_effect = (scheduled != null and scheduled.?) or (failed and self.directory_sync_failure_persists_changes);
         self.directory_sync_count += 1;
+        if (!failed or after_effect) try self.persistDirectory(path);
+        if (failed) return error.InjectedDirectorySyncFailure;
     }
+
     pub fn syncParentDirectory(self: *MemoryFault, path: []const u8) !void {
         const index = std.mem.lastIndexOfScalar(u8, path, '/') orelse return self.syncDirectory(".");
         const parent = if (index == 0) path[0..1] else path[0..index];
         return self.syncDirectory(parent);
     }
+
     pub fn segmentCount(self: *MemoryFault, root: []const u8) !u64 {
         const prefix = try self.allocator.print("{s}/segments/", .{root});
         defer self.allocator.free(prefix);
@@ -214,17 +400,25 @@ pub const MemoryFault = struct {
         if (count != highest) return error.SegmentSequenceGap;
         return count;
     }
+
     pub fn readAll(self: *MemoryFault, path: []const u8) !?[]u8 {
         const entry = self.files.get(path) orelse return null;
         return try self.allocator.dupe(u8, entry.items);
     }
+
     pub fn create(self: *MemoryFault, path: []const u8) !void {
+        const scheduled = self.takeScheduledFault(.create);
         if (self.files.contains(path)) return error.PathAlreadyExists;
+        if (scheduled != null and !scheduled.?) return error.InjectedCreateFailure;
         _ = try self.get(path);
+        if (scheduled != null) return error.InjectedCreateFailure;
         try self.syncParentDirectory(path);
         try self.sync(path);
     }
+
     pub fn writeAt(self: *MemoryFault, path: []const u8, offset: u64, bytes: []const u8) !void {
+        const scheduled = self.takeScheduledFault(.write);
+        if (scheduled != null and !scheduled.?) return error.InjectedWriteFailure;
         const target = try self.get(path);
         const start: usize = @intCast(offset);
         if (target.items.len != start) return error.InvalidWriteOffset;
@@ -242,58 +436,78 @@ pub const MemoryFault = struct {
             pos += amount;
             self.written += amount;
         }
+        if (scheduled != null) return error.InjectedWriteFailure;
     }
+
     pub fn truncate(self: *MemoryFault, path: []const u8, length: u64) !void {
-        if (self.fail_truncate) return error.InjectedTruncateFailure;
+        const scheduled = self.takeScheduledFault(.truncate);
+        const failed = self.fail_truncate or scheduled != null;
+        const after_effect = self.fail_truncate_after_effect or (scheduled != null and scheduled.?);
+        if (failed and !after_effect) return error.InjectedTruncateFailure;
         const target = self.files.getPtr(path) orelse return error.FileNotFound;
         const n: usize = @intCast(length);
         if (n > target.items.len) return error.InvalidTruncate;
         target.shrinkRetainingCapacity(n);
+        if (failed) return error.InjectedTruncateFailure;
         try self.sync(path);
     }
+
+    pub fn remove(self: *MemoryFault, path: []const u8) !void {
+        const scheduled = self.takeScheduledFault(.remove);
+        const failed = self.fail_remove or scheduled != null;
+        const after_effect = self.fail_remove_after_effect or (scheduled != null and scheduled.?);
+        if (failed and !after_effect) return error.InjectedRemoveFailure;
+        const live = self.files.fetchRemove(path) orelse return error.FileNotFound;
+        self.allocator.free(live.key);
+        var list = live.value;
+        list.deinit(self.allocator);
+        if (failed) return error.InjectedRemoveFailure;
+        try self.syncParentDirectory(path);
+    }
+
     pub fn atomicWrite(self: *MemoryFault, path: []const u8, bytes: []const u8) !void {
-        const temp = try self.allocator.print("{s}.atomic-tmp", .{path});
+        const temp = try self.temporaryPath(path);
         defer self.allocator.free(temp);
         try self.create(temp);
         try self.writeAt(temp, 0, bytes);
         try self.sync(temp);
-        if (self.fail_rename) return error.InjectedRenameFailure;
-        const replacement = try self.allocator.dupe(u8, bytes);
+
+        const scheduled = self.takeScheduledFault(.rename);
+        if (self.fail_rename or (scheduled != null and !scheduled.?)) return error.InjectedRenameFailure;
+
+        const source = self.files.fetchRemove(temp) orelse return error.FileNotFound;
         if (self.files.fetchRemove(path)) |old| {
             self.allocator.free(old.key);
             var old_list = old.value;
             old_list.deinit(self.allocator);
         }
-        var list: std.ArrayList(u8) = .empty;
-        try list.appendSlice(self.allocator, replacement);
-        self.allocator.free(replacement);
-        try self.files.put(try self.allocator.dupe(u8, path), list);
-        // The new name is not durable until the parent directory sync succeeds.
+        try self.files.put(try self.allocator.dupe(u8, path), source.value);
+        self.allocator.free(source.key);
+
+        if (self.pending_renames.fetchRemove(path)) |old| {
+            self.allocator.free(old.key);
+            self.allocator.free(old.value);
+        }
+        try self.pending_renames.put(try self.allocator.dupe(u8, path), try self.allocator.dupe(u8, temp));
+        if (self.fail_rename_after_effect or (scheduled != null and scheduled.?)) return error.InjectedRenameFailure;
+
         try self.syncParentDirectory(path);
-        const durable_copy = try self.allocator.dupe(u8, bytes);
-        if (self.durable.fetchRemove(path)) |old| {
-            self.allocator.free(old.key);
-            self.allocator.free(old.value);
-        }
-        try self.durable.put(try self.allocator.dupe(u8, path), durable_copy);
-        if (self.files.fetchRemove(temp)) |old| { self.allocator.free(old.key); var old_list = old.value; old_list.deinit(self.allocator); }
-        if (self.durable.fetchRemove(temp)) |old| { self.allocator.free(old.key); self.allocator.free(old.value); }
     }
+
     pub fn sync(self: *MemoryFault, path: []const u8) !void {
-        if (self.fail_sync) return error.InjectedSyncFailure;
+        const scheduled = self.takeScheduledFault(.file_sync);
+        const failed = self.fail_sync or self.fail_sync_after_effect or scheduled != null;
+        const after_effect = self.fail_sync_after_effect or (scheduled != null and scheduled.?);
+        if (failed and !after_effect) return error.InjectedSyncFailure;
         const target = self.files.get(path) orelse return error.FileNotFound;
-        const copy = try self.allocator.dupe(u8, target.items);
-        if (self.durable.fetchRemove(path)) |old| {
-            self.allocator.free(old.key);
-            self.allocator.free(old.value);
-        }
-        try self.durable.put(try self.allocator.dupe(u8, path), copy);
+        try self.replaceDurableBytes(path, target.items);
+        if (failed) return error.InjectedSyncFailure;
     }
-    /// Explicit namespace-loss fault, independent of file-byte corruption.
+
+    /// Explicit namespace-loss fault: durable bytes remain, but the name does not.
     pub fn loseDirectoryEntry(self: *MemoryFault, path: []const u8) !void {
-        const durable = self.durable.fetchRemove(path) orelse return error.FileNotFound;
-        self.allocator.free(durable.key);
-        self.allocator.free(durable.value);
+        const entry = self.durable_entries.fetchRemove(path) orelse return error.FileNotFound;
+        self.allocator.free(entry.key);
         if (self.files.fetchRemove(path)) |live| {
             self.allocator.free(live.key);
             var list = live.value;
@@ -309,6 +523,7 @@ pub const MemoryFault = struct {
         if (offset >= live.items.len) return error.OffsetOutOfBounds;
         live.items[offset] ^= mask;
     }
+
     pub fn swapDurableRanges(self: *MemoryFault, path: []const u8, first: usize, second: usize, length: usize) !void {
         const durable_bytes = self.durable.getPtr(path) orelse return error.FileNotFound;
         if (first > durable_bytes.len or second > durable_bytes.len or length > durable_bytes.len - first or length > durable_bytes.len - second) return error.OffsetOutOfBounds;
@@ -318,7 +533,7 @@ pub const MemoryFault = struct {
         @memcpy(live.items, durable_bytes.*);
     }
 
-    /// Simulates power loss by restoring every file from its last successful sync.
+    /// Simulate a crash: only durable names reappear, with the last synced bytes.
     pub fn crash(self: *MemoryFault) !void {
         var it = self.files.iterator();
         while (it.next()) |entry| {
@@ -326,15 +541,22 @@ pub const MemoryFault = struct {
             self.allocator.free(entry.key_ptr.*);
         }
         self.files.clearRetainingCapacity();
-        var dit = self.durable.iterator();
-        while (dit.next()) |entry| {
-            const copy = try self.allocator.dupe(u8, entry.value_ptr.*);
+
+        var names = self.durable_entries.keyIterator();
+        while (names.next()) |path| {
             var list: std.ArrayList(u8) = .empty;
-            try list.appendSlice(self.allocator, copy);
-            try self.files.put(try self.allocator.dupe(u8, entry.key_ptr.*), list);
-            self.allocator.free(copy);
+            if (self.durable.get(path.*)) |bytes| try list.appendSlice(self.allocator, bytes);
+            try self.files.put(try self.allocator.dupe(u8, path.*), list);
         }
+
+        var pending = self.pending_renames.iterator();
+        while (pending.next()) |entry| {
+            self.allocator.free(entry.key_ptr.*);
+            self.allocator.free(entry.value_ptr.*);
+        }
+        self.pending_renames.clearRetainingCapacity();
         self.written = 0;
+        self.operation_index = 0;
     }
 };
 
