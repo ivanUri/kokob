@@ -286,3 +286,53 @@ test "pack rollover respects byte limit and rebuilds all locators" {
     }
     try std.testing.expectError(error.ReadOnly, store.beginBatch(null));
 }
+
+test "published pack loss and truncation fail index rebuild" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer a.free(root);
+    {
+        var store = try Store.open(a, std.testing.io, root);
+        defer store.deinit();
+        _ = try store.put("one");
+        _ = try store.put("two");
+    }
+    const first = try a.print("{s}/packs/pack-00000001.bin", .{root});
+    defer a.free(first);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, first, a, .limited(max_pack_bytes));
+    defer a.free(bytes);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = first, .data = bytes[0..bytes.len-1] });
+    try std.testing.expectError(error.InvalidPackSeal, Store.openReadOnly(a, std.testing.io, root));
+    try std.Io.Dir.cwd().deleteFile(std.testing.io, first);
+    try std.testing.expectError(error.MissingPack, Store.openReadOnly(a, std.testing.io, root));
+}
+
+test "mixed raw and compressed records rebuild and decode" {
+    if (comptime !@import("build_options").zstd) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer a.free(root);
+    const data: [8192]u8 = @splat(42);
+    var raw: [32]u8 = undefined;
+    var compressed: [32]u8 = undefined;
+    {
+        var store = try Store.open(a, std.testing.io, root);
+        defer store.deinit();
+        var batch = try store.beginBatch(.{});
+        defer batch.deinit();
+        raw = try batch.put("small raw");
+        compressed = try batch.put(&data);
+        try batch.finish();
+    }
+    var store = try Store.openReadOnly(a, std.testing.io, root);
+    defer store.deinit();
+    try std.testing.expectEqual(pack.Codec.raw, store.index.find(raw).?.codec);
+    try std.testing.expectEqual(pack.Codec.zstd, store.index.find(compressed).?.codec);
+    const decoded = try store.get(compressed);
+    defer a.free(decoded);
+    try std.testing.expectEqualSlices(u8, &data, decoded);
+}

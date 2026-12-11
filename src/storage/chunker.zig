@@ -103,3 +103,50 @@ test "gear chunker golden vector and split equivalence" {
     try std.testing.expectEqualSlices(u32, &.{ 16, 9, 16, 2 }, expected.items);
     try std.testing.expectEqualSlices(u32, expected.items, actual.items);
 }
+
+fn collectChunks(a: std.mem.Allocator, data: []const u8, config: Config, seen: *std.AutoHashMap([32]u8, void)) !void {
+    var cutter = try Chunker.init(config);
+    var start: usize = 0;
+    for (data, 0..) |byte, i| {
+        if (cutter.push(byte) != null) {
+            var digest: [32]u8 = undefined;
+            std.crypto.hash.sha2.Sha256.hash(data[start..i+1], &digest, .{});
+            try seen.put(digest, {});
+            start = i + 1;
+        }
+    }
+    if (start != data.len) {
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(data[start..], &digest, .{});
+        try seen.put(digest, {});
+    }
+    _ = a;
+}
+
+test "content-defined chunking retains more chunks after a one-byte insertion" {
+    const a = std.testing.allocator;
+    const data = try a.alloc(u8, 64 * 1024);
+    defer a.free(data);
+    var state: u64 = 123;
+    for (data) |*byte| {
+        state = state *% 6364136223846793005 +% 1;
+        byte.* = @truncate(state >> 32);
+    }
+    const edited = try a.alloc(u8, data.len + 1);
+    defer a.free(edited);
+    edited[0] = 17;
+    @memcpy(edited[1..], data);
+    var shared: [2]usize = @splat(0);
+    for ([_]Algorithm{ .fixed_v1, .gear_v1 }, 0..) |algorithm, index| {
+        var before = std.AutoHashMap([32]u8, void).init(a);
+        defer before.deinit();
+        var after = std.AutoHashMap([32]u8, void).init(a);
+        defer after.deinit();
+        const config: Config = .{ .algorithm = algorithm, .min = 64, .avg = 256, .max = 1024 };
+        try collectChunks(a, data, config, &before);
+        try collectChunks(a, edited, config, &after);
+        var it = after.keyIterator();
+        while (it.next()) |digest| if (before.contains(digest.*)) { shared[index] += 1; };
+    }
+    try std.testing.expect(shared[1] > shared[0]);
+}

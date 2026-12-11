@@ -25,6 +25,7 @@ fn verifyJsonAlloc(allocator: std.mem.Allocator, report: Engine.IntegrityReport)
         "healthy";
     return std.json.Stringify.valueAlloc(allocator, .{
         .status = status,
+        .zstd_version = @import("storage/compression.zig").version(),
         .current_references = report.current_references,
         .unique_reachable = report.unique_reachable,
         .physical_objects = report.physical_objects,

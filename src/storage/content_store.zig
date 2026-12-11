@@ -162,7 +162,9 @@ pub const Store = struct {
                 defer old.close(self.io);
                 // First published layout wins. Different chunking policies must not
                 // change a logical blob ID; verify the existing reconstruction.
-                try self.verify(manifest.digest);
+                const previous = try self.decodeManifestFile(old, manifest.digest);
+                defer self.allocator.free(previous.entries);
+                try self.verifyManifest(previous);
                 try old.sync(self.io);
             },
             else => return err,
@@ -181,11 +183,15 @@ pub const Store = struct {
         defer dir.close(self.io);
         const file = try dir.openFile(self.io, path[(std.mem.lastIndexOfScalar(u8, path, '/') orelse unreachable) + 1..], .{ .allow_directory = false, .follow_symlinks = false });
         defer file.close(self.io);
+        return self.decodeManifestFile(file, digest);
+    }
+
+    fn decodeManifestFile(self: *Store, file: std.Io.File, digest: [32]u8) !manifest_mod.Manifest {
         const size = (try file.stat(self.io)).size;
         if (size > manifest_mod.max_encoded_bytes) return error.ManifestLimit;
         const encoded = try self.allocator.alloc(u8, @intCast(size));
         defer self.allocator.free(encoded);
-        if (try file.readPositionalAll(self.io, encoded, 0) != encoded.len) return error.InvalidManifest;
+        if (try file.readPositionalAll(self.io, encoded, 0) != encoded.len or (try file.stat(self.io)).size != size) return error.InvalidManifest;
         const manifest = try manifest_mod.Manifest.decode(self.allocator, encoded);
         errdefer self.allocator.free(manifest.entries);
         if (!std.mem.eql(u8, &manifest.digest, &digest)) return error.ManifestIdentityMismatch;
@@ -242,6 +248,7 @@ pub const Store = struct {
         if (start > manifest.size or len > manifest.size - start) return error.InvalidRange;
         const out = try self.allocator.alloc(u8, len);
         errdefer self.allocator.free(out);
+        if (len == 0) return out;
         const end = start + len;
         var offset: u64 = 0;
         for (manifest.entries) |entry| {

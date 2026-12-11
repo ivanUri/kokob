@@ -1,5 +1,10 @@
 const std = @import("std");
 const enabled = @import("build_options").zstd;
+extern "c" fn ZSTD_versionNumber() c_uint;
+pub fn version() ?u32 {
+    if (comptime enabled) return ZSTD_versionNumber();
+    return null;
+}
 extern "c" fn ZSTD_compressBound(usize) usize;
 extern "c" fn ZSTD_compress([*]u8, usize, [*]const u8, usize, c_int) usize;
 extern "c" fn ZSTD_decompress([*]u8, usize, [*]const u8, usize) usize;
