@@ -295,6 +295,14 @@ pub const Engine = struct {
                 }
             }
         }
+        if (staged_versions) |*state| {
+            var pins = state.pins.keyIterator();
+            while (pins.next()) |digest| {
+                if (self.versions.pins.contains(digest.*)) continue;
+                const hex = std.fmt.bytesToHex(digest.*, .lower);
+                try self.verifyBlob(&hex, true);
+            }
+        }
         const id = self.transactionIdForOperations(operations);
         try self.log.beginReservedBatch(id, operations.len, total_bytes);
         errdefer self.log.abort();
@@ -631,6 +639,15 @@ pub const Engine = struct {
             defer self.allocator.free(path);
             try self.exportBlob(hex, path);
         };
+        var pins = self.versions.pins.keyIterator();
+        while (pins.next()) |digest| {
+            const entry = try seen.getOrPut(digest.*);
+            if (entry.found_existing) continue;
+            const hex = std.fmt.bytesToHex(digest.*, .lower);
+            const path = try self.allocator.print("{s}/{s}.blob", .{ destination, &hex });
+            defer self.allocator.free(path);
+            try self.exportBlob(hex, path);
+        }
         const path = try self.allocator.print("{s}/versions.kovj", .{destination});
         defer self.allocator.free(path);
         var atomic = try cwd.createFileAtomic(self.io, path, .{ .replace = false });
@@ -671,13 +688,30 @@ pub const Engine = struct {
             // The caller controls the source directory for the duration of
             // import. Hash verification remains mandatory after ingestion.
             const check = try dir.openFile(self.io, filename, .{ .allow_directory = false, .follow_symlinks = false });
-            check.close(self.io);
-            const path = try self.allocator.print("{s}/{s}", .{ source, filename });
-            defer self.allocator.free(path);
-            const result = try objects.putFile(self.allocator, self.io, self.root, path);
+            defer check.close(self.io);
+            const result = try objects.putHandle(self.allocator, self.io, self.root, check);
             if (!std.mem.eql(u8, &result.digest, &hex)) return error.BundleContentMismatch;
         };
+        var pins = imported.pins.keyIterator();
+        while (pins.next()) |digest| {
+            const entry = try seen.getOrPut(digest.*);
+            if (entry.found_existing) continue;
+            const hex = std.fmt.bytesToHex(digest.*, .lower);
+            const filename = try self.allocator.print("{s}.blob", .{&hex});
+            defer self.allocator.free(filename);
+            const check = try dir.openFile(self.io, filename, .{ .allow_directory = false, .follow_symlinks = false });
+            defer check.close(self.io);
+            const result = try objects.putHandle(self.allocator, self.io, self.root, check);
+            if (!std.mem.eql(u8, &result.digest, &hex)) return error.BundleContentMismatch;
+        }
         try self.importVersionJournal(journal);
+    }
+
+    pub fn setBlobPin(self: *Engine, blob: ids.BlobId, retain: bool) !void {
+        try self.requireVersionWriter();
+        const event = try version_event.pinEvent(self.allocator, blob, retain);
+        defer self.allocator.free(event);
+        try self.commitVersion(event);
     }
 
     pub fn importVersionJournal(self: *Engine, journal: []const u8) !void {
@@ -771,6 +805,11 @@ pub const Engine = struct {
             const hex = std.fmt.bytesToHex(blob.sha256, .lower);
             try self.verifyBlob(&hex, false);
         };
+        var pins = self.versions.pins.keyIterator();
+        while (pins.next()) |digest| {
+            const hex = std.fmt.bytesToHex(digest.*, .lower);
+            try self.verifyBlob(&hex, false);
+        }
         return checked;
     }
 
@@ -790,6 +829,7 @@ pub const Engine = struct {
         version_revisions: usize = 0,
         version_snapshots: usize = 0,
         version_tags: usize = 0,
+        pinned_blobs: usize = 0,
         unique_reachable: usize = 0,
         physical_objects: usize = 0,
         packed_objects: usize = 0,
@@ -895,8 +935,7 @@ pub const Engine = struct {
         }
     }
 
-    /// Orphans are relative to current catalog and named snapshots only.
-    /// Historical WAL references are not a deletion authorization.
+    /// Canonical lowercase hex check used by physical inventory.
     fn isHex(value: []const u8) bool {
         for (value) |c| if (!(c >= '0' and c <= '9') and !(c >= 'a' and c <= 'f')) return false;
         return true;
@@ -1012,31 +1051,11 @@ pub const Engine = struct {
             err == error.SymLinkLoop or err == error.IsDir;
     }
 
-    pub fn verifyInventory(self: *Engine) !IntegrityReport {
-        if (self.log.poisoned) return error.WriterPoisoned;
-        // WAL and independent replay remain authoritative. Missing/corrupt
-        // objects are diagnostics and must not abort the rest of the inventory.
-        try self.log.verifyIntegrity();
-        try self.verifyReplayEquivalence();
-
-        var report: IntegrityReport = .{
-            .current_references = self.catalog.entries.count(),
-            .version_namespaces = self.versions.namespaces.count(),
-            .version_objects = self.versions.objects.count(),
-            .version_revisions = self.versions.revisions.count(),
-            .version_snapshots = self.versions.snapshots.count(),
-            .version_tags = self.versions.tags.count(),
-            .invalid_checkpoint_slots = self.log.invalid_checkpoint_slots,
-            .recovery_required = self.log.needs_recovery,
-            .incomplete_transactions = self.log.incomplete_transactions,
-            .checkpoint_image_fallback = self.checkpoint_image_fallback,
-            .directory_sync_supported = durability.directorySyncSupported(),
-        };
-        if ((self.log.invalid_checkpoint_slot_mask & 1) != 0) addIntegrityDiagnostic(&report, .invalid_checkpoint_slot, "state/checkpoint-0.bin");
-        if ((self.log.invalid_checkpoint_slot_mask & 2) != 0) addIntegrityDiagnostic(&report, .invalid_checkpoint_slot, "state/checkpoint-1.bin");
-
+    /// Owned canonical digests, including legacy heads/snapshots, all P2
+    /// revisions and explicit pins. Single root definition shared with GC.
+    pub fn collectRetentionRoots(self: *Engine) !std.StringHashMap(bool) {
         var reachable = std.StringHashMap(bool).init(self.allocator);
-        defer {
+        errdefer {
             var keys = reachable.keyIterator();
             while (keys.next()) |k| self.allocator.free(k.*);
             reachable.deinit();
@@ -1059,6 +1078,50 @@ pub const Engine = struct {
             errdefer self.allocator.free(owned);
             try reachable.put(owned, false);
         };
+        var pins = self.versions.pins.keyIterator();
+        while (pins.next()) |digest| {
+            const hex = std.fmt.bytesToHex(digest.*, .lower);
+            if (reachable.contains(&hex)) continue;
+            if (reachable.count() >= 1024 * 1024) return error.IntegrityResourceLimit;
+            const owned = try self.allocator.dupe(u8, &hex);
+            errdefer self.allocator.free(owned);
+            try reachable.put(owned, false);
+        }
+        return reachable;
+    }
+
+    pub fn freeRetentionRoots(self: *Engine, roots: *std.StringHashMap(bool)) void {
+        var keys = roots.keyIterator();
+        while (keys.next()) |k| self.allocator.free(k.*);
+        roots.deinit();
+    }
+
+    pub fn verifyInventory(self: *Engine) !IntegrityReport {
+        if (self.log.poisoned) return error.WriterPoisoned;
+        // WAL and independent replay remain authoritative. Missing/corrupt
+        // objects are diagnostics and must not abort the rest of the inventory.
+        try self.log.verifyIntegrity();
+        try self.verifyReplayEquivalence();
+
+        var report: IntegrityReport = .{
+            .current_references = self.catalog.entries.count(),
+            .version_namespaces = self.versions.namespaces.count(),
+            .version_objects = self.versions.objects.count(),
+            .version_revisions = self.versions.revisions.count(),
+            .version_snapshots = self.versions.snapshots.count(),
+            .version_tags = self.versions.tags.count(),
+            .pinned_blobs = self.versions.pins.count(),
+            .invalid_checkpoint_slots = self.log.invalid_checkpoint_slots,
+            .recovery_required = self.log.needs_recovery,
+            .incomplete_transactions = self.log.incomplete_transactions,
+            .checkpoint_image_fallback = self.checkpoint_image_fallback,
+            .directory_sync_supported = durability.directorySyncSupported(),
+        };
+        if ((self.log.invalid_checkpoint_slot_mask & 1) != 0) addIntegrityDiagnostic(&report, .invalid_checkpoint_slot, "state/checkpoint-0.bin");
+        if ((self.log.invalid_checkpoint_slot_mask & 2) != 0) addIntegrityDiagnostic(&report, .invalid_checkpoint_slot, "state/checkpoint-1.bin");
+
+        var reachable = try self.collectRetentionRoots();
+        defer self.freeRetentionRoots(&reachable);
         report.unique_reachable = reachable.count();
 
         try self.scanStateDirectory(&report);

@@ -34,15 +34,16 @@ pub const State = struct {
     revision_order: std.ArrayList(ids.RevisionId) = .empty,
     snapshots: std.AutoHashMap(Id, Snapshot),
     tags: std.AutoHashMap(Id, Tag),
+    pins: std.AutoHashMap([32]u8, void),
 
     pub fn init(a: A) State {
         return .{ .allocator = a, .namespaces = std.AutoHashMap(Id, Namespace).init(a),
             .objects = std.AutoHashMap(Id, Object).init(a), .revisions = std.AutoHashMap(Id, Revision).init(a),
-            .snapshots = std.AutoHashMap(Id, Snapshot).init(a), .tags = std.AutoHashMap(Id, Tag).init(a) };
+            .snapshots = std.AutoHashMap(Id, Snapshot).init(a), .tags = std.AutoHashMap(Id, Tag).init(a), .pins = std.AutoHashMap([32]u8, void).init(a) };
     }
     pub fn deinit(self: *State) void {
         self.namespaces.deinit(); self.objects.deinit(); self.revisions.deinit();
-        self.revision_order.deinit(self.allocator); self.snapshots.deinit(); self.tags.deinit();
+        self.revision_order.deinit(self.allocator); self.snapshots.deinit(); self.tags.deinit(); self.pins.deinit();
         for (self.events.items) |event| self.allocator.free(event);
         self.events.deinit(self.allocator);
     }
@@ -169,6 +170,14 @@ pub const State = struct {
                 }
                 try self.tags.put(id, .{ .namespace = ns, .name = name, .target = target });
             },
+            @intFromEnum(ev.Kind.pin), @intFromEnum(ev.Kind.unpin) => {
+                const digest = (try r.take(32))[0..32].*;
+                try r.end();
+                if (kind == @intFromEnum(ev.Kind.pin)) {
+                    if (self.pins.contains(digest)) return error.PinExists;
+                    try self.pins.put(digest, {});
+                } else if (!self.pins.remove(digest)) return error.PinNotFound;
+            },
             else => return error.InvalidVersionEvent,
         }
     }
@@ -240,7 +249,7 @@ pub const State = struct {
     pub fn equivalent(self: *const State, other: *const State) bool {
         if (self.namespaces.count() != other.namespaces.count() or self.objects.count() != other.objects.count() or
             self.revisions.count() != other.revisions.count() or self.snapshots.count() != other.snapshots.count() or
-            self.tags.count() != other.tags.count() or self.events.items.len != other.events.items.len or
+            self.tags.count() != other.tags.count() or self.pins.count() != other.pins.count() or self.events.items.len != other.events.items.len or
             self.journal_bytes != other.journal_bytes or self.revision_order.items.len != other.revision_order.items.len) return false;
         for (self.events.items, other.events.items) |x, y| if (!std.mem.eql(u8, x, y)) return false;
         for (self.revision_order.items, other.revision_order.items) |x, y| if (!std.mem.eql(u8, &x.bytes, &y.bytes)) return false;
@@ -277,6 +286,8 @@ pub const State = struct {
             const y = other.tags.get(entry.key_ptr.*) orelse return false;
             if (!std.meta.eql(x.namespace, y.namespace) or !std.meta.eql(x.target, y.target) or !std.mem.eql(u8, x.name, y.name)) return false;
         }
+        var pin_it = self.pins.keyIterator();
+        while (pin_it.next()) |digest| if (!other.pins.contains(digest.*)) return false;
         return true;
     }
 

@@ -69,6 +69,11 @@ pub fn putFile(allocator: Allocator, io: std.Io, root: []const u8, input_path: [
     return putSource(allocator, io, root, .{ .file = file });
 }
 
+/// The caller owns the already-open, validated source handle.
+pub fn putHandle(allocator: Allocator, io: std.Io, root: []const u8, file: std.Io.File) !FileResult {
+    return putSource(allocator, io, root, .{ .file = file });
+}
+
 fn putSource(allocator: Allocator, io: std.Io, root: []const u8, source: Source) !FileResult {
     const size = try source.size(io);
     const digest = try transfer(io, source, size, null);

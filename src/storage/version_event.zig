@@ -6,7 +6,7 @@ pub const Id = [16]u8;
 pub const zero: Id = @splat(0);
 pub const max_metadata = 64 * 1024;
 pub const max_snapshot_items = 65536;
-pub const Kind = enum(u8) { namespace = 1, revision = 2, snapshot = 3, restore = 4, tag = 5, delete_tag = 6 };
+pub const Kind = enum(u8) { namespace = 1, revision = 2, snapshot = 3, restore = 4, tag = 5, delete_tag = 6, pin = 7, unpin = 8 };
 pub const Item = struct { object: ids.ObjectId, revision: ids.RevisionId };
 pub const Target = union(enum) { revision: ids.RevisionId, snapshot: ids.SnapshotId };
 
@@ -121,5 +121,12 @@ pub fn tagEvent(a: A, ns: ids.NamespaceId, name: []const u8, target: ?Target) ![
         .revision => |v| { try b.int(u8, 1); try b.bytes(&v.bytes); },
         .snapshot => |v| { try b.int(u8, 2); try b.bytes(&v.bytes); },
     };
+    return b.finish();
+}
+
+/// Global content pin. A pin protects a logical BlobId independently of a revision.
+pub fn pinEvent(a: A, blob: ids.BlobId, retain: bool) ![]u8 {
+    var b = try Builder.init(a, if (retain) .pin else .unpin); defer b.deinit();
+    try b.bytes(&blob.sha256);
     return b.finish();
 }
