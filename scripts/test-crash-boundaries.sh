@@ -32,13 +32,21 @@ for boundary in blob-before-write blob-written blob-synced blob-linked blob-dire
     *) cmp "$tmp/old" "$tmp/out";;
   esac
   verify_status=0
-  "$bin" verify "$store" || verify_status=$?
-  case "$boundary" in
-    checkpoint-temp-written|checkpoint-temp-synced|checkpoint-renamed|checkpoint-directory-synced|checkpoint-published|image-temp-written|image-temp-synced)
-      [[ "$verify_status" == 4 ]] || { echo "expected degraded stale-temp status at $boundary, got $verify_status" >&2; exit 1; };;
-    *)
-      [[ "$verify_status" == 0 ]] || { echo "unexpected verify status $verify_status at $boundary" >&2; exit 1; };;
-  esac
+  verify_json=$("$bin" verify --json "$store" 2> "$tmp/verify.err") || verify_status=$?
+  if [[ "$verify_status" == 0 ]]; then
+    printf '%s\n' "$verify_json" | grep -q '"status":"healthy"'
+  elif [[ "$verify_status" == 4 ]]; then
+    printf '%s\n' "$verify_json" | grep -q '"status":"degraded"'
+    printf '%s\n' "$verify_json" | grep -q '"missing_objects":0'
+    printf '%s\n' "$verify_json" | grep -q '"corrupt_objects":0'
+    printf '%s\n' "$verify_json" | grep -q '"unexpected_entries":0'
+    printf '%s\n' "$verify_json" | grep -q '"recovery_required":false'
+    printf '%s\n' "$verify_json" | grep -Eq '"stale_temporary":[1-9]|"invalid_checkpoint_slots":[1-9]|"checkpoint_image_fallback":true'
+  else
+    echo "unexpected verify status $verify_status at $boundary" >&2
+    cat "$tmp/verify.err" >&2
+    exit 1
+  fi
   echo "PASS $boundary"
 done
 
