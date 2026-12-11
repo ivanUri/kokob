@@ -24,6 +24,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
         generation: u64 = 0,
         checkpoint_valid: bool = false,
         invalid_checkpoint_slots: u64 = 0,
+        invalid_checkpoint_slot_mask: u8 = 0,
         checkpoint_sequence: u64 = 0,
         checkpoint_transactions: u64 = 0,
         checkpoint_operations: u64 = 0,
@@ -303,6 +304,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
         fn validateCheckpoint(self: *Self) !void {
             const checkpoint_mod = @import("checkpoint.zig");
             self.invalid_checkpoint_slots = 0;
+            self.invalid_checkpoint_slot_mask = 0;
             var candidates: [2]?checkpoint_mod.Checkpoint = .{ null, null };
             for ([_]u8{ 0, 1 }) |slot| {
                 const path = try self.allocator.print("{s}/state/checkpoint-{d}.bin", .{ self.root, slot });
@@ -311,10 +313,12 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 defer self.allocator.free(bytes);
                 const decoded = checkpoint_mod.decode(bytes) catch {
                     self.invalid_checkpoint_slots += 1;
+                    self.invalid_checkpoint_slot_mask |= if (slot == 0) 1 else 2;
                     continue;
                 };
                 if (decoded.generation % 2 != slot) {
                     self.invalid_checkpoint_slots += 1;
+                    self.invalid_checkpoint_slot_mask |= if (slot == 0) 1 else 2;
                     continue;
                 }
                 candidates[slot] = decoded;
@@ -372,6 +376,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                     return;
                 }
                 self.invalid_checkpoint_slots += 1;
+                self.invalid_checkpoint_slot_mask |= if (cp.generation % 2 == 0) 1 else 2;
             }
         }
 
