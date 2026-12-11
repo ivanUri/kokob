@@ -120,3 +120,8 @@
 - Checkpoint recovery reconstructs registry from full WAL and applies catalog suffix separately; extra scan cost is intentional until checkpoint format includes registry.
 - Verification checks current and snapshot references. Orphan inventory remains pending.
 - Regression test covers checkpoint reopen, read-only access and restore. CI UNVERIFIED.
+
+## Checkpoint V2 — combined catalog and snapshot image
+- V2 encodes deterministic snapshot registry after the catalog, under the existing image checksum and WAL anchor. V1 remains readable.
+- V2 recovery restores both structures and applies committed suffix; invalid image falls back to full replay. WAL prefix still scanned.
+- Combined image capped at 60 MiB; larger state falls back to WAL recovery. CI UNVERIFIED. P0 exit gate remains open; P1 not started.
