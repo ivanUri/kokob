@@ -17,8 +17,11 @@ The roadmap is use-case neutral. It prioritizes correctness and a stable general
 - [ ] Recovery after process interruption.
 - [ ] Single-writer cross-process locking.
 - [ ] Multiple-reader committed-state semantics.
-- [ ] Fault injection and end-to-end tests.
+- [ ] Deterministic storage-backend simulator with reproducible fault seeds.
+- [ ] Fault injection at every write/sync/commit/checkpoint boundary.
 - [ ] Full integrity verification.
+- [ ] Resource budgets for buffers, queues, batches and in-flight I/O.
+- [ ] Recovery from latest valid checkpoint plus committed log suffix.
 
 **Exit:** interrupted operations recover deterministically; no incomplete transaction is exposed as committed.
 
@@ -27,7 +30,8 @@ The roadmap is use-case neutral. It prioritizes correctness and a stable general
 - [ ] Chunker interface.
 - [ ] Benchmark fixed-size and FastCDC.
 - [ ] Content-addressed chunk storage.
-- [ ] Append-only pack writer/reader.
+- [ ] Append-only pack writer/reader with segment sealing and hash-chain.
+- [ ] Bounded batch writer and explicit backpressure.
 - [ ] Rebuildable content index.
 - [ ] Per-chunk Zstandard compression.
 - [ ] Cross-object and cross-revision deduplication.
@@ -48,6 +52,8 @@ The roadmap is use-case neutral. It prioritizes correctness and a stable general
 - [ ] Cache and index optimization.
 - [ ] Read concurrency.
 - [ ] Benchmark suite and regression tracking.
+- [ ] Benchmark single-file container versus segmented packs.
+- [ ] Benchmark sorted index, hash index and LSM alternatives before choosing.
 - [ ] Format verification and repair tooling.
 
 ## Phase 5 — Stable developer experience

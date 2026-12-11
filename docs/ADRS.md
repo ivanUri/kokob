@@ -69,3 +69,72 @@ Committed storage records and manifests are authoritative. Indexes can be rebuil
 - Metadata encoding and limits.
 - GC retention roots and compaction protocol.
 - Format migration strategy.
+
+
+## ADR-008 — Deterministic recovery and authoritative append log
+
+**Status:** Accepted
+
+### Context
+A mutable manifest alone is difficult to recover safely after interruption. TigerBeetle demonstrates the value of an append-only authoritative log, deterministic state transitions and rebuilding derived state.
+
+### Decision
+KokoB's committed transaction records are the authority. Catalogs and indexes are derived state. Recovery starts from a validated checkpoint and replays the committed log suffix in sequence order. Given the same valid store bytes and format version, recovery must produce the same logical state.
+
+### Consequences
+- No hidden dependence on wall-clock time, random allocation or filesystem enumeration order.
+- Sequence allocation and conflict rules are explicit.
+- Checkpoints never advance beyond durable committed records.
+- Reproducible seeds are required for randomized recovery tests.
+- Physical byte-for-byte determinism is not required in the first local implementation.
+
+## ADR-009 — Hash-chained record and segment integrity
+
+**Status:** Accepted for design; implementation pending
+
+### Decision
+Records have bounded length framing, explicit format version, sequence and checksum. Segment footers bind segment identity, sequence range and digest of the previous segment. Where practical, checksums for a data block are anchored in parent/index metadata rather than only inside the block itself.
+
+CRC is for accidental corruption detection. Cryptographic digests are used for content identity and hash-chain integrity. Neither is presented as authentication without a keyed construction.
+
+### Consequences
+- Detect truncated, reordered, duplicated and misdirected records.
+- Support full verification and future repair tooling.
+- The existing record header codec is a prototype and does not yet implement a persistent hash-chained segment format.
+
+## ADR-010 — Bounded batching and resource budgets
+
+**Status:** Accepted
+
+### Decision
+Every queue, batch, cache, buffer pool and in-flight I/O class has explicit limits. Batch writes and sync operations to amortize overhead, while bounding bytes, record count and maximum wait time. When a limit is reached, apply backpressure rather than allowing unbounded memory growth.
+
+### Consequences
+- Streaming buffers remain bounded regardless of payload size.
+- Batch sizing is benchmark-driven and configurable within safe limits.
+- Expose high-water marks and backpressure metrics.
+- Do not copy TigerBeetle's exact batch sizes or static-allocation policy.
+
+## ADR-011 — Serialized commit coordinator with concurrent I/O
+
+**Status:** Accepted for initial implementation
+
+### Decision
+Use one serialized commit coordinator per store to establish transaction order and visibility. Permit bounded asynchronous I/O, hashing and prefetch around it where safe. The initial backend remains portable; platform-specific I/O engines require benchmark evidence.
+
+### Consequences
+- Simple single-writer semantics and deterministic commit order.
+- I/O need not be serialized with logical commit.
+- Multiple concurrent writers, MVCC and distributed consensus remain deferred.
+
+## ADR-012 — Deterministic fault simulation before advanced optimization
+
+**Status:** Accepted
+
+### Decision
+Build a controllable storage backend for tests and run the actual record, transaction and recovery code against injected short writes, sync failures, torn records, truncation, corruption and interruption at durability boundaries. Every randomized failure run reports a reproducible seed.
+
+### Consequences
+- Crash consistency is tested as behavior, not inferred from code review.
+- The simulator is single-process and does not imply a distributed replication roadmap.
+- Fault simulation is a Phase 1 exit requirement.

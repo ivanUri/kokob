@@ -210,3 +210,73 @@ Every persistent record family needs record type, format version, length framing
 The current prototype uses whole-payload files, a line-oriented mutable manifest and direct writes. It does not implement transaction, pack, chunk, index, snapshot-consistency or recovery guarantees described above.
 
 This is a target design. Implementation status must be tracked separately and marked complete only after tests demonstrate the behavior.
+
+
+## 17. Engineering lessons adopted from TigerBeetle
+
+TigerBeetle is a distributed financial database, not a direct storage-engine blueprint for KokoB. The following principles are adapted only where they fit KokoB's general-purpose, variable-sized content workload.
+
+### 17.1 Deterministic storage state transitions
+
+- Recovery must replay the same committed record sequence into the same logical catalog.
+- Record ordering, ID allocation, manifest encoding and conflict resolution must be deterministic.
+- Avoid timestamps, random values or filesystem enumeration order as hidden inputs to recovery.
+- Randomized tests must accept and report a reproducible seed.
+- Byte-for-byte physical determinism is a later optimization, not a requirement for the first local store.
+
+### 17.2 Append-only authority, derived catalog
+
+The durable transaction/record log is the authority for committed mutations. In-memory catalog state and lookup indexes are derived and rebuildable.
+
+A checkpoint may summarize a committed prefix. Recovery loads the latest valid checkpoint and replays the committed suffix. Checkpoint publication must be atomic and must never advance beyond durable committed records.
+
+### 17.3 Hash-chain records and externally anchored checksums
+
+Each record carries a checksum for accidental corruption detection. The next record or segment footer should bind the previous record/segment digest, sequence and format identity. Segment metadata/checksums should be stored outside the payload they validate where practical, so a misdirected read is detectable.
+
+Use a modern cryptographic digest for content identity and chain integrity where adversarial collision resistance matters. CRC is suitable only for fast accidental-corruption checks, not content identity or authentication.
+
+### 17.4 Bounded blocks, streaming payloads
+
+Adopt a fixed-size physical block layer for pack/index metadata and bounded I/O buffers. Do not force arbitrary user payloads into fixed-size records: large content remains streamed and is represented by chunk descriptors. Block size and chunk size are separate tunable concepts and must be benchmarked.
+
+A single-file data container is a candidate, not a commitment. Compare it with segmented pack files on portability, append behavior, recovery, compaction and operational simplicity before freezing the format.
+
+### 17.5 Batching and control/data plane separation
+
+Batch record appends, index updates and sync operations where durability semantics permit. Keep transaction validation, allocation and scheduling outside the hot per-record copy/hash/write loops. A batch must have explicit maximum bytes, record count and latency policy; it must not create unbounded buffering.
+
+### 17.6 Sequential commit, concurrent I/O
+
+Start with one serialized commit coordinator to make ordering and atomic visibility easy to reason about. Allow bounded asynchronous reads/writes, hashing and prefetch around that coordinator. Do not equate a single-writer contract with a requirement that all disk I/O be synchronous or serial.
+
+The first implementation may use portable Zig I/O. Platform-specific asynchronous backends are introduced only after the storage contract and benchmarks justify them.
+
+### 17.7 Explicit resource budgets
+
+Every queue, batch, cache, open segment, in-flight I/O, chunk buffer and recovery replay window needs a documented bound and observable high-water mark. Apply backpressure when limits are reached. Static allocation is not copied wholesale: KokoB handles arbitrary-size payloads and should use bounded streaming buffers plus allocator-backed metadata where appropriate.
+
+### 17.8 Deterministic fault simulation
+
+Build a storage-backend test seam that can inject short writes, failed writes, failed syncs, torn records, reordered completion, truncated segments, bit flips and process interruption at every durability boundary. Reopen the store and assert invariants after each injected failure.
+
+A small deterministic single-process simulator is a higher priority than attempting distributed replication. It should run the actual transaction/recovery implementation against a controllable fake storage backend.
+
+### 17.9 Do not copy blindly
+
+- No VSR consensus, replica quorum or six-node cluster in the initial KokoB scope.
+- No financial fixed-record state machine.
+- No assumption that every payload fits RAM or has a fixed size.
+- No LSM forest until query/index workloads prove it is needed.
+- No blanket ban on dependencies or dynamic allocation.
+- No hard-coded 512 KiB block size copied without measurement.
+
+### 17.10 Revised implementation sequence
+
+1. Specify record framing, segment lifecycle and durability boundaries.
+2. Implement bounded append/read primitives and checksum/hash-chain validation.
+3. Implement transaction commit and crash recovery over a deterministic storage interface.
+4. Add atomic checkpoints and replay.
+5. Add fault simulation before adding chunking or compaction.
+6. Add streaming chunk/pack storage and rebuildable indexes.
+7. Benchmark index alternatives; consider LSM only when workloads justify it.
