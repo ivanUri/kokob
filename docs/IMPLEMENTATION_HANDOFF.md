@@ -4,7 +4,7 @@ Date: 2026-12-12
 Baseline merge: 923b6de7dfaa537f09a76969762fcb3707662515
 Repository: https://github.com/ivanUri/kokob
 Toolchain: Zig 0.17.1 (verify build.zig.zon and CI before work).
-Status: P0 OPEN; P1 NOT STARTED. Latest CI queued at handoff. Merge is not a release or durability certification.
+Status: P0 previously passed; follow-up hardening pending exact-head CI. Existing partial P1 work is not certified.
 
 ## 1. Resume instructions for Codex or any engineering agent
 Act as Principal Systems Engineer. Implement production code, behavior tests, documentation, commit and push. Do not stop at interfaces or plans. Read this file, IMPLEMENTATION_STATUS.md, ARCHITECTURE.md, ADRS.md, ROADMAP.md, README, build files and all relevant source/tests. Discover research files if present; do not assume they exist. Verify actual implementation against this handoff; source and reproducible tests take precedence over historical claims.
@@ -234,3 +234,12 @@ Linux/macOS support directory metadata sync. Windows directory metadata flush re
 - P1 content-engine work is separate; this batch did not advance it.
 
 P0 is ready for merge. Continue P1 only as a separate phase after the P0 merge and handoff review.
+
+
+## Follow-up hardening — 2026-12-12 04:23+07
+
+- Last fully green CI: [48878638617](https://github.com/ivanUri/kokob/actions/runs/48878638617), code head `e7bedddfb068873963b0e598df1b15195c04518d`.
+- `5508656` adds aggregate encoded mutation preflight before copying payloads or verifying blobs; regression uses repeated references to a shared 1 MiB input. Test type corrected in `cbf76ad`.
+- `9d0f784` hashes the bytes actually returned by object get, rejects size changes, and verifies/syncs an existing duplicate on the same no-follow file handle.
+- Latest code SHA: `cbf76adea7bd3f17420697a645787d2be7b0cfb1`. Latest changes are pushed, but exact-head CI has not yet been verified. Do not merge or certify this updated tree on the basis of the previous green run. The Windows directory-sync limitation remains.
+- Resume: inspect exact-head CI, fix failures if any, merge PR #4 only on green; then audit existing P1 content code without repeating implemented primitives.
