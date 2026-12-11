@@ -329,7 +329,7 @@ pub const Engine = struct {
 
         @import("storage/crash_hook.zig").hit("catalog-published");
         self.writeDerivedCheckpoint() catch |err| {
-            std.debug.print("kokob: checkpoint/image deferred: {s}\\n", .{@errorName(err)});
+            std.debug.print("kokob: checkpoint/image deferred: {s}\n", .{@errorName(err)});
         };
     }
 
@@ -1942,4 +1942,29 @@ test "verify detects version projection divergence despite intact journal" {
     const obj = engine.versions.namespaces.getPtr(ns.bytes).?;
     obj.name = "tampered";
     try std.testing.expectError(error.VersionReplayMismatch, engine.verifyInventory());
+}
+
+
+test "explicit derived checkpoint repair rebuilds both slots without new WAL transaction" {
+    if (!durability.directorySyncSupported()) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path}); defer a.free(root);
+    {
+        var engine = try Engine.open(a, std.testing.io, root); defer engine.deinit();
+        _ = try engine.createNamespace("repair");
+    }
+    const checkpoint_path = try a.print("{s}/state/checkpoint-1.bin", .{root}); defer a.free(checkpoint_path);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = checkpoint_path, .data = "corrupt" });
+    {
+        var engine = try Engine.open(a, std.testing.io, root); defer engine.deinit();
+        const before = engine.log.committed_transactions;
+        try engine.rebuildDerivedCheckpoints();
+        try std.testing.expectEqual(before, engine.log.committed_transactions);
+    }
+    var reader = try Engine.openReadOnly(a, std.testing.io, root); defer reader.deinit();
+    const report = try reader.verifyInventory();
+    try std.testing.expectEqual(@as(u64, 0), report.invalid_checkpoint_slots);
+    try std.testing.expect(!report.checkpoint_image_fallback);
+    try std.testing.expectEqual(@as(usize, 1), report.version_namespaces);
 }

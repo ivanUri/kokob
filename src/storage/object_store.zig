@@ -145,7 +145,7 @@ pub fn repairFromHandle(allocator: Allocator, io: std.Io, root: []const u8, dige
     try durability.syncDirectory(allocator, objects_dir);
     // Refuse a non-regular existing target. A corrupt regular object is
     // replaceable, but a directory or symbolic link is not repaired here.
-    const existing = shard.openFile(io, digest, .{ .allow_directory = false, .follow_symlinks = false }) catch |err| switch (err) {
+    const existing: ?std.Io.File = shard.openFile(io, digest, .{ .allow_directory = false, .follow_symlinks = false }) catch |err| switch (err) {
         error.FileNotFound => null,
         else => return err,
     };

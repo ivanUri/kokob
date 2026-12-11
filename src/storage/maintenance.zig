@@ -109,10 +109,11 @@ fn scanObjects(engine: *Engine, draft: *Plan, roots: *const std.StringHashMap(bo
 }
 
 fn openPacked(engine: *Engine) !?ContentStore {
-    return ContentStore.openReadOnly(engine.allocator, engine.io, engine.root) catch |err| switch (err) {
-        error.FileNotFound => null,
+    const store = ContentStore.openReadOnly(engine.allocator, engine.io, engine.root) catch |err| switch (err) {
+        error.FileNotFound => return null,
         else => return err,
     };
+    return store;
 }
 fn planPacks(engine: *Engine, draft: *Plan) !void {
     var store = (try openPacked(engine)) orelse return; defer store.deinit();
@@ -179,7 +180,7 @@ fn applyPacks(engine: *Engine, current: *const Plan) !void {
     // orphan manifest; this barrier makes its current absence durable.
     const manifests = try engine.allocator.print("{s}/manifests", .{engine.root});
     defer engine.allocator.free(manifests);
-    var manifest_dir = std.Io.Dir.cwd().openDir(engine.io, manifests, .{ .follow_symlinks = false }) catch |err| switch (err) {
+    var manifest_dir: ?std.Io.Dir = std.Io.Dir.cwd().openDir(engine.io, manifests, .{ .follow_symlinks = false }) catch |err| switch (err) {
         error.FileNotFound => null,
         else => return err,
     };
@@ -241,8 +242,11 @@ pub fn migrateLoose(engine: *Engine, id: ids.BlobId, retire: bool) !void {
     try engine.requireMaintenanceWriter();
     try requireClean(engine);
     const hex = std.fmt.bytesToHex(id.sha256, .lower);
+    const outer_path = try engine.allocator.print("{s}/objects", .{engine.root}); defer engine.allocator.free(outer_path);
+    var outer = try std.Io.Dir.cwd().openDir(engine.io, outer_path, .{ .follow_symlinks = false }); defer outer.close(engine.io);
+    var shard = try outer.openDir(engine.io, hex[0..2], .{ .follow_symlinks = false }); defer shard.close(engine.io);
     const path = try objects.objectPath(engine.allocator, engine.root, &hex); defer engine.allocator.free(path);
-    const file = try std.Io.Dir.cwd().openFile(engine.io, path, .{ .allow_directory = false, .follow_symlinks = false });
+    const file = try shard.openFile(engine.io, &hex, .{ .allow_directory = false, .follow_symlinks = false });
     {
         defer file.close(engine.io);
         try objects.verifyFile(engine.io, file, &hex);
@@ -255,9 +259,111 @@ pub fn migrateLoose(engine: *Engine, id: ids.BlobId, retire: bool) !void {
     crash.hit("migration_packed_durable");
     if (retire) {
         // Verified packed copy is durable before unlinking the loose copy.
-        try std.Io.Dir.cwd().deleteFile(engine.io, path);
+        try shard.deleteFile(engine.io, &hex);
         crash.hit("migration_loose_unlinked");
         try durability.syncParentDirectory(engine.allocator, path);
     }
     try requireClean(engine);
+}
+
+
+test "GC preserves pinned and historical revisions and rejects stale plan" {
+    if (!durability.directorySyncSupported()) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path}); defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root); defer engine.deinit();
+    const pinned = try objects.put(a, std.testing.io, root, "pin");
+    const orphan = try objects.put(a, std.testing.io, root, "orphan");
+    const first = try objects.put(a, std.testing.io, root, "revision one");
+    const second = try objects.put(a, std.testing.io, root, "revision two");
+    const ns = try engine.createNamespace("demo");
+    _ = try engine.appendRevision(ns, "item", try ids.BlobId.fromHex(&first), "");
+    _ = try engine.appendRevision(ns, "item", try ids.BlobId.fromHex(&second), "");
+    _ = try engine.deleteVersionObject(ns, "item", "");
+    try engine.setBlobPin(try ids.BlobId.fromHex(&pinned), true);
+    var draft = try plan(&engine, .gc); defer draft.deinit();
+    try std.testing.expectEqual(@as(usize, 1), draft.actions.items.len);
+    try objects.verify(a, std.testing.io, root, &orphan); // plan is read-only
+    try engine.setBlobPin(try ids.BlobId.fromHex(&orphan), true);
+    try std.testing.expectError(error.MaintenancePlanChanged, apply(&engine, .gc, &draft.token));
+    try engine.setBlobPin(try ids.BlobId.fromHex(&orphan), false);
+    var next = try plan(&engine, .gc); defer next.deinit();
+    const result = try apply(&engine, .gc, &next.token);
+    try std.testing.expectEqual(@as(usize, 1), result.actions);
+    try std.testing.expectError(error.FileNotFound, objects.verify(a, std.testing.io, root, &orphan));
+    for ([_][64]u8{pinned, first, second}) |digest| try objects.verify(a, std.testing.io, root, &digest);
+    const report = try engine.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 3), report.unique_reachable);
+    try std.testing.expectEqual(@as(usize, 1), report.pinned_blobs);
+}
+
+test "packed orphan manifest sweep followed by compaction preserves live data" {
+    if (!durability.directorySyncSupported()) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path}); defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root); defer engine.deinit();
+    const store = try engine.contentStore(true);
+    const cfg: @import("chunker.zig").Config = .{ .algorithm = .fixed_v1, .min = 4, .avg = 4, .max = 4 };
+    const live = try store.put("AAAABBBB", cfg);
+    const orphan = try store.put("AAAACCCC", cfg);
+    try engine.setBlobPin(.{ .sha256 = live }, true);
+    // Orphan manifest still references CCCC, so compaction must keep it.
+    var before = try plan(&engine, .compact); defer before.deinit();
+    try std.testing.expectEqual(@as(usize, 0), before.actions.items.len);
+    var sweep = try plan(&engine, .gc); defer sweep.deinit();
+    try std.testing.expectEqual(@as(usize, 1), sweep.actions.items.len);
+    _ = try apply(&engine, .gc, &sweep.token);
+    var compact = try plan(&engine, .compact); defer compact.deinit();
+    try std.testing.expect(compact.reclaim_bytes > 0);
+    _ = try apply(&engine, .compact, &compact.token);
+    var read = try ContentStore.openReadOnly(a, std.testing.io, root); defer read.deinit();
+    try read.verify(live);
+    try std.testing.expectError(error.FileNotFound, read.verify(orphan));
+    try std.testing.expectEqual(@as(usize, 2), read.chunks.index.entries.count());
+    var again = try plan(&engine, .compact); defer again.deinit();
+    try std.testing.expectEqual(@as(usize, 0), again.actions.items.len);
+}
+
+test "repair validates source before replacing and migrate preserves BlobId" {
+    if (!durability.directorySyncSupported()) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path}); defer a.free(root);
+    const input = try a.print("{s}/repair-source", .{root}); defer a.free(input);
+    var engine = try Engine.open(a, std.testing.io, root); defer engine.deinit();
+    const hex = try objects.put(a, std.testing.io, root, "correct bytes");
+    const id = try ids.BlobId.fromHex(&hex);
+    try engine.setBlobPin(id, true);
+    const path = try objects.objectPath(a, root, &hex); defer a.free(path);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = "damaged bytes" });
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = input, .data = "wrong bytes" });
+    try std.testing.expectError(error.MaintenanceIntegrityBlocked, plan(&engine, .gc));
+    try std.testing.expectError(error.IntegrityCheckFailed, repairBlob(&engine, id, input));
+    try std.testing.expectError(error.IntegrityCheckFailed, objects.verify(a, std.testing.io, root, &hex));
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = input, .data = "correct bytes" });
+    try repairBlob(&engine, id, input);
+    try migrateLoose(&engine, id, false);
+    try objects.verify(a, std.testing.io, root, &hex);
+    try migrateLoose(&engine, id, true);
+    try std.testing.expectError(error.FileNotFound, objects.verify(a, std.testing.io, root, &hex));
+    try engine.verifyBlob(&hex, false);
+    const report = try engine.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 1), report.packed_objects);
+    try std.testing.expectEqual(@as(usize, 0), report.missing_objects);
+}
+
+test "cleanup only removes recognized temporary names" {
+    if (!durability.directorySyncSupported()) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path}); defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root); defer engine.deinit();
+    const path = try a.print("{s}/state/leftover.atomic-tmp", .{root}); defer a.free(path);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = "temp" });
+    var draft = try plan(&engine, .cleanup); defer draft.deinit();
+    try std.testing.expectEqual(@as(usize, 1), draft.actions.items.len);
+    _ = try apply(&engine, .cleanup, &draft.token);
+    try std.testing.expectEqual(@as(usize, 0), (try engine.verifyInventory()).stale_temporary);
 }
