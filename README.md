@@ -210,7 +210,7 @@ const snapshot = try store.snapshots().create(.{
 });
 ~~~
 
-The final API must support streaming readers and writers so large objects do not need to fit in memory. Exact Zig signatures will be designed against Zig 0.15.2 and tested before being treated as stable.
+The final API must support streaming readers and writers so large objects do not need to fit in memory. Exact Zig signatures will be designed against Zig 0.17.1 and tested before being treated as stable.
 
 ### API requirements
 
@@ -259,7 +259,7 @@ Multi-writer transactions, MVCC and distributed coordination are deferred until 
 
 ## Current implementation: prototype v0.1
 
-The current code is a small local prototype, not the target architecture and not production-ready.
+The current code is a small local prototype, not the target architecture and not production-ready. The repository toolchain is pinned to Zig 0.17.1.
 
 | Capability | Status |
 |---|---|
