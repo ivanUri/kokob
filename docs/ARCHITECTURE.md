@@ -356,3 +356,10 @@ Directory-entry durability and power-loss guarantees still require platform-spec
 - POSIX parent-directory fsync is implemented on Linux, macOS and FreeBSD.
 - Windows directory metadata flush is not implemented; file sync does not imply durable directory-entry publication.
 - Process-kill testing currently covers Linux object ingestion. WAL byte-cut/corruption cases use the same LogStore implementation against MemoryFault.
+
+
+### Storage backend durability seam
+- The backend contract includes file sync, atomic publication, directory sync and parent-directory sync.
+- FileSystem delegates directory sync to the platform durability layer.
+- MemoryFault injects directory-sync failure through the same backend calls used by LogStore atomic publication and segment creation/rotation.
+- A failed namespace sync is a failed publication. Callers must not advance the committed state or continue using a poisoned writer.
