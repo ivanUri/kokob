@@ -186,14 +186,6 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                     }
                 }
                 if (transaction_open) return error.StoreNeedsRecovery;
-                if (number < self.segment_number + 1 and !scan.sealed) {
-                    const next_path = try self.segmentPath(number + 1);
-                    defer self.allocator.free(next_path);
-                    if (try self.backend.readAll(next_path)) |next_bytes| {
-                        self.allocator.free(next_bytes);
-                        return error.UnsealedNonFinalSegment;
-                    }
-                }
                 self.segment_number = number;
                 self.offset = scan.valid_length;
                 self.next_sequence = scan.next_sequence;
@@ -201,7 +193,15 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 self.segment_first_sequence = scan.first_sequence;
                 self.segment_last_sequence = scan.last_sequence;
                 self.segment_record_count = scan.record_count;
-                if (!scan.sealed) return;
+                const next_path = try self.segmentPath(number + 1);
+                defer self.allocator.free(next_path);
+                const next_bytes = try self.backend.readAll(next_path);
+                if (next_bytes) |owned_next| {
+                    self.allocator.free(owned_next);
+                    if (!scan.sealed) return error.UnsealedNonFinalSegment;
+                    continue;
+                }
+                return;
             }
         }
 
