@@ -217,7 +217,7 @@ test "verify JSON includes status and bounded diagnostics" {
     report.diagnostics[0].path_len = 6;
     const json = try verifyJsonAlloc(std.testing.allocator, report);
     defer std.testing.allocator.free(json);
-    try std.testing.expect(std.mem.indexOf(u8, json, "\\"status\\":\\"corrupt\\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, json, "\\"missing_objects\\":1") != null);
-    try std.testing.expect(std.mem.indexOf(u8, json, "\\"kind\\":\\"missing_object\\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"status\":\"corrupt\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"missing_objects\":1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"kind\":\"missing_object\"") != null);
 }
