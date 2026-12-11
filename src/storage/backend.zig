@@ -209,7 +209,7 @@ pub const MemoryFault = struct {
         z = (z ^ (z >> 30)) *% 0xbf58476d1ce4e5b9;
         z = (z ^ (z >> 27)) *% 0x94d049bb133111eb;
         z ^= z >> 31;
-        const index: usize = @intCast(z % operation_trace.len);
+        const index: usize = @intCast(z % @as(u64, @intCast(operation_trace.len)));
         self.setFaultSchedule(seed, index, operation_trace[index], (z & 1) != 0);
     }
 
@@ -461,7 +461,7 @@ pub const MemoryFault = struct {
         try self.syncParentDirectory(path);
     }
 
-    fn renamePath(self: *MemoryFault, source_path: []const u8, target_path: []const u8) !void {
+    pub fn renamePath(self: *MemoryFault, source_path: []const u8, target_path: []const u8) !void {
         const scheduled = self.takeScheduledFault(.rename);
         if (self.fail_rename or (scheduled != null and !scheduled.?)) return error.InjectedRenameFailure;
 
@@ -857,7 +857,7 @@ test "seeded operation faults hit reproducible trace positions and kinds" {
         try backend.sync("state/temp");
         backend.clearFaults();
 
-        backend.setSeededOperationFault(seed_value, &trace);
+        backend.setSeededOperationFault(@intCast(seed_value), &trace);
         const plan = backend.fault_schedule.?;
         try std.testing.expectEqual(trace[plan.operation_index], plan.kind);
         seen_kinds[@intFromEnum(plan.kind)] = true;
