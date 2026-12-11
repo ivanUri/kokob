@@ -87,6 +87,8 @@ test {
     _ = @import("storage/transaction.zig");
     _ = @import("storage/recovery.zig");
     _ = @import("storage/checkpoint.zig");
+    _ = @import("storage/checkpoint_image.zig");
+    _ = @import("storage/durability.zig");
     _ = @import("storage/fault_simulator.zig");
     _ = @import("storage/backend.zig");
     _ = @import("storage/log_store.zig");
