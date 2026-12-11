@@ -13,7 +13,7 @@ pub const Engine = struct {
     root: []const u8,
 
     pub fn open(allocator: Allocator, io: std.Io, root: []const u8) !Engine {
-        try layout.ensure(io, root);
+        try layout.ensure(allocator, io, root);
         return .{ .allocator = allocator, .io = io, .root = try allocator.dupe(u8, root) };
     }
 
@@ -30,7 +30,7 @@ pub const Engine = struct {
         defer self.allocator.free(current);
         const updated = try manifest.upsert(self.allocator, current, logical_key, &digest);
         defer self.allocator.free(updated);
-        try manifest.write(self.io, self.root, "state/working.manifest", updated);
+        try manifest.write(self.allocator, self.io, self.root, "state/working.manifest", updated);
         std.debug.print("stored {s} ({d} bytes, sha256:{s})\n", .{ logical_key, data.len, &digest });
     }
 

@@ -13,8 +13,7 @@ pub fn read(allocator: Allocator, io: std.Io, root: []const u8, relative: []cons
     };
 }
 
-pub fn write(io: std.Io, root: []const u8, relative: []const u8, data: []const u8) !void {
-    const allocator = std.heap.page_allocator;
+pub fn write(allocator: Allocator, io: std.Io, root: []const u8, relative: []const u8, data: []const u8) !void {
     const p = try layout.path(allocator, root, relative);
     defer allocator.free(p);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = p, .data = data });

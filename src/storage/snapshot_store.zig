@@ -29,7 +29,7 @@ pub fn read(allocator: Allocator, io: std.Io, root: []const u8, name: []const u8
 pub fn restore(allocator: Allocator, io: std.Io, root: []const u8, name: []const u8) !void {
     const data = try read(allocator, io, root, name);
     defer allocator.free(data);
-    try manifest.write(io, root, "state/working.manifest", data);
+    try manifest.write(allocator, io, root, "state/working.manifest", data);
 }
 
 pub fn list(allocator: Allocator, io: std.Io, root: []const u8) !void {
