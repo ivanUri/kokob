@@ -95,6 +95,7 @@ pub const MemoryFault = struct {
     max_write_size: usize = std.math.maxInt(usize),
     fail_sync: bool = false,
     fail_directory_sync: bool = false,
+    directory_sync_fail_after: ?usize = null,
     directory_sync_count: usize = 0,
     written: usize = 0,
     fault_seed: u64 = 0,
@@ -120,6 +121,7 @@ pub const MemoryFault = struct {
         self.fail_after_bytes = null;
         self.fail_sync = false;
         self.fail_directory_sync = false;
+        self.directory_sync_fail_after = null;
         self.max_write_size = std.math.maxInt(usize);
     }
     pub fn deinit(self: *MemoryFault) void {
@@ -150,6 +152,9 @@ pub const MemoryFault = struct {
     pub fn releaseLock(_: *MemoryFault) void {}
     pub fn syncDirectory(self: *MemoryFault, _: []const u8) !void {
         if (self.fail_directory_sync) return error.InjectedDirectorySyncFailure;
+        if (self.directory_sync_fail_after) |limit| {
+            if (self.directory_sync_count >= limit) return error.InjectedDirectorySyncFailure;
+        }
         self.directory_sync_count += 1;
     }
     pub fn syncParentDirectory(self: *MemoryFault, path: []const u8) !void {
@@ -408,7 +413,7 @@ test "directory sync fault prevents atomic publication from replacing durable im
     try backend.atomicWrite("state/catalog.bin", "old-image");
     try backend.crash();
 
-    backend.fail_directory_sync = true;
+    backend.directory_sync_fail_after = backend.directory_sync_count + 1;
     try std.testing.expectError(error.InjectedDirectorySyncFailure, backend.atomicWrite("state/catalog.bin", "new-image"));
     try backend.crash();
     backend.clearFaults();
