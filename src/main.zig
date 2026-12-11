@@ -89,6 +89,8 @@ test {
     _ = @import("core/format.zig");
     _ = @import("storage/manifest.zig");
     _ = @import("storage/catalog.zig");
+    _ = @import("storage/chunker.zig");
+    _ = @import("storage/blob_manifest.zig");
     _ = @import("storage/snapshot_registry.zig");
     _ = @import("storage/segment.zig");
     _ = @import("storage/transaction.zig");
