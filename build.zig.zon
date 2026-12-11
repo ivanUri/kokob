@@ -1,0 +1,15 @@
+.{
+    .name = .kokob,
+    .version = "0.2.0",
+    .fingerprint = 0x7f4a2c91d8b603e5,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{},
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "docs",
+        "README.md",
+        "LICENSE",
+    },
+}
