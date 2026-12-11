@@ -231,6 +231,12 @@ test "verify JSON includes status and bounded diagnostics" {
     try std.testing.expect(std.mem.indexOf(u8, json, "\"missing_objects\":1") != null);
     try std.testing.expect(std.mem.indexOf(u8, json, "\"kind\":\"missing_object\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, json, "\"directory_sync_supported\":") != null);
+
+    var degraded: Engine.IntegrityReport = .{};
+    degraded.directory_sync_supported = false;
+    const degraded_json = try verifyJsonAlloc(std.testing.allocator, degraded);
+    defer std.testing.allocator.free(degraded_json);
+    try std.testing.expect(std.mem.indexOf(u8, degraded_json, "\"status\":\"degraded\"") != null);
 }
 
 
