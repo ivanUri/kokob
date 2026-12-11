@@ -75,3 +75,56 @@ test "recovery discards incomplete transaction tail" {
     try std.testing.expectEqual(@as(u64, 0), result.committed_transactions);
     try std.testing.expectEqual(@as(u64, 1), result.ignored_incomplete_transactions);
 }
+
+
+test "recovery applies committed transaction operations only after digest validation" {
+    const a = std.testing.allocator;
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(a);
+    const id: transaction.TransactionId = @splat(9);
+    var previous = segment.zero_digest;
+    var seq: u64 = 1;
+
+    const begin = try format.encodeFrame(a, .transaction_begin, 0, seq, previous, &id);
+    defer a.free(begin);
+    try bytes.appendSlice(a, begin);
+    previous = format.frameDigest(begin[0..format.header_size], &id);
+    seq += 1;
+
+    var operation_payload: [21]u8 = undefined;
+    @memcpy(operation_payload[0..16], &id);
+    @memcpy(operation_payload[16..], "hello");
+    const operation = try format.encodeFrame(a, .transaction_operation, 0, seq, previous, &operation_payload);
+    defer a.free(operation);
+    try bytes.appendSlice(a, operation);
+    previous = format.frameDigest(operation[0..format.header_size], &operation_payload);
+    seq += 1;
+
+    var op_hash = std.crypto.hash.sha2.Sha256.init(.{});
+    op_hash.update("hello");
+    var op_digest: [32]u8 = undefined;
+    op_hash.final(&op_digest);
+    var commit_payload: [transaction.commit_payload_size]u8 = @splat(0);
+    @memcpy(commit_payload[0..16], &id);
+    std.mem.writeInt(u64, commit_payload[16..24], 1, .little);
+    @memcpy(commit_payload[24..56], &op_digest);
+    const commit = try format.encodeFrame(a, .transaction_commit, 0, seq, previous, &commit_payload);
+    defer a.free(commit);
+    try bytes.appendSlice(a, commit);
+
+    const scan_bytes = try a.dupe(u8, bytes.items);
+    const scan = try segment.scanBytes(a, scan_bytes, false);
+    defer scan.deinit(a);
+    const Context = struct {
+        count: usize = 0,
+        pub fn apply(self: *@This(), _: transaction.TransactionId, payload: []const u8) !void {
+            try std.testing.expectEqualStrings("hello", payload);
+            self.count += 1;
+        }
+    };
+    var context: Context = .{};
+    const summary = try recover(a, &scan, &context, Context.apply);
+    try std.testing.expectEqual(@as(u64, 1), summary.committed_transactions);
+    try std.testing.expectEqual(@as(u64, 1), summary.committed_operations);
+    try std.testing.expectEqual(@as(usize, 1), context.count);
+}
