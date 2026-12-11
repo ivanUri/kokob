@@ -156,6 +156,23 @@ pub const Engine = struct {
         }
     }
 
+    // Validate externally supplied catalog images before writing any WAL bytes.
+    fn validateReferences(self: *Engine, state: []const u8) !void {
+        if (state.len > max_state_bytes) return error.StateTooLarge;
+        var seen = std.StringHashMap(void).init(self.allocator);
+        defer seen.deinit();
+        var lines = std.mem.splitScalar(u8, state, '\n');
+        while (lines.next()) |line| {
+            if (line.len == 0) continue;
+            const tab = std.mem.indexOfScalar(u8, line, '\t') orelse return error.InvalidManifest;
+            const logical_key = line[0..tab];
+            if (!key.isSafeName(logical_key) or logical_key.len > 180) return error.InvalidKey;
+            const entry = try seen.getOrPut(logical_key);
+            if (entry.found_existing) return error.DuplicateCatalogKey;
+            try objects.verify(self.allocator, self.io, self.root, line[tab + 1 ..]);
+        }
+    }
+
     fn commitOperations(self: *Engine, operations: []const []const u8) !void {
         if (self.read_only) return error.ReadOnly;
         if (self.log.poisoned) return error.WriterPoisoned;
@@ -171,7 +188,19 @@ pub const Engine = struct {
         var staged_state_owned = true;
         errdefer if (staged_state_owned) self.allocator.free(staged_state);
         for (operations) |payload| {
+            if (payload.len == 0) return error.InvalidOperation;
+            if (payload[0] == state_operation) try self.validateReferences(payload[1..]);
+            if (payload[0] == snapshot_operation) {
+                if (payload.len < 3) return error.InvalidOperation;
+                const name_len = std.mem.readInt(u16, payload[1..3], .little);
+                if (payload.len < 3 + @as(usize, name_len)) return error.InvalidOperation;
+                try self.validateReferences(payload[3 + @as(usize, name_len)..]);
+            }
             const next = try applyCatalogMutation(self.allocator, staged_state, payload);
+            if (next.len > max_state_bytes) {
+                self.allocator.free(next);
+                return error.StateTooLarge;
+            }
             self.allocator.free(staged_state);
             staged_state = next;
         }
@@ -428,27 +457,27 @@ test "engine transact publishes a multi-mutation batch as one catalog generation
     defer a.free(root);
     {
         var engine = try Engine.open(a, std.testing.io, root);
-        try engine.transact(&.{.{ .replace_state = "first" }});
+        try engine.transact(&.{.{ .replace_state = "" }});
         const before = engine.log.committed_transactions;
         try std.testing.expectError(error.InvalidKey, engine.transact(&.{
-            .{ .replace_state = "must-not-publish" },
+            .{ .replace_state = "" },
             .{ .put_reference = .{ .key = "../invalid", .digest = @splat('0') } },
         }));
         try std.testing.expectEqual(before, engine.log.committed_transactions);
-        try std.testing.expectEqualStrings("first", engine.state);
+        try std.testing.expectEqualStrings("", engine.state);
 
         try engine.transact(&.{
-            .{ .replace_state = "intermediate" },
-            .{ .replace_state = "final-state" },
+            .{ .replace_state = "" },
+            .{ .replace_state = "" },
         });
-        try std.testing.expectEqualStrings("final-state", engine.state);
+        try std.testing.expectEqualStrings("", engine.state);
         try std.testing.expectEqual(before + 1, engine.log.committed_transactions);
         try std.testing.expectEqual(@as(u64, 3), engine.log.committed_operations);
         engine.deinit();
     }
     var reopened = try Engine.openReadOnly(a, std.testing.io, root);
     defer reopened.deinit();
-    try std.testing.expectEqualStrings("final-state", reopened.state);
+    try std.testing.expectEqualStrings("", reopened.state);
 }
 
 
@@ -460,7 +489,8 @@ test "corrupt catalog checkpoint image falls back to authoritative WAL replay" {
     defer a.free(root);
     {
         var engine = try Engine.open(a, std.testing.io, root);
-        try engine.transact(&.{.{ .replace_state = "authoritative-wal-state" }});
+        const digest = try objects.put(a, std.testing.io, root, "authoritative-wal-state");
+        try engine.transact(&.{.{ .put_reference = .{ .key = "sample", .digest = digest } }});
         engine.deinit();
     }
     const image_path = try std.fmt.allocPrint(a, "{s}/state/catalog-1.bin", .{root});
@@ -473,18 +503,20 @@ test "corrupt catalog checkpoint image falls back to authoritative WAL replay" {
 
     var recovered = try Engine.open(a, std.testing.io, root);
     defer recovered.deinit();
-    try std.testing.expectEqualStrings("authoritative-wal-state", recovered.state);
+    try std.testing.expectEqual(@as(usize, 1), try recovered.verify());
 }
 
- test "missing blob reference cannot commit" {
+test "missing blob reference cannot commit" {
     const a = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const root = try a.print(".zig-cache/tmp/{s}/missing-blob", .{tmp.sub_path});
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/missing-blob", .{tmp.sub_path});
     defer a.free(root);
     var engine = try Engine.open(a, std.testing.io, root);
     defer engine.deinit();
     const before = engine.log.committed_transactions;
     try std.testing.expectError(error.FileNotFound, engine.transact(&.{.{ .put_reference = .{ .key = "missing", .digest = @splat('0') } }}));
+    try std.testing.expectError(error.InvalidManifest, engine.transact(&.{.{ .replace_state = "invalid" }}));
+    try std.testing.expectError(error.InvalidManifest, engine.transact(&.{.{ .snapshot = .{ .name = "bad", .state = "invalid" } }}));
     try std.testing.expectEqual(before, engine.log.committed_transactions);
 }
