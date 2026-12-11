@@ -871,6 +871,40 @@ test "inventory distinguishes snapshot reachability from orphan objects" {
     try std.testing.expectEqual(@as(usize, 1), report.orphan_objects);
 }
 
+test "inventory reports missing snapshot roots and corrupt orphan objects" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/inventory-snapshot-missing", .{tmp.sub_path});
+    defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root);
+    defer engine.deinit();
+
+    const snapshot_digest = try objects.put(a, std.testing.io, root, "snapshot-only-content");
+    const orphan_digest = try objects.put(a, std.testing.io, root, "orphan-corrupt-content");
+    try engine.transact(&.{.{ .put_reference = .{ .key = "snapshot-key", .digest = snapshot_digest } }});
+    try engine.snapshot("saved");
+    try engine.transact(&.{.{ .replace_state = "" }});
+
+    const snapshot_path = try objects.objectPath(a, root, &snapshot_digest);
+    defer a.free(snapshot_path);
+    try std.Io.Dir.cwd().deleteFile(std.testing.io, snapshot_path);
+
+    const orphan_path = try objects.objectPath(a, root, &orphan_digest);
+    defer a.free(orphan_path);
+    const orphan_file = try std.Io.Dir.cwd().openFile(std.testing.io, orphan_path, .{ .mode = .read_write });
+    defer orphan_file.close(std.testing.io);
+    try orphan_file.writePositionalAll(std.testing.io, "X", 0);
+    try orphan_file.sync(std.testing.io);
+
+    const report = try engine.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 0), report.current_references);
+    try std.testing.expectEqual(@as(usize, 1), report.unique_reachable);
+    try std.testing.expectEqual(@as(usize, 1), report.missing_objects);
+    try std.testing.expectEqual(@as(usize, 1), report.orphan_objects);
+    try std.testing.expectEqual(@as(usize, 1), report.corrupt_objects);
+}
+
 test "inventory reports missing and corrupt referenced objects" {
     const a = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
