@@ -15,10 +15,12 @@ fn verifyJsonAlloc(allocator: std.mem.Allocator, report: Engine.IntegrityReport)
             .path = diagnostic.path[0..@as(usize, diagnostic.path_len)],
         };
     }
-    const status = if (report.recovery_required)
-        "recovery_required"
-    else if (report.missing_objects != 0 or report.corrupt_objects != 0 or report.unexpected_entries != 0)
+    const status = if (report.missing_objects != 0 or report.corrupt_objects != 0 or report.unexpected_entries != 0)
         "corrupt"
+    else if (report.recovery_required)
+        "recovery_required"
+    else if (report.invalid_checkpoint_slots != 0 or report.checkpoint_image_fallback or report.stale_temporary != 0)
+        "degraded"
     else
         "healthy";
     return std.json.Stringify.valueAlloc(allocator, .{
@@ -42,6 +44,10 @@ fn verifyJsonAlloc(allocator: std.mem.Allocator, report: Engine.IntegrityReport)
 
 fn isRecoveryError(err: anyerror) bool {
     return err == error.RecoveryRequired or err == error.StoreNeedsRecovery or err == error.IncompleteTransaction;
+}
+
+fn isDegradedError(err: anyerror) bool {
+    return err == error.Degraded;
 }
 
 fn isCorruptionError(err: anyerror) bool {
@@ -77,8 +83,8 @@ fn usage() void {
 pub fn main(init: std.process.Init) void {
     run(init) catch |err| {
         const json_mode = isVerifyJsonArgs(init);
-        if (json_mode and err != error.IntegrityCheckFailed and err != error.RecoveryRequired) {
-            const status = if (isRecoveryError(err)) "recovery_required" else if (isCorruptionError(err)) "corrupt" else "operational_error";
+        if (json_mode and err != error.IntegrityCheckFailed and err != error.RecoveryRequired and err != error.Degraded) {
+            const status = if (isCorruptionError(err)) "corrupt" else if (isRecoveryError(err)) "recovery_required" else "operational_error";
             const json = std.json.Stringify.valueAlloc(init.gpa, .{ .status = status, .error_name = @errorName(err) }, .{}) catch {
                 std.process.exit(1);
             };
@@ -89,7 +95,7 @@ pub fn main(init: std.process.Init) void {
             std.debug.print("kokob: {s}\n", .{@errorName(err)});
             usage();
         }
-        const exit_code: u8 = if (isRecoveryError(err)) 2 else if (isCorruptionError(err) or err == error.IntegrityCheckFailed) 3 else 1;
+        const exit_code: u8 = if (isCorruptionError(err) or err == error.IntegrityCheckFailed) 3 else if (isRecoveryError(err)) 2 else if (isDegradedError(err)) 4 else 1;
         std.process.exit(exit_code);
     };
 }
@@ -173,8 +179,9 @@ fn run(init: std.process.Init) !void {
                 std.debug.print("integrity {s}: {s}\n", .{ @tagName(diagnostic.kind), diagnostic.path[0..@as(usize, diagnostic.path_len)] });
             }
         }
-        if (report.recovery_required) return error.RecoveryRequired;
         if (report.missing_objects != 0 or report.corrupt_objects != 0 or report.unexpected_entries != 0) return error.IntegrityCheckFailed;
+        if (report.recovery_required) return error.RecoveryRequired;
+        if (report.invalid_checkpoint_slots != 0 or report.checkpoint_image_fallback or report.stale_temporary != 0) return error.Degraded;
     } else {
         usage();
         return;
@@ -222,4 +229,21 @@ test "verify JSON includes status and bounded diagnostics" {
     try std.testing.expect(std.mem.indexOf(u8, json, "\"status\":\"corrupt\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, json, "\"missing_objects\":1") != null);
     try std.testing.expect(std.mem.indexOf(u8, json, "\"kind\":\"missing_object\"") != null);
+}
+
+
+test "verify JSON reports recoverable checkpoint damage as degraded" {
+    var report: Engine.IntegrityReport = .{};
+    report.invalid_checkpoint_slots = 1;
+    report.checkpoint_image_fallback = true;
+    report.stale_temporary = 1;
+    report.diagnostic_count = 1;
+    report.diagnostics[0].kind = .invalid_checkpoint_slot;
+    @memcpy(report.diagnostics[0].path[0..25], "state/checkpoint-0.bin");
+    report.diagnostics[0].path_len = 22;
+    const json = try verifyJsonAlloc(std.testing.allocator, report);
+    defer std.testing.allocator.free(json);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"status\":\"degraded\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"invalid_checkpoint_slots\":1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"kind\":\"invalid_checkpoint_slot\"") != null);
 }
