@@ -43,7 +43,8 @@ The phase is not considered complete until the exit criteria at the end of this 
 - [x] Shared locks for multiple read-only Engine instances.
 - [x] Engine.openReadOnly opens a stable committed view and rejects mutations.
 - [x] Lock test verifies multiple shared readers and nonblocking writer exclusion.
-- [ ] Dedicated cross-process lock contention integration test on Linux, macOS and Windows.
+- [x] Linux cross-process exclusive-writer contention integration script added to CI.
+- [ ] Verify cross-process lock test in CI and add equivalent coverage where supported on macOS/Windows.
 - [ ] Documented behavior for writer waiting while readers hold shared locks.
 
 ### Fault testing and resource bounds
@@ -54,7 +55,8 @@ The phase is not considered complete until the exit criteria at the end of this 
 - [x] Durable bit-flip corruption matrix (32 seeds), record-reordering rejection and truncated-commit-tail recovery.
 - [x] Recovery caps pending operations at 4,096 and pending transaction payload at 60 MiB.
 - [x] Batch API caps operation count at 4,096 and aggregate payload at 60 MiB; each queue is synchronous and bounded.
-- [ ] Extend seeded schedules to cover directory sync failures and every checkpoint/rename boundary.
+- [x] Directory-sync fault injection through Storage Backend for atomic publication and segment create/rotation.
+- [ ] Extend seeded mixed schedules to cover sync failures and every checkpoint/rename boundary.
 - [ ] CI matrix verification on Linux, macOS and Windows (matrix added; latest run pending).
 
 **Phase 1 exit criteria**
