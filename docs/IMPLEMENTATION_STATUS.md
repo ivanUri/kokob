@@ -98,3 +98,9 @@
 3. Read docs/ARCHITECTURE.md and docs/ADRS.md before changing formats or durability order.
 4. Do not mark a task complete because code exists; require behavior tests and green CI.
 5. Preserve explicit limitations; never claim Windows power-loss durability without a verified directory metadata flush.
+
+## Architecture correctness batch — 2026-12-12
+- Commits 0ca239fa6ffcb58ea7b1d0c8b2d2006c0b2c1003 and 29869e7d406547f017da4da72bdbbe0c0edcdc15 validate replacement/snapshot references and make segment enumeration authoritative.
+- Regression coverage rejects malformed replacement/snapshot and missing blob references before commit.
+- CI for this batch: UNVERIFIED. P0 remains open.
+- Hash catalog migration, snapshot authority/replay consistency, full integrity inventory, and boundary crash tests remain open.
