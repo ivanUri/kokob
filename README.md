@@ -438,3 +438,28 @@ kokob put-zstd key input.bin .kokob
 Legacy `put` stays loose. Packed objects use the same SHA-256 in WAL/catalog. New readers accept v1; older binaries cannot read new formats. Compressed records require codec-enabled binary. No automatic migration/deletion. Verify JSON reports referenced/physical chunk bytes, dedup/compression ratio, pack utilization and metadata; physical counts include loose and packed representations.
 
 See `scripts/test-p1-crash.sh` and `scripts/benchmark-p1.py`. Neither was run in this batch; no performance or exit-gate claim. See [Implementation Status](docs/IMPLEMENTATION_STATUS.md).
+
+
+## Versioned Object Engine (P2, unverified implementation)
+
+P2 introduces an explicit namespaced version API. Legacy commands continue to operate on the legacy catalog; do not mix old binaries with stores containing P2 operations.
+
+```sh
+kokob version .kokob namespace project
+kokob version .kokob put project document input.bin
+kokob version .kokob history project document
+kokob version .kokob head project document
+kokob version .kokob snapshot project baseline
+kokob version .kokob put project document edited.bin metadata.bin
+kokob version .kokob restore project baseline
+kokob version .kokob get project document restored.bin
+kokob version .kokob export ./version-bundle
+kokob version ./other-store import ./version-bundle
+kokob verify --json .kokob
+```
+
+Other commands: `namespaces`, `objects <namespace>`, `put-loose <namespace> <key> <file> [metadata]`, `delete <namespace> <key> [metadata]`, `revision <revision-id>`, `get-revision <revision-id> <output>`, `restore-revision <namespace> <key> <revision-id>`, `snapshot-set <namespace> <name> <revision-id>...`, `snapshots <namespace>`, `snapshot-info <namespace> <name>`, `tag <namespace> <name> revision|snapshot <id>`, `untag <namespace> <name>`, `tags <namespace>`, `diff <revision-id> <revision-id>`, `diff-snapshots <namespace> <name> <name>`.
+
+IDs printed as lowercase hex; metadata returned as hex to preserve opaque bytes. History retained after deletion/restore. Full namespace restore clears unlisted heads; explicit-set restore overlays selected objects. Bundle exports P2 graph and logical blobs, not legacy catalog or whole store. Import requires empty P2 graph and exclusively controlled bundle directory. No GC or history pruning.
+
+P1/P2 build, tests, benchmarks and crash matrices have not been run in this batch. See implementation handoff and `scripts/test-p2-crash.sh`.

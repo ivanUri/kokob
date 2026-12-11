@@ -88,14 +88,21 @@ The roadmap is use-case neutral. It prioritizes correctness and a stable general
 - [ ] Measure fixed vs gear (not FastCDC), throughput and RSS.
 - [ ] Review dependency pin/distribution policy and merge after verification.
 
-## Phase 3 — Versioned object engine
-- [ ] Namespaces and logical objects.
-- [ ] Immutable revisions and manifests.
-- [ ] Namespace and explicit-set snapshots.
-- [ ] History and version diff.
-- [ ] Restore and export.
-- [ ] Opaque metadata.
-- [ ] Tags and references.
+## Phase 3 — Versioned object engine (P2)
+
+**Implementation pushed — UNVERIFIED; exit gate OPEN.**
+- [x] Explicit namespaces and stable logical objects.
+- [x] Immutable revisions, parent links, tombstones, logical content IDs.
+- [x] Full namespace and explicit-set immutable snapshots.
+- [x] Indexed revision history and revision/snapshot compare.
+- [x] Revision/head restore, historical export and portable bundle import/export.
+- [x] Opaque bounded revision and snapshot metadata.
+- [x] Transactional tags and references.
+- [x] WAL staging/replay, historical blob retention roots, verify JSON metrics.
+- [x] Regression tests and Linux P2 crash test script.
+- [ ] Run build/unit, P0/P1 regression and P2 crash matrix; validate import failure behavior.
+- [ ] Measure history/replay scaling, assess structural sharing and checkpointing.
+- [ ] Review old-reader compatibility barrier and certify P1/P2 exit gates.
 
 ## Phase 4 — Maintenance and scale
 - [ ] Safe mark-and-sweep garbage collection.

@@ -373,3 +373,13 @@ Directory-entry durability and power-loss guarantees still require platform-spec
 - One active pack batch. Uncertain pack publication poisons writer until reopen. Abort may leave sealed orphan packs, never commits reference.
 - Verify rebuilds index read-only; separates referenced and physical storage. Corrupt pack fails closed. No deletion, compaction or persisted index checkpoint.
 - Optional system Zstd; raw default. New readers accept v1; older readers cannot interpret new formats.
+
+
+### P2 versioned object path (implemented, unverified)
+`logical object → immutable revision → BlobId → loose/packed storage`
+- Version event operations (WAL 4 and 5) use the existing transaction protocol and staged in-memory projection. WAL remains the only metadata authority.
+- P2 replay is independent of legacy catalog checkpoint; full replay on open, compare rebuilt projection and journal during verify. Legacy catalog APIs unchanged.
+- Object ID is namespaced stable identity; parent chain is chronological. Visible head can move on snapshot restore, last revision persists. Tombstones retain history.
+- Full snapshots capture sorted live head references; selected snapshots restore only explicit items. Tags are mutable references to immutable targets.
+- Bounds: 32 MiB event journal, 65,536 events, 65,536 snapshot items, 64 KiB opaque metadata. Stage copies full event projection on version mutations; immutable blobs are shared. No new B-tree/MVCC/metadata database.
+- Bundle exports canonical journal and logical blob bytes; import validates before one WAL commit. Older binaries unsupported with P2 WAL. No automatic GC or history pruning.
