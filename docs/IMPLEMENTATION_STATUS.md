@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-12  
 **Branch:** feature/p0-recovery-hardening (based on merged PR #2)  
 **Toolchain:** Zig 0.17.1  
-**CI:** Pending for current P0.3 implementation head. Do not merge until Zig 0.17.1 build, unit tests and process-kill workflow pass.
+**Latest verified CI:** PASS — Zig 0.17.1 build, unit tests and Linux process-kill/reopen integration test on code commit 8aede2b6b0bbd4e540d0ec9a54245d74271125c8. Documentation-only sync pending.
 **Purpose:** authoritative handoff log. Update this file in every implementation batch.
 
 ## Product principles
@@ -82,7 +82,7 @@
 - [ ] Deterministic process termination at every WAL write/sync/commit/checkpoint boundary.
 - [ ] General multi-operation transaction API with bounded batch limits.
 - [ ] Cross-process lock contention test.
-- [ ] Full CI on final branch head after P0.3 changes.
+- [x] Full CI on implementation commit 8aede2b6b0bbd4e540d0ec9a54245d74271125c8 (build, unit tests, process-kill integration).
 
 ## Next implementation order
 1. Wait for CI on the final PR head; fix every build/test regression.
