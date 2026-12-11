@@ -223,10 +223,14 @@ fn run() !void {
     }
 
     const command = args[1];
-    const root = if (args.len > 2 and (std.mem.eql(u8, command, "init") or std.mem.eql(u8, command, "list") or std.mem.eql(u8, command, "verify")))
-        args[2]
-    else if (args.len > 3)
-        args[args.len - 1]
+    const root = if (std.mem.eql(u8, command, "init") or std.mem.eql(u8, command, "list") or std.mem.eql(u8, command, "verify"))
+        (if (args.len > 2) args[2] else ".kokob")
+    else if (std.mem.eql(u8, command, "put"))
+        (if (args.len > 4) args[4] else ".kokob")
+    else if (std.mem.eql(u8, command, "snapshot") or std.mem.eql(u8, command, "restore"))
+        (if (args.len > 3) args[3] else ".kokob")
+    else if (std.mem.eql(u8, command, "get"))
+        (if (args.len > 4) args[4] else ".kokob")
     else
         ".kokob";
 
