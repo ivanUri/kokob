@@ -123,11 +123,7 @@ pub fn get(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u
     return try std.Io.Dir.cwd().readFileAlloc(io, p, allocator, .limited(max_object_bytes));
 }
 
-pub fn verify(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u8) !void {
-    const path = try objectPath(allocator, root, digest);
-    defer allocator.free(path);
-    const file = try std.Io.Dir.cwd().openFile(io, path, .{});
-    defer file.close(io);
+pub fn verifyFile(io: std.Io, file: std.Io.File, digest: []const u8) !void {
     const size = (try file.stat(io)).size;
     if (size > max_object_bytes) return error.ObjectTooLarge;
     var buffer: [64 * 1024]u8 = undefined;
@@ -143,4 +139,12 @@ pub fn verify(allocator: Allocator, io: std.Io, root: []const u8, digest: []cons
     hasher.final(&raw);
     const actual = std.fmt.bytesToHex(raw, .lower);
     if (!std.mem.eql(u8, &actual, digest)) return error.IntegrityCheckFailed;
+}
+
+pub fn verify(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u8) !void {
+    const path = try objectPath(allocator, root, digest);
+    defer allocator.free(path);
+    const file = try std.Io.Dir.cwd().openFile(io, path, .{ .allow_directory = false, .follow_symlinks = false });
+    defer file.close(io);
+    try verifyFile(io, file, digest);
 }
