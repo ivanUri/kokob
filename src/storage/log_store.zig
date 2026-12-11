@@ -96,7 +96,11 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                     break;
                 }
                 const bytes = maybe.?;
-                var scan = segment.scanBytesFrom(self.allocator, bytes, true, self.next_sequence, self.previous_digest) catch return error.CorruptSegment;
+                var scan = segment.scanBytesFrom(self.allocator, bytes, true, self.next_sequence, self.previous_digest) catch {
+                    self.allocator.free(bytes);
+                    return error.CorruptSegment;
+                };
+                defer scan.deinit(self.allocator);
                 // A transaction is never allowed to cross a segment boundary. If the
                 // process died before Commit, remove the entire transaction, not just
                 // a torn final frame, before accepting new appends.
@@ -120,9 +124,11 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                     self.allocator.free(scan.bytes);
                     self.allocator.free(scan.records);
                     const repaired = try self.backend.readAll(path) orelse return error.CorruptSegment;
-                    scan = try segment.scanBytesFrom(self.allocator, repaired, false, self.next_sequence, self.previous_digest);
+                    scan = segment.scanBytesFrom(self.allocator, repaired, false, self.next_sequence, self.previous_digest) catch |err| {
+                        self.allocator.free(repaired);
+                        return err;
+                    };
                 }
-                defer scan.deinit(self.allocator);
                 if (scan.valid_length != scan.bytes.len) {
                     try self.backend.truncate(path, scan.valid_length);
                     try self.backend.sync(path);
@@ -168,7 +174,10 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 }
                 found_any = true;
                 const bytes = maybe.?;
-                const scan = try segment.scanBytesFrom(self.allocator, bytes, false, self.next_sequence, self.previous_digest);
+                const scan = segment.scanBytesFrom(self.allocator, bytes, false, self.next_sequence, self.previous_digest) catch |err| {
+                    self.allocator.free(bytes);
+                    return err;
+                };
                 defer scan.deinit(self.allocator);
                 var transaction_open = false;
                 for (scan.records) |record| {
@@ -215,7 +224,10 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 const path = try self.segmentPath(number);
                 defer self.allocator.free(path);
                 const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
-                const scan = try segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous);
+                const scan = segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous) catch |err| {
+                    self.allocator.free(bytes);
+                    return err;
+                };
                 defer scan.deinit(self.allocator);
                 const part = try recovery.recover(self.allocator, &scan, context, apply);
                 total.committed_transactions += part.committed_transactions;
@@ -252,7 +264,10 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 const path = try self.segmentPath(number);
                 defer self.allocator.free(path);
                 const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
-                const scan = try segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous);
+                const scan = segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous) catch |err| {
+                    self.allocator.free(bytes);
+                    return err;
+                };
                 defer scan.deinit(self.allocator);
                 var first_suffix: usize = 0;
                 while (first_suffix < scan.records.len and scan.records[first_suffix].header.sequence <= self.checkpoint_sequence) : (first_suffix += 1) {}
@@ -332,7 +347,10 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                     const path = try self.segmentPath(number);
                     defer self.allocator.free(path);
                     const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
-                    const scan = try segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous);
+                    const scan = segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous) catch |err| {
+                        self.allocator.free(bytes);
+                        return err;
+                    };
                     defer scan.deinit(self.allocator);
                     for (scan.records) |record| {
                         if (record.header.sequence > cp.last_sequence) break;
