@@ -112,3 +112,11 @@
 - Serialized metadata capped at 60 MiB; actual heap overhead is higher.
 - Full catalog clone and checkpoint serialization remain O(n); no performance claim until benchmarked.
 - Code commits a3fc68a, f290430, 6304549. Build and tests UNVERIFIED; P0 exit gate remains open.
+
+## WAL-derived snapshot registry
+- Snapshot names and contents are derived exclusively from committed WAL operations; legacy standalone snapshot files are no longer consulted by Engine. Pre-WAL standalone snapshots require explicit migration (not implemented).
+- Registry is staged before commit and published without allocation or filesystem I/O after commit. Same-name replacement preserves existing WAL semantics.
+- Registry serialized payload budget is 60 MiB; snapshots are full copies for now.
+- Checkpoint recovery reconstructs registry from full WAL and applies catalog suffix separately; extra scan cost is intentional until checkpoint format includes registry.
+- Verification checks current and snapshot references. Orphan inventory remains pending.
+- Regression test covers checkpoint reopen, read-only access and restore. CI UNVERIFIED.
