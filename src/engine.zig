@@ -1,5 +1,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const build_options = @import("build_options");
 
 const layout = @import("storage/layout.zig");
 const Catalog = @import("storage/catalog.zig").Catalog;
@@ -10,7 +11,10 @@ const key = @import("core/key.zig");
 const backend_mod = @import("storage/backend.zig");
 const log_mod = @import("storage/log_store.zig");
 const checkpoint_image = @import("storage/checkpoint_image.zig");
-const Log = log_mod.LogStore(backend_mod.FileSystem, log_mod.segment_limit);
+// Production stores retain the 64 MiB segment limit. The Linux crash-hook
+// binary uses a small limit to exercise real segment rotation deterministically.
+const engine_segment_limit: usize = if (build_options.crash_hooks) 4096 else log_mod.segment_limit;
+const Log = log_mod.LogStore(backend_mod.FileSystem, engine_segment_limit);
 
 const state_operation: u8 = 1;
 const snapshot_operation: u8 = 2;
@@ -270,6 +274,7 @@ pub const Engine = struct {
         defer self.allocator.free(image_path);
         self.log.backend.atomicWrite(image_path, image) catch |err| {
             std.debug.print("kokob: catalog checkpoint image deferred: {s}\n", .{@errorName(err)});
+            return;
         };
         @import("storage/crash_hook.zig").hit("image-published");
     }
@@ -424,15 +429,90 @@ pub const Engine = struct {
         return checked;
     }
 
+    pub const IntegrityDiagnosticKind = enum { missing_object, corrupt_object, stale_temporary, unexpected_entry };
+
+    pub const IntegrityDiagnostic = struct {
+        kind: IntegrityDiagnosticKind = .unexpected_entry,
+        path: [256]u8 = [_]u8{0} ** 256,
+        path_len: u16 = 0,
+    };
+
+    pub const max_integrity_diagnostics: usize = 128;
     pub const IntegrityReport = struct {
         current_references: usize = 0,
         unique_reachable: usize = 0,
         physical_objects: usize = 0,
         orphan_objects: usize = 0,
         stale_temporary: usize = 0,
+        missing_objects: usize = 0,
         corrupt_objects: usize = 0,
         unexpected_entries: usize = 0,
+        diagnostic_count: usize = 0,
+        diagnostics_truncated: bool = false,
+        diagnostics: [max_integrity_diagnostics]IntegrityDiagnostic = [_]IntegrityDiagnostic{.{}} ** max_integrity_diagnostics,
     };
+
+    fn addIntegrityDiagnostic(report: *IntegrityReport, kind: IntegrityDiagnosticKind, path: []const u8) void {
+        if (report.diagnostic_count >= report.diagnostics.len) {
+            report.diagnostics_truncated = true;
+            return;
+        }
+        const diagnostic = &report.diagnostics[report.diagnostic_count];
+        diagnostic.kind = kind;
+        const length = @min(path.len, diagnostic.path.len);
+        @memcpy(diagnostic.path[0..length], path[0..length]);
+        diagnostic.path_len = @intCast(length);
+        report.diagnostic_count += 1;
+    }
+
+    fn isAtomicTemporaryName(name: []const u8) bool {
+        if (std.mem.endsWith(u8, name, ".atomic-tmp") or std.mem.indexOf(u8, name, ".atomic-tmp-") != null) return true;
+        // Zig File.Atomic fallback uses a same-directory temporary basename
+        // made from a random u64 rendered as 16 lowercase hexadecimal digits.
+        return name.len == 16 and isHex(name);
+    }
+
+    fn isKnownStateEntry(name: []const u8) bool {
+        return std.mem.eql(u8, name, "writer.lock") or
+            std.mem.eql(u8, name, "checkpoint-0.bin") or
+            std.mem.eql(u8, name, "checkpoint-1.bin") or
+            std.mem.eql(u8, name, "catalog-0.bin") or
+            std.mem.eql(u8, name, "catalog-1.bin");
+    }
+
+    fn scanStateDirectory(self: *Engine, report: *IntegrityReport) !void {
+        const path = try self.allocator.print("{s}/state", .{self.root});
+        defer self.allocator.free(path);
+        var dir = try std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true });
+        defer dir.close(self.io);
+        var it = dir.iterate();
+        while (try it.next(self.io)) |entry| {
+            const diagnostic_path = try self.allocator.print("state/{s}", .{entry.name});
+            defer self.allocator.free(diagnostic_path);
+            if (entry.kind == .file and isAtomicTemporaryName(entry.name)) {
+                report.stale_temporary += 1;
+                addIntegrityDiagnostic(report, .stale_temporary, diagnostic_path);
+            } else if (entry.kind != .file or !isKnownStateEntry(entry.name)) {
+                report.unexpected_entries += 1;
+                addIntegrityDiagnostic(report, .unexpected_entry, diagnostic_path);
+            }
+        }
+    }
+
+    fn scanSegmentsDirectory(self: *Engine, report: *IntegrityReport) !void {
+        const path = try self.allocator.print("{s}/segments", .{self.root});
+        defer self.allocator.free(path);
+        var dir = try std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true });
+        defer dir.close(self.io);
+        var it = dir.iterate();
+        while (try it.next(self.io)) |entry| {
+            if (entry.kind == .file and std.mem.startsWith(u8, entry.name, "segment-") and std.mem.endsWith(u8, entry.name, ".log")) continue;
+            const diagnostic_path = try self.allocator.print("segments/{s}", .{entry.name});
+            defer self.allocator.free(diagnostic_path);
+            report.unexpected_entries += 1;
+            addIntegrityDiagnostic(report, .unexpected_entry, diagnostic_path);
+        }
+    }
 
     fn markCatalog(self: *Engine, reachable: *std.StringHashMap(void), catalog: *const Catalog) !void {
         var it = catalog.entries.valueIterator();
@@ -453,7 +533,13 @@ pub const Engine = struct {
     }
 
     pub fn verifyInventory(self: *Engine) !IntegrityReport {
-        var report: IntegrityReport = .{ .current_references = try self.verify() };
+        if (self.log.poisoned) return error.WriterPoisoned;
+        // WAL and independent replay remain authoritative. Missing/corrupt
+        // objects are diagnostics and must not abort the rest of the inventory.
+        try self.log.verifyIntegrity();
+        try self.verifyReplayEquivalence();
+
+        var report: IntegrityReport = .{ .current_references = self.catalog.entries.count() };
         var reachable = std.StringHashMap(void).init(self.allocator);
         defer {
             var keys = reachable.keyIterator();
@@ -468,6 +554,27 @@ pub const Engine = struct {
             try self.markCatalog(&reachable, &catalog);
         }
         report.unique_reachable = reachable.count();
+
+        // Check all current and snapshot roots first, including missing blobs
+        // that have no physical directory entry to enumerate.
+        var roots = reachable.keyIterator();
+        while (roots.next()) |digest| {
+            objects.verify(self.allocator, self.io, self.root, digest.*) catch |err| switch (err) {
+                error.FileNotFound => {
+                    report.missing_objects += 1;
+                    addIntegrityDiagnostic(&report, .missing_object, digest.*);
+                },
+                error.IntegrityCheckFailed, error.ObjectTooLarge => {
+                    report.corrupt_objects += 1;
+                    addIntegrityDiagnostic(&report, .corrupt_object, digest.*);
+                },
+                else => return err,
+            };
+        }
+
+        try self.scanStateDirectory(&report);
+        try self.scanSegmentsDirectory(&report);
+
         const path = try self.allocator.print("{s}/objects", .{self.root});
         defer self.allocator.free(path);
         var dir = try std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true });
@@ -475,27 +582,42 @@ pub const Engine = struct {
         var shards = dir.iterate();
         while (try shards.next(self.io)) |shard| {
             if (shard.kind != .directory or shard.name.len != 2 or !isHex(shard.name)) {
+                const diagnostic_path = try self.allocator.print("objects/{s}", .{shard.name});
+                defer self.allocator.free(diagnostic_path);
                 report.unexpected_entries += 1;
+                addIntegrityDiagnostic(&report, .unexpected_entry, diagnostic_path);
                 continue;
             }
             var sub = try dir.openDir(self.io, shard.name, .{ .iterate = true });
             defer sub.close(self.io);
             var files = sub.iterate();
             while (try files.next(self.io)) |entry| {
-                if (entry.kind == .file and std.mem.endsWith(u8, entry.name, ".atomic-tmp")) {
+                const diagnostic_path = try self.allocator.print("objects/{s}/{s}", .{ shard.name, entry.name });
+                defer self.allocator.free(diagnostic_path);
+                if (entry.kind == .file and isAtomicTemporaryName(entry.name)) {
                     report.stale_temporary += 1;
+                    addIntegrityDiagnostic(&report, .stale_temporary, diagnostic_path);
                     continue;
                 }
                 if (entry.kind != .file or entry.name.len != 64 or !isHex(entry.name) or !std.mem.eql(u8, entry.name[0..2], shard.name)) {
                     report.unexpected_entries += 1;
+                    addIntegrityDiagnostic(&report, .unexpected_entry, diagnostic_path);
                     continue;
                 }
+                report.physical_objects += 1;
+                if (reachable.contains(entry.name)) continue;
+                report.orphan_objects += 1;
                 objects.verify(self.allocator, self.io, self.root, entry.name) catch |err| switch (err) {
-                    error.IntegrityCheckFailed, error.ObjectTooLarge => { report.corrupt_objects += 1; },
+                    error.FileNotFound => {
+                        report.missing_objects += 1;
+                        addIntegrityDiagnostic(&report, .missing_object, diagnostic_path);
+                    },
+                    error.IntegrityCheckFailed, error.ObjectTooLarge => {
+                        report.corrupt_objects += 1;
+                        addIntegrityDiagnostic(&report, .corrupt_object, diagnostic_path);
+                    },
                     else => return err,
                 };
-                report.physical_objects += 1;
-                if (!reachable.contains(entry.name)) report.orphan_objects += 1;
             }
         }
         return report;
@@ -725,6 +847,65 @@ test "inventory distinguishes snapshot reachability from orphan objects" {
     try std.testing.expectEqual(@as(usize, 1), report.unique_reachable);
     try std.testing.expectEqual(@as(usize, 2), report.physical_objects);
     try std.testing.expectEqual(@as(usize, 1), report.orphan_objects);
+}
+
+test "inventory reports missing and corrupt referenced objects" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/inventory-diagnostics", .{tmp.sub_path});
+    defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root);
+    defer engine.deinit();
+
+    const missing = try objects.put(a, std.testing.io, root, "missing-content");
+    const corrupt = try objects.put(a, std.testing.io, root, "corrupt-content");
+    try engine.transact(&.{
+        .{ .put_reference = .{ .key = "missing", .digest = missing } },
+        .{ .put_reference = .{ .key = "corrupt", .digest = corrupt } },
+    });
+
+    const missing_path = try objects.objectPath(a, root, &missing);
+    defer a.free(missing_path);
+    try std.Io.Dir.cwd().deleteFile(std.testing.io, missing_path);
+
+    const corrupt_path = try objects.objectPath(a, root, &corrupt);
+    defer a.free(corrupt_path);
+    const corrupt_file = try std.Io.Dir.cwd().openFile(std.testing.io, corrupt_path, .{ .mode = .read_write });
+    defer corrupt_file.close(std.testing.io);
+    try corrupt_file.writePositionalAll(std.testing.io, "X", 0);
+    try corrupt_file.sync(std.testing.io);
+
+    const report = try engine.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 2), report.current_references);
+    try std.testing.expectEqual(@as(usize, 2), report.unique_reachable);
+    try std.testing.expectEqual(@as(usize, 1), report.missing_objects);
+    try std.testing.expectEqual(@as(usize, 1), report.corrupt_objects);
+    try std.testing.expectEqual(@as(usize, 2), report.diagnostic_count);
+    try std.testing.expectEqual(IntegrityDiagnosticKind.missing_object, report.diagnostics[0].kind);
+    try std.testing.expectEqual(IntegrityDiagnosticKind.corrupt_object, report.diagnostics[1].kind);
+}
+
+test "inventory recognizes Zig atomic temporary basenames" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/inventory-temporary", .{tmp.sub_path});
+    defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root);
+    defer engine.deinit();
+
+    const shard = try std.fmt.allocPrint(a, "{s}/objects/ab", .{root});
+    defer a.free(shard);
+    try std.Io.Dir.cwd().createDirPath(std.testing.io, shard);
+    const temporary = try std.fmt.allocPrint(a, "{s}/0123456789abcdef", .{shard});
+    defer a.free(temporary);
+    const file = try std.Io.Dir.cwd().createFile(std.testing.io, temporary, .{});
+    file.close(std.testing.io);
+
+    const report = try engine.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 1), report.stale_temporary);
+    try std.testing.expectEqual(@as(usize, 0), report.unexpected_entries);
 }
 
 test "verifier detects catalog divergence from authoritative WAL" {
