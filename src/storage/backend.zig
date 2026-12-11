@@ -9,13 +9,35 @@ pub const FileSystem = struct {
     lock_file: ?std.Io.File = null,
 
     pub fn acquireLock(self: *FileSystem, root: []const u8) !void {
+        return self.acquireLockMode(root, .exclusive, false);
+    }
+    pub fn acquireReadLock(self: *FileSystem, root: []const u8) !void {
+        return self.acquireLockMode(root, .shared, false);
+    }
+    pub fn tryAcquireLock(self: *FileSystem, root: []const u8) !void {
+        return self.acquireLockMode(root, .exclusive, true);
+    }
+    fn acquireLockMode(self: *FileSystem, root: []const u8, mode: std.Io.File.Lock, nonblocking: bool) !void {
         const path = try self.allocator.print("{s}/state/writer.lock", .{root});
         defer self.allocator.free(path);
-        self.lock_file = std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive }) catch |err| switch (err) {
-            error.FileNotFound => try std.Io.Dir.cwd().createFile(self.io, path, .{ .read = true, .lock = .exclusive }),
+        self.lock_file = std.Io.Dir.cwd().openFile(self.io, path, .{
+            .mode = .read_write,
+            .lock = mode,
+            .lock_nonblocking = nonblocking,
+        }) catch |err| switch (err) {
+            error.FileNotFound => blk: {
+                if (mode == .shared) return error.StoreNotInitialized;
+                break :blk try std.Io.Dir.cwd().createFile(self.io, path, .{
+                    .read = true,
+                    .lock = mode,
+                    .lock_nonblocking = nonblocking,
+                });
+            },
             else => return err,
         };
-        durability.syncParentDirectory(self.allocator, path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+        if (mode == .exclusive) {
+            durability.syncParentDirectory(self.allocator, path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+        }
     }
     pub fn releaseLock(self: *FileSystem) void {
         if (self.lock_file) |file| file.close(self.io);
@@ -116,6 +138,8 @@ pub const MemoryFault = struct {
         return entry.value_ptr;
     }
     pub fn acquireLock(_: *MemoryFault, _: []const u8) !void {}
+    pub fn acquireReadLock(_: *MemoryFault, _: []const u8) !void {}
+    pub fn tryAcquireLock(_: *MemoryFault, _: []const u8) !void {}
     pub fn releaseLock(_: *MemoryFault) void {}
     pub fn readAll(self: *MemoryFault, path: []const u8) !?[]u8 {
         const entry = self.files.get(path) orelse return null;
@@ -229,4 +253,35 @@ test "atomic backend publication survives simulated crash" {
     const bytes = (try backend.readAll("state/catalog.bin")).?;
     defer a.free(bytes);
     try std.testing.expectEqualStrings("complete-image", bytes);
+}
+
+
+test "store lock allows multiple readers and excludes a writer" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/store", .{tmp.sub_path});
+    defer a.free(root);
+    const state = try a.print("{s}/state", .{root});
+    defer a.free(state);
+    try std.Io.Dir.cwd().createDirPath(std.testing.io, state);
+    const lock_path = try a.print("{s}/writer.lock", .{state});
+    defer a.free(lock_path);
+    const initial = try std.Io.Dir.cwd().createFile(std.testing.io, lock_path, .{ .read = true });
+    initial.close(std.testing.io);
+
+    var reader_a = FileSystem{ .allocator = a, .io = std.testing.io };
+    defer reader_a.releaseLock();
+    try reader_a.acquireReadLock(root);
+    var reader_b = FileSystem{ .allocator = a, .io = std.testing.io };
+    defer reader_b.releaseLock();
+    try reader_b.acquireReadLock(root);
+
+    var writer = FileSystem{ .allocator = a, .io = std.testing.io };
+    defer writer.releaseLock();
+    try std.testing.expectError(error.WouldBlock, writer.tryAcquireLock(root));
+
+    reader_a.releaseLock();
+    reader_b.releaseLock();
+    try writer.tryAcquireLock(root);
 }
