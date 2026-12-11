@@ -139,6 +139,7 @@ pub fn scanBytesFrom(allocator: std.mem.Allocator, bytes: []u8, allow_torn_tail:
     return .{
         .bytes = bytes, .records = try records.toOwnedSlice(allocator), .sealed = sealed,
         .first_sequence = first, .last_sequence = last, .record_count = count, .last_digest = last_digest,
+        .next_sequence = expected, .valid_length = offset,
     };
 }
 
