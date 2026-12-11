@@ -118,16 +118,22 @@ pub const Engine = struct {
             std.debug.print("kokob: checkpoint deferred: {s}\n", .{@errorName(err)});
             return;
         };
-        const image = try checkpoint_image.encode(self.allocator, .{
+        const image = checkpoint_image.encode(self.allocator, .{
             .generation = self.log.generation,
             .last_sequence = self.log.checkpoint_sequence,
             .committed_transactions = self.log.committed_transactions,
             .committed_operations = self.log.committed_operations,
             .log_digest = self.log.checkpoint_digest,
             .state = self.state,
-        });
+        }) catch |err| {
+            std.debug.print("kokob: catalog checkpoint image deferred: {s}\n", .{@errorName(err)});
+            return;
+        };
         defer self.allocator.free(image);
-        const image_path = try self.allocator.print("{s}/state/catalog-{d}.bin", .{ self.root, self.log.generation % 2 });
+        const image_path = self.allocator.print("{s}/state/catalog-{d}.bin", .{ self.root, self.log.generation % 2 }) catch |err| {
+            std.debug.print("kokob: catalog checkpoint path deferred: {s}\n", .{@errorName(err)});
+            return;
+        };
         defer self.allocator.free(image_path);
         self.log.backend.atomicWrite(image_path, image) catch |err| {
             std.debug.print("kokob: catalog checkpoint image deferred: {s}\n", .{@errorName(err)});
