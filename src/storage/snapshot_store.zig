@@ -18,7 +18,10 @@ pub fn read(allocator: Allocator, root: []const u8, name: []const u8) ![]u8 {
     if (!key.isSafeName(name)) return error.InvalidSnapshotName;
     const relative = try std.fmt.allocPrint(allocator, "snapshots/{s}.manifest", .{name});
     defer allocator.free(relative);
-    return manifest.read(allocator, root, relative);
+    const p = try layout.path(allocator, root, relative);
+    defer allocator.free(p);
+    // A missing snapshot must be an error, never an empty manifest.
+    return cwd.readFileAlloc(allocator, p, manifest.max_manifest_bytes);
 }
 
 pub fn restore(allocator: Allocator, root: []const u8, name: []const u8) !void {
