@@ -9,6 +9,7 @@ const objects = @import("storage/object_store.zig");
 const SnapshotRegistry = @import("storage/snapshot_registry.zig").Registry;
 const key = @import("core/key.zig");
 const backend_mod = @import("storage/backend.zig");
+const durability = @import("storage/durability.zig");
 const log_mod = @import("storage/log_store.zig");
 const checkpoint_image = @import("storage/checkpoint_image.zig");
 // Production stores retain the 64 MiB segment limit. The Linux crash-hook
@@ -461,6 +462,7 @@ pub const Engine = struct {
         incomplete_transactions: u64 = 0,
         unexpected_entries: usize = 0,
         checkpoint_image_fallback: bool = false,
+        directory_sync_supported: bool = true,
         diagnostic_count: usize = 0,
         diagnostics_truncated: bool = false,
         diagnostics: [max_integrity_diagnostics]IntegrityDiagnostic = undefined,
@@ -560,6 +562,7 @@ pub const Engine = struct {
             .recovery_required = self.log.needs_recovery,
             .incomplete_transactions = self.log.incomplete_transactions,
             .checkpoint_image_fallback = self.checkpoint_image_fallback,
+            .directory_sync_supported = durability.directorySyncSupported(),
         };
         if ((self.log.invalid_checkpoint_slot_mask & 1) != 0) addIntegrityDiagnostic(&report, .invalid_checkpoint_slot, "state/checkpoint-0.bin");
         if ((self.log.invalid_checkpoint_slot_mask & 2) != 0) addIntegrityDiagnostic(&report, .invalid_checkpoint_slot, "state/checkpoint-1.bin");
@@ -1165,4 +1168,17 @@ test "verifier detects catalog divergence from authoritative WAL" {
     try engine.transact(&.{.{ .put_reference = .{ .key = "a", .digest = digest } }});
     try engine.catalog.put("unexpected", &digest);
     try std.testing.expectError(error.CatalogReplayMismatch, engine.verify());
+}
+
+
+test "integrity report exposes platform directory namespace durability" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/directory-sync-capability", .{tmp.sub_path});
+    defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root);
+    defer engine.deinit();
+    const report = try engine.verifyInventory();
+    try std.testing.expectEqual(durability.directorySyncSupported(), report.directory_sync_supported);
 }
