@@ -16,13 +16,14 @@ set +e
 timeout --signal=KILL --kill-after=1s 0.10s "$bin" put interrupted "$tmp/large.bin" "$store"
 kill_status=$?
 set -e
-# 0 means the operation won the race; 124/137 means timeout killed it.
-if [[ "$kill_status" -ne 0 && "$kill_status" -ne 124 && "$kill_status" -ne 137 ]]; then
+# A normal exit is not evidence of crash recovery.
+if [[ "$kill_status" -ne 124 && "$kill_status" -ne 137 ]]; then
   echo "unexpected child exit: $kill_status" >&2
   exit 1
 fi
 
 # Reopen after process death, validate WAL and every committed object.
+"$bin" init "$store"
 "$bin" verify "$store"
 "$bin" get stable "$tmp/stable.out" "$store"
 cmp "$tmp/stable.txt" "$tmp/stable.out"
