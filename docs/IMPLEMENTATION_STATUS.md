@@ -151,3 +151,11 @@
 - e1ee41d08cbf57d4c2385e163aeaa1ffcf9c7665: replay into independent catalog and snapshot registry, compare canonical encodings, regression test for catalog divergence.
 - Legacy stores without committed WAL are excluded from equivalence check. Full replay adds bounded metadata allocations and scan cost.
 - CI runs through 48862533460 had no conclusion at inspection. New test unverified; no local build. Remaining: deterministic persistence-boundary process kills, backend namespace fault model, stale temporary classification, exact-head CI and platform durability evidence. P0 remains open.
+
+## P0 final hardening batch (implementation, not certification)
+- 3c1caa4: MemoryFault rename/truncate failures and explicit durable directory-entry loss; regression test.
+- 7a26cdd / 58a71e9: opt-in Linux crash hooks, disabled by default.
+- a59c1f4 / ceef324 / 79ef12d: actual blob, WAL, catalog and checkpoint persistence markers.
+- 8334574 / 8544af9: 12-boundary SIGSTOP/SIGKILL recovery matrix and Linux CI integration.
+- b64173b / 6629310: inventory diagnostics for .atomic-tmp, corrupt physical blobs and unexpected entries; CLI nonzero on corruption.
+- Remaining: verify exact-head CI/build; rotation and checkpoint internal boundaries, multi-operation crash cases, real atomic temp naming, referenced corruption diagnostics, historical reachability and complete namespace fault model. Windows directory sync unsupported. No power-loss guarantee from process kill. P0 exit gate remains OPEN, P1 gated.
