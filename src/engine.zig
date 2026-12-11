@@ -168,7 +168,8 @@ pub const Engine = struct {
         }
 
         var staged_state = try self.allocator.dupe(u8, self.state);
-        errdefer self.allocator.free(staged_state);
+        var staged_state_owned = true;
+        errdefer if (staged_state_owned) self.allocator.free(staged_state);
         for (operations) |payload| {
             const next = try applyCatalogMutation(self.allocator, staged_state, payload);
             self.allocator.free(staged_state);
@@ -183,6 +184,7 @@ pub const Engine = struct {
 
         self.allocator.free(self.state);
         self.state = staged_state;
+        staged_state_owned = false;
         errdefer self.log.poisoned = true;
         for (operations) |payload| {
             if (payload.len != 0 and payload[0] == snapshot_operation) try self.applyRecoveredOperation(id, payload);
@@ -396,4 +398,36 @@ test "multiple read-only engines share a stable committed view" {
     try std.testing.expectEqualStrings("reader-visible-commit", actual);
     try std.testing.expectError(error.ReadOnly, reader_a.putFile("blocked", input));
     try std.testing.expectError(error.ReadOnly, reader_b.snapshot("blocked"));
+}
+
+
+test "engine transact publishes a multi-mutation batch as one catalog generation" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/batch-engine", .{tmp.sub_path});
+    defer a.free(root);
+    {
+        var engine = try Engine.open(a, std.testing.io, root);
+        try engine.transact(&.{.{ .replace_state = "first" }});
+        const before = engine.log.committed_transactions;
+        try std.testing.expectError(error.InvalidKey, engine.transact(&.{
+            .{ .replace_state = "must-not-publish" },
+            .{ .put_reference = .{ .key = "../invalid", .digest = @splat('0') } },
+        }));
+        try std.testing.expectEqual(before, engine.log.committed_transactions);
+        try std.testing.expectEqualStrings("first", engine.state);
+
+        try engine.transact(&.{
+            .{ .replace_state = "intermediate" },
+            .{ .replace_state = "final-state" },
+        });
+        try std.testing.expectEqualStrings("final-state", engine.state);
+        try std.testing.expectEqual(before + 1, engine.log.committed_transactions);
+        try std.testing.expectEqual(@as(u64, 3), engine.log.committed_operations);
+        engine.deinit();
+    }
+    var reopened = try Engine.openReadOnly(a, std.testing.io, root);
+    defer reopened.deinit();
+    try std.testing.expectEqualStrings("final-state", reopened.state);
 }
