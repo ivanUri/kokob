@@ -58,7 +58,7 @@ pub const FileSystem = struct {
         defer self.allocator.free(path);
         const directory_stat = try std.Io.Dir.cwd().statFile(self.io, path, .{ .follow_symlinks = false });
         if (directory_stat.kind != .directory) return error.InvalidSegmentDirectory;
-        var dir = try std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true });
+        var dir = try std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true, .follow_symlinks = false });
         defer dir.close(self.io);
         var it = dir.iterate();
         var count: u64 = 0;
@@ -1027,4 +1027,23 @@ test "seeded operation faults hit reproducible trace positions and kinds" {
 
     for (seen_kinds) |seen| try std.testing.expect(seen);
     for (seen_outcomes) |seen| try std.testing.expect(seen);
+}
+
+
+test "segment enumeration rejects a symlink directory" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/symlink-segments", .{tmp.sub_path});
+    defer a.free(root);
+    const real_dir = try std.fmt.allocPrint(a, "{s}/real-segments", .{root});
+    defer a.free(real_dir);
+    const link_path = try std.fmt.allocPrint(a, "{s}/segments", .{root});
+    defer a.free(link_path);
+    try std.Io.Dir.cwd().createDirPath(std.testing.io, real_dir);
+    try std.Io.Dir.cwd().symLink(std.testing.io, real_dir, link_path, .{});
+
+    var fs = FileSystem{ .allocator = a, .io = std.testing.io };
+    try std.testing.expectError(error.InvalidSegmentDirectory, fs.segmentCount(root));
 }
