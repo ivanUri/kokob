@@ -1241,7 +1241,7 @@ test "oversized aggregate mutation input is rejected before payload copies or WA
     const shared = try a.alloc(u8, 1024 * 1024);
     defer a.free(shared);
     @memset(shared, 0);
-    const mutations: [64]Engine.Mutation = @splat(.{ .replace_state = shared });
+    const mutations: [64]Mutation = @splat(.{ .replace_state = shared });
     const before = engine.log.committed_transactions;
     try std.testing.expectError(error.TransactionTooLarge, engine.transact(&mutations));
     try std.testing.expectEqual(before, engine.log.committed_transactions);
