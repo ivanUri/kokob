@@ -7,6 +7,10 @@ const builtin = @import("builtin");
 /// than silently claiming power-loss durability.
 pub const SyncError = error{ OutOfMemory, DirectoryOpenFailed, DirectorySyncFailed, DirectorySyncUnsupported };
 
+pub fn directorySyncSupported() bool {
+    return builtin.os.tag == .linux or builtin.os.tag == .macos or builtin.os.tag == .freebsd;
+}
+
 pub fn syncDirectory(allocator: std.mem.Allocator, path: []const u8) SyncError!void {
     if (builtin.os.tag == .linux or builtin.os.tag == .macos or builtin.os.tag == .freebsd) {
         const zpath = try allocator.allocSentinel(u8, path.len, 0);
