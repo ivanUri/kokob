@@ -43,6 +43,13 @@ pub const FileSystem = struct {
         try file.setLength(self.io, length);
         try file.sync(self.io);
     }
+    pub fn atomicWrite(self: *FileSystem, path: []const u8, bytes: []const u8) !void {
+        var atomic = try std.Io.Dir.cwd().createFileAtomic(self.io, path, .{ .replace = true });
+        defer atomic.deinit(self.io);
+        try atomic.file.writePositionalAll(self.io, bytes, 0);
+        try atomic.file.sync(self.io);
+        try atomic.replace(self.io);
+    }
     pub fn sync(self: *FileSystem, path: []const u8) !void {
         const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive });
         defer file.close(self.io);
@@ -124,6 +131,30 @@ pub const MemoryFault = struct {
         if (n > target.items.len) return error.InvalidTruncate;
         target.shrinkRetainingCapacity(n);
         try self.sync(path);
+    }
+    pub fn atomicWrite(self: *MemoryFault, path: []const u8, bytes: []const u8) !void {
+        const temp = try self.allocator.print("{s}.atomic-tmp", .{path});
+        defer self.allocator.free(temp);
+        try self.create(temp);
+        try self.writeAt(temp, 0, bytes);
+        try self.sync(temp);
+        const replacement = try self.allocator.dupe(u8, bytes);
+        if (self.files.fetchRemove(path)) |old| {
+            self.allocator.free(old.key);
+            old.value.deinit(self.allocator);
+        }
+        var list: std.ArrayList(u8) = .empty;
+        try list.appendSlice(self.allocator, replacement);
+        self.allocator.free(replacement);
+        try self.files.put(try self.allocator.dupe(u8, path), list);
+        const durable_copy = try self.allocator.dupe(u8, bytes);
+        if (self.durable.fetchRemove(path)) |old| {
+            self.allocator.free(old.key);
+            self.allocator.free(old.value);
+        }
+        try self.durable.put(try self.allocator.dupe(u8, path), durable_copy);
+        if (self.files.fetchRemove(temp)) |old| { self.allocator.free(old.key); old.value.deinit(self.allocator); }
+        if (self.durable.fetchRemove(temp)) |old| { self.allocator.free(old.key); self.allocator.free(old.value); }
     }
     pub fn sync(self: *MemoryFault, path: []const u8) !void {
         if (self.fail_sync) return error.InjectedSyncFailure;
