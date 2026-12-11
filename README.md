@@ -376,3 +376,7 @@ Correctness, portability and data safety take precedence over optimization.
 ## License
 
 MIT. See LICENSE.
+
+## Development continuation
+
+See [Implementation Handoff](docs/IMPLEMENTATION_HANDOFF.md) for the ordered P0 exit gate, P1–P4 implementation tasks, known limitations and session continuation protocol. P0 is not certified complete; latest merged architecture changes require CI verification.
