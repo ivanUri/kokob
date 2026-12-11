@@ -5,7 +5,20 @@ const std = @import("std");
 pub const FileSystem = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
+    lock_file: ?std.Io.File = null,
 
+    pub fn acquireLock(self: *FileSystem, root: []const u8) !void {
+        const path = try self.allocator.print("{s}/state/writer.lock", .{root});
+        defer self.allocator.free(path);
+        self.lock_file = std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive }) catch |err| switch (err) {
+            error.FileNotFound => try std.Io.Dir.cwd().createFile(self.io, path, .{ .read = true, .lock = .exclusive }),
+            else => return err,
+        };
+    }
+    pub fn releaseLock(self: *FileSystem) void {
+        if (self.lock_file) |file| file.close(self.io);
+        self.lock_file = null;
+    }
     pub fn readAll(self: *FileSystem, path: []const u8) !?[]u8 {
         return std.Io.Dir.cwd().readFileAlloc(self.io, path, self.allocator, .limited(64 * 1024 * 1024)) catch |err| switch (err) {
             error.FileNotFound => null,
@@ -76,6 +89,8 @@ pub const MemoryFault = struct {
         }
         return entry.value_ptr;
     }
+    pub fn acquireLock(_: *MemoryFault, _: []const u8) !void {}
+    pub fn releaseLock(_: *MemoryFault) void {}
     pub fn readAll(self: *MemoryFault, path: []const u8) !?[]u8 {
         const entry = self.files.get(path) orelse return null;
         return try self.allocator.dupe(u8, entry.items);
