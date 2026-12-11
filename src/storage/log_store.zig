@@ -204,6 +204,31 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             return total;
         }
 
+        /// Re-scan every segment, validate the global hash chain and validate
+        /// every transaction digest without mutating the Engine catalog.
+        pub fn verifyIntegrity(self: *Self) !void {
+            const recovery = @import("recovery.zig");
+            const Noop = struct {
+                pub fn apply(_: *@This(), _: [16]u8, _: []const u8) !void {}
+            };
+            var number: u64 = 1;
+            var sequence: u64 = 1;
+            var previous = segment.zero_digest;
+            while (number <= self.segment_number) : (number += 1) {
+                const path = try self.segmentPath(number);
+                defer self.allocator.free(path);
+                const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
+                const scan = try segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous);
+                defer scan.deinit(self.allocator);
+                if (number < self.segment_number and !scan.sealed) return error.UnsealedNonFinalSegment;
+                var context: Noop = .{};
+                const summary = try recovery.recover(self.allocator, &scan, &context, Noop.apply);
+                if (summary.ignored_incomplete_transactions != 0) return error.IncompleteTransaction;
+                sequence = scan.next_sequence;
+                previous = scan.last_digest;
+            }
+        }
+
         fn validateCheckpoint(self: *Self) !void {
             const checkpoint_mod = @import("checkpoint.zig");
             var candidate: ?checkpoint_mod.Checkpoint = null;
