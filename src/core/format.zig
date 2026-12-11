@@ -183,7 +183,7 @@ test "reject corrupt frames and invalid chain links" {
     corrupt[header_size] ^= 0xff;
     try std.testing.expectError(error.ChecksumMismatch, decodeFrame(corrupt, 1, zero));
 
-    var wrong_link: [digest_size]u8 = @splat(1);
+    const wrong_link: [digest_size]u8 = @splat(1);
     try std.testing.expectError(error.HashChainMismatch, decodeFrame(encoded, 1, wrong_link));
     try std.testing.expectError(error.SequenceMismatch, decodeFrame(encoded, 2, zero));
 }
