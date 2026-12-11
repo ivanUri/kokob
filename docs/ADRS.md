@@ -277,3 +277,13 @@ Build a controllable storage backend for tests and run the actual record, transa
 - MemoryFault can inject directory-sync failure through the same backend interface used by LogStore.
 - If directory sync fails, publication fails and the writer fails closed where the WAL may have advanced.
 - Windows currently reports directory sync unsupported. File sync alone is not described as full namespace power-loss durability; the library exposes capability and CLI emits a warning.
+
+## ADR-027 — Validate all catalog reference ingress before commit
+
+**Status:** Implemented, CI unverified.
+
+- Replacement catalogs and snapshot payloads must contain safe unique logical keys and existing digest-verified blobs before WAL append.
+- Bound staged catalog size independently of transaction payload size.
+- CommitOutcomeUnknown requires reopen before retry; CommittedRecoveryRequired means durable commit succeeded but derived publication failed.
+- Enumerated canonical segment inventory is authoritative; only the final segment may be repaired.
+- Preserve the current serialized manifest format until a separately tested hash catalog migration is ready.
