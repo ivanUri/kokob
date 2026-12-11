@@ -128,3 +128,9 @@ Next action: Batch A1 — fetch main, inspect latest CI, run build/tests and fix
 
 ## P1 started by explicit user exception
 P0 exit gate remains OPEN; user will run tests later. P1.1 partial: 81b9dc8 bounded 64 KiB transfer, two-pass file hashing/copy with source change detection, atomic verified export, existing SHA256 format and crash hooks preserved. Engine file APIs routed through transfer. No build/test verification. 1 GiB cap retained; seekable sources only, general streaming writer/cancellation and tests pending. Next: streaming regression tests, fixed-size chunker then CDC research. Do not mark P0 or P1 PASS.
+
+## P1 content primitives follow-up
+- 443650d: incremental fixed-size and Gear CDC chunker, bounded min/avg/max, deterministic tests. Gear v1 is not FastCDC; benchmark and normalized FastCDC evaluation pending.
+- a30194a: KOBM v1 ordered chunk manifest codec, SHA256 logical digest, per-chunk digest/length, CRC32, bounded entries and size, corruption test.
+- Registered tests in main. No build or CI verification performed. These primitives are not yet connected to Engine persistence; existing loose blob format unchanged.
+- Next: durable chunk store and manifest publication, reconstruction and verifier integration; then pack format/index, compression, metrics and benchmarks. P1 remains incomplete; P0 exit gate open by user exception.
