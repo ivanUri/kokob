@@ -107,6 +107,7 @@ pub const MemoryFault = struct {
         const n: usize = @intCast(length);
         if (n > target.items.len) return error.InvalidTruncate;
         target.shrinkRetainingCapacity(n);
+        try self.sync(path);
     }
     pub fn sync(self: *MemoryFault, path: []const u8) !void {
         if (self.fail_sync) return error.InjectedSyncFailure;
