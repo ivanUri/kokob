@@ -8,7 +8,10 @@ pub const max_object_bytes = 1024 * 1024 * 1024;
 
 pub fn objectPath(allocator: Allocator, root: []const u8, digest: []const u8) ![]u8 {
     if (digest.len != 64) return error.InvalidDigest;
-    for (digest) |c| if (!std.ascii.isHex(c)) return error.InvalidDigest;
+    for (digest) |c| {
+        const valid = (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f');
+        if (!valid) return error.InvalidDigest;
+    }
     const relative = try std.fmt.allocPrint(allocator, "objects/{s}/{s}", .{ digest[0..2], digest });
     defer allocator.free(relative);
     return layout.path(allocator, root, relative);
