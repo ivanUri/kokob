@@ -224,12 +224,15 @@ pub const Engine = struct {
         const id = self.transactionIdForOperations(operations);
         try self.log.beginReservedBatch(id, operations.len, total_bytes);
         errdefer self.log.abort();
+        @import("storage/crash_hook.zig").hit("wal-begin");
         for (operations) |payload| try self.log.operation(payload);
+        @import("storage/crash_hook.zig").hit("wal-operations");
         self.log.commit() catch {
             self.log.poisoned = true;
             return error.CommitOutcomeUnknown;
         };
 
+        @import("storage/crash_hook.zig").hit("wal-committed");
         self.catalog.deinit();
         self.catalog = staged_state;
         staged_state_owned = false;
@@ -237,10 +240,12 @@ pub const Engine = struct {
         self.registry = staged_registry;
         registry_owned = false;
 
+        @import("storage/crash_hook.zig").hit("catalog-published");
         self.log.checkpoint() catch |err| {
             std.debug.print("kokob: checkpoint deferred: {s}\n", .{@errorName(err)});
             return;
         };
+        @import("storage/crash_hook.zig").hit("checkpoint-published");
         const serialized = self.catalog.encode() catch return;
         defer self.allocator.free(serialized);
         const registry_bytes = self.registry.encode() catch return;
@@ -266,6 +271,7 @@ pub const Engine = struct {
         self.log.backend.atomicWrite(image_path, image) catch |err| {
             std.debug.print("kokob: catalog checkpoint image deferred: {s}\n", .{@errorName(err)});
         };
+        @import("storage/crash_hook.zig").hit("image-published");
     }
 
     pub fn transact(self: *Engine, mutations: []const Mutation) !void {
