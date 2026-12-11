@@ -1,9 +1,9 @@
 # KokoB Implementation Status
 
-**Last updated:** 2026-12-11  
+**Last updated:** 2026-12-12  
 **Branch:** feature/p0-recovery-hardening (based on merged PR #2)  
 **Toolchain:** Zig 0.17.1  
-**Baseline verified CI:** PASS — main commit 8dc6ab9e04207ff77f17ecd42a7859ff5d20b7df. Recovery hardening branch CI pending.
+**CI:** Pending for current P0.3 implementation head. Do not merge until Zig 0.17.1 build, unit tests and process-kill workflow pass.
 **Purpose:** authoritative handoff log. Update this file in every implementation batch.
 
 ## Product principles
@@ -32,16 +32,22 @@
 - [x] Filesystem backend implements the contract with Zig std.Io.
 - [x] In-memory fault backend implements the same contract and is used by LogStore tests.
 - [x] Actual LogStore tests exercise short writes, write failure, sync failure, crash and reopen.
+- [x] Seeded deterministic write-failure matrix reproduces 64 transaction interruption points.
+- [x] CI process-kill test terminates a real CLI process during a large object put, reopens the store and verifies committed data.
 - [x] Filesystem backend holds a store-wide exclusive writer lock for the Engine lifetime.
-- [ ] Platform-specific directory metadata sync and crash guarantees remain to be verified.
+- [x] Atomic file publication for checkpoint, catalog image, snapshots and immutable blobs.
+- [x] POSIX parent-directory fsync after file/directory entry publication on Linux, macOS and FreeBSD.
+- [ ] Windows directory metadata flush is not implemented; directory-sync errors are explicitly treated as unsupported there.
 
 ### Checkpoint and recovery integration
 - [x] Engine writes alternating, versioned, CRC-protected checkpoint slots after durable commits.
 - [x] Startup selects the highest valid checkpoint and verifies its sequence, record digest, committed transaction count and operation count against the WAL.
 - [x] Invalid/stale checkpoint is ignored; full WAL replay remains authoritative.
 - [x] Recovery replays committed records across all segments.
-- [ ] Checkpoint does not yet contain a materialized catalog image, so it validates a prefix but does not skip replay. Full replay is deliberately retained for correctness.
-- [ ] Checkpoint + committed suffix fast recovery remains future work.
+- [x] Versioned CRC-protected catalog checkpoint image stores committed catalog state and WAL anchor.
+- [x] Startup validates image generation, sequence, transaction/operation counts and digest against the WAL checkpoint.
+- [x] Valid image restores catalog state and applies only the committed WAL suffix; prefix frames are still scanned to validate global sequence/hash chain.
+- [x] Missing, corrupt or stale image falls back to full WAL replay.
 
 ### Engine integration
 - [x] \`putFile\` stores and syncs immutable blob content before WAL commit.
@@ -70,12 +76,13 @@
 - [x] Global sequence and hash chain across multiple segments.
 - [x] Corrupt complete records fail recovery.
 - [x] Fault injection runs through the same LogStore implementation used by filesystem backend.
-- [ ] Checkpoint materialized-state fast recovery plus suffix replay.
-- [ ] Directory metadata durability verified on Windows, macOS and Linux.
-- [ ] Real process termination at each write/sync/commit/checkpoint boundary.
+- [x] Checkpoint materialized-state image plus committed suffix replay.
+- [ ] Directory metadata durability verified on Windows; POSIX directory fsync is implemented but still awaits CI.
+- [x] Real process termination during object ingestion and reopen verification in Linux CI.
+- [ ] Deterministic process termination at every WAL write/sync/commit/checkpoint boundary.
 - [ ] General multi-operation transaction API with bounded batch limits.
 - [ ] Cross-process lock contention test.
-- [ ] Full CI on final branch head after latest backend-lock and fault tests.
+- [ ] Full CI on final branch head after P0.3 changes.
 
 ## Next implementation order
 1. Wait for CI on the final PR head; fix every build/test regression.
@@ -108,3 +115,23 @@
 - Fail closed on Engine catalog publication error after durable commit; reopen required.
 - Added exhaustive transaction byte-cut fault test (289 cut positions); CI verification pending.
 - Still pending: directory sync, checkpoint catalog image and suffix replay, process-kill tests, seeded mixed fault schedules, full integrity verification.
+
+
+## P0.3 implementation batch — 2026-12-12
+
+### Implemented in code; CI pending
+- [x] POSIX directory fsync primitive using libc open + fsync + close; parent directory entries are synced after store directory creation, writer-lock creation, segment creation, immutable object publication and atomic file replacement.
+- [x] Atomic publication via Zig std.Io.Dir.createFileAtomic for checkpoint slots, catalog checkpoint images, snapshot manifests and immutable content objects.
+- [x] Versioned KOCI catalog image with bounded length, generation, WAL sequence, transaction/operation counts, SHA-256 anchor and CRC32.
+- [x] Engine loads the catalog image only when every anchor field matches the independently validated WAL checkpoint. Otherwise it falls back to full replay.
+- [x] Incremental recovery applies only transactions after the checkpoint anchor. It still scans all segment bytes to validate sequence/hash-chain integrity; this optimizes catalog replay, not total disk I/O.
+- [x] Seeded deterministic fault injection and a 64-seed transaction write-failure matrix.
+- [x] Process-kill integration script: kills a real CLI process during a large object ingest, reopens the store, verifies the stable committed object and checks any possibly committed interrupted object.
+- [x] Full integrity verification now scans all segment hash chains, validates transaction commit digests, and verifies every object referenced by the catalog.
+
+### Explicit platform and test limitations
+- Directory fsync is implemented for Linux, macOS and FreeBSD. Windows directory metadata flush is not implemented in this batch; the code treats DirectorySyncUnsupported as a platform limitation rather than failing all writes. Therefore do not claim Windows power-loss durability.
+- Process-kill CI currently covers Linux and object-ingest interruption. It does not yet kill at every WAL sync, commit, checkpoint rename and directory-fsync boundary.
+- The seeded matrix currently injects deterministic write cutoffs. Seeded bit-flip, truncate, reorder and sync-failure schedules remain additional coverage.
+- Incremental recovery still reads and validates the WAL prefix to establish the chain anchor. A future segment catalog/index may reduce prefix I/O without weakening verification.
+- Current CI status is pending. No P0.3 completion claim or merge until the final head passes.
