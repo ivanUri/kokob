@@ -12,7 +12,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
         backend: Backend,
         root: []const u8,
         segment_number: u64 = 0,
-        offset: u64 = 0,
+        offset: usize = 0,
         next_sequence: u64 = 1,
         previous_digest: [format.digest_size]u8 = segment.zero_digest,
         active_transaction: bool = false,
@@ -83,7 +83,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                     }
                 }
                 if (pending_begin) |begin_offset| {
-                    try self.backend.truncate(path, begin_offset);
+                    try self.backend.truncate(path, @intCast(begin_offset));
                     self.allocator.free(scan.bytes);
                     self.allocator.free(scan.records);
                     const repaired = try self.backend.readAll(path) orelse return error.CorruptSegment;
@@ -194,7 +194,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             @memcpy(payload[28..60], &self.previous_digest);
             const encoded = try format.encodeFrame(self.allocator, .segment_footer, 0, self.next_sequence, self.previous_digest, &payload);
             defer self.allocator.free(encoded);
-            self.backend.writeAt(self.current_path, self.offset, encoded) catch |err| {
+            self.backend.writeAt(self.current_path, @intCast(self.offset), encoded) catch |err| {
                 self.poisoned = true;
                 return err;
             };
