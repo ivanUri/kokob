@@ -219,6 +219,7 @@ pub const Engine = struct {
 
     pub fn verify(self: *Engine) !usize {
         if (self.log.poisoned) return error.WriterPoisoned;
+        try self.log.verifyIntegrity();
         var checked: usize = 0;
         var lines = std.mem.splitScalar(u8, self.state, '\n');
         while (lines.next()) |line| {
