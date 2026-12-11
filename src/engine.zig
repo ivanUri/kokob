@@ -22,10 +22,24 @@ pub const Engine = struct {
     root: []const u8,
     log: Log,
     state: []u8,
+    read_only: bool = false,
 
     pub fn open(allocator: Allocator, io: std.Io, root: []const u8) !Engine {
-        try layout.ensure(allocator, io, root);
-        var log = try Log.init(allocator, .{ .allocator = allocator, .io = io }, root);
+        return openMode(allocator, io, root, false);
+    }
+
+    /// Opens a stable read-only view. Multiple readers may coexist; a writer
+    /// cannot acquire the store lock until every reader closes.
+    pub fn openReadOnly(allocator: Allocator, io: std.Io, root: []const u8) !Engine {
+        return openMode(allocator, io, root, true);
+    }
+
+    fn openMode(allocator: Allocator, io: std.Io, root: []const u8, read_only: bool) !Engine {
+        if (!read_only) try layout.ensure(allocator, io, root);
+        var log = if (read_only)
+            try Log.initReadOnly(allocator, .{ .allocator = allocator, .io = io }, root)
+        else
+            try Log.init(allocator, .{ .allocator = allocator, .io = io }, root);
         errdefer log.deinit();
         var self = Engine{
             .allocator = allocator,
@@ -33,6 +47,7 @@ pub const Engine = struct {
             .root = try allocator.dupe(u8, root),
             .log = log,
             .state = try allocator.dupe(u8, ""),
+            .read_only = read_only,
         };
         errdefer {
             allocator.free(self.root);
@@ -72,11 +87,17 @@ pub const Engine = struct {
             const legacy = try manifest.read(allocator, io, root, "state/working.manifest");
             defer allocator.free(legacy);
             if (legacy.len != 0) {
-                const payload = try allocator.alloc(u8, legacy.len + 1);
-                defer allocator.free(payload);
-                payload[0] = state_operation;
-                @memcpy(payload[1..], legacy);
-                try self.commitOperation(payload);
+                if (read_only) {
+                    const restored = try allocator.dupe(u8, legacy);
+                    allocator.free(self.state);
+                    self.state = restored;
+                } else {
+                    const payload = try allocator.alloc(u8, legacy.len + 1);
+                    defer allocator.free(payload);
+                    payload[0] = state_operation;
+                    @memcpy(payload[1..], legacy);
+                    try self.commitOperation(payload);
+                }
             }
         }
         return self;
@@ -102,6 +123,7 @@ pub const Engine = struct {
     }
 
     fn commitOperation(self: *Engine, payload: []const u8) !void {
+        if (self.read_only) return error.ReadOnly;
         if (self.log.poisoned) return error.WriterPoisoned;
         if (payload.len > max_state_bytes + 258) return error.StateTooLarge;
         const id = self.transactionId(payload);
@@ -175,6 +197,7 @@ pub const Engine = struct {
     }
 
     pub fn putFile(self: *Engine, logical_key: []const u8, input_path: []const u8) !void {
+        if (self.read_only) return error.ReadOnly;
         if (!key.isSafeName(logical_key)) return error.InvalidKey;
         const data = try std.Io.Dir.cwd().readFileAlloc(self.io, input_path, self.allocator, .limited(objects.max_object_bytes));
         defer self.allocator.free(data);
@@ -198,6 +221,7 @@ pub const Engine = struct {
     }
 
     pub fn snapshot(self: *Engine, name: []const u8) !void {
+        if (self.read_only) return error.ReadOnly;
         if (!key.isSafeName(name) or name.len > 255) return error.InvalidSnapshotName;
         const payload = try self.allocator.alloc(u8, 3 + name.len + self.state.len);
         defer self.allocator.free(payload);
@@ -209,6 +233,7 @@ pub const Engine = struct {
     }
 
     pub fn restore(self: *Engine, name: []const u8) !void {
+        if (self.read_only) return error.ReadOnly;
         const data = try snapshots.read(self.allocator, self.io, self.root, name);
         defer self.allocator.free(data);
         const payload = try self.allocator.alloc(u8, data.len + 1);
@@ -271,4 +296,35 @@ test "engine put is visible only after commit and survives close reopen" {
         try std.testing.expect(reopened.checkpointValid());
         reopened.deinit();
     }
+}
+
+
+test "multiple read-only engines share a stable committed view" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/readonly-store", .{tmp.sub_path});
+    defer a.free(root);
+    const input = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/readonly-input", .{tmp.sub_path});
+    defer a.free(input);
+    const output = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/readonly-output", .{tmp.sub_path});
+    defer a.free(output);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = input, .data = "reader-visible-commit" });
+    {
+        var writer = try Engine.open(a, std.testing.io, root);
+        try writer.putFile("visible", input);
+        writer.deinit();
+    }
+    var reader_a = try Engine.openReadOnly(a, std.testing.io, root);
+    defer reader_a.deinit();
+    var reader_b = try Engine.openReadOnly(a, std.testing.io, root);
+    defer reader_b.deinit();
+    try std.testing.expect(reader_a.read_only);
+    try std.testing.expect(reader_b.read_only);
+    try reader_a.getFile("visible", output);
+    const actual = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, output, a, .limited(1024));
+    defer a.free(actual);
+    try std.testing.expectEqualStrings("reader-visible-commit", actual);
+    try std.testing.expectError(error.ReadOnly, reader_a.putFile("blocked", input));
+    try std.testing.expectError(error.ReadOnly, reader_b.snapshot("blocked"));
 }
