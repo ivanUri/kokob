@@ -213,7 +213,7 @@ pub const MemoryFault = struct {
     pub fn flipDurableByte(self: *MemoryFault, path: []const u8, offset: usize, mask: u8) !void {
         const durable_bytes = self.durable.getPtr(path) orelse return error.FileNotFound;
         if (offset >= durable_bytes.len) return error.OffsetOutOfBounds;
-        durable_bytes[offset] ^= mask;
+        durable_bytes.*[offset] ^= mask;
         const live = self.files.getPtr(path) orelse return error.FileNotFound;
         if (offset >= live.items.len) return error.OffsetOutOfBounds;
         live.items[offset] ^= mask;
@@ -221,10 +221,10 @@ pub const MemoryFault = struct {
     pub fn swapDurableRanges(self: *MemoryFault, path: []const u8, first: usize, second: usize, length: usize) !void {
         const durable_bytes = self.durable.getPtr(path) orelse return error.FileNotFound;
         if (first > durable_bytes.len or second > durable_bytes.len or length > durable_bytes.len - first or length > durable_bytes.len - second) return error.OffsetOutOfBounds;
-        for (0..length) |i| std.mem.swap(u8, &durable_bytes[first + i], &durable_bytes[second + i]);
+        for (0..length) |i| std.mem.swap(u8, &durable_bytes.*[first + i], &durable_bytes.*[second + i]);
         const live = self.files.getPtr(path) orelse return error.FileNotFound;
         if (live.items.len != durable_bytes.len) return error.DurableLengthMismatch;
-        @memcpy(live.items, durable_bytes);
+        @memcpy(live.items, durable_bytes.*);
     }
 
     /// Simulates power loss by restoring every file from its last successful sync.
