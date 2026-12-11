@@ -65,6 +65,7 @@ pub const MemoryFault = struct {
     max_write_size: usize = std.math.maxInt(usize),
     fail_sync: bool = false,
     written: usize = 0,
+    fault_seed: u64 = 0,
     durable: std.StringHashMap([]u8),
 
     pub fn init(allocator: std.mem.Allocator) MemoryFault {
@@ -73,6 +74,20 @@ pub const MemoryFault = struct {
             .files = std.StringHashMap(std.ArrayList(u8)).init(allocator),
             .durable = std.StringHashMap([]u8).init(allocator),
         };
+    }
+    /// Select a deterministic byte offset from a reproducible seed.
+    pub fn setSeededWriteFailure(self: *MemoryFault, seed: u64, max_offset: usize) void {
+        var z = seed +% 0x9e3779b97f4a7c15;
+        z = (z ^ (z >> 30)) *% 0xbf58476d1ce4e5b9;
+        z = (z ^ (z >> 27)) *% 0x94d049bb133111eb;
+        z ^= z >> 31;
+        self.fault_seed = seed;
+        self.fail_after_bytes = self.written + (if (max_offset == 0) 0 else @as(usize, @intCast(z % max_offset)));
+    }
+    pub fn clearFaults(self: *MemoryFault) void {
+        self.fail_after_bytes = null;
+        self.fail_sync = false;
+        self.max_write_size = std.math.maxInt(usize);
     }
     pub fn deinit(self: *MemoryFault) void {
         var it = self.files.iterator();
@@ -185,3 +200,28 @@ pub const MemoryFault = struct {
         self.written = 0;
     }
 };
+
+
+test "seeded write faults are reproducible" {
+    const a = std.testing.allocator;
+    var first = MemoryFault.init(a);
+    defer first.deinit();
+    var second = MemoryFault.init(a);
+    defer second.deinit();
+    first.setSeededWriteFailure(0x12345678, 1000);
+    second.setSeededWriteFailure(0x12345678, 1000);
+    try std.testing.expectEqual(first.fail_after_bytes.?, second.fail_after_bytes.?);
+    first.clearFaults();
+    try std.testing.expect(first.fail_after_bytes == null);
+}
+
+test "atomic backend publication survives simulated crash" {
+    const a = std.testing.allocator;
+    var backend = MemoryFault.init(a);
+    defer backend.deinit();
+    try backend.atomicWrite("state/catalog.bin", "complete-image");
+    try backend.crash();
+    const bytes = (try backend.readAll("state/catalog.bin")).?;
+    defer a.free(bytes);
+    try std.testing.expectEqualStrings("complete-image", bytes);
+}
