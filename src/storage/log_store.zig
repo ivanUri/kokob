@@ -336,6 +336,7 @@ test "multi-segment log commits replay after reopen and crash" {
     const a = std.testing.allocator;
     var backend = backend_mod.MemoryFault.init(a);
     defer backend.deinit();
+    backend.max_write_size = 3;
     const TestLog = LogStore(*backend_mod.MemoryFault, 768);
     {
         var log = try TestLog.init(a, &backend, "test-store");
@@ -422,4 +423,18 @@ test "recovery truncates a complete but uncommitted transaction before new write
         try std.testing.expectEqual(@as(usize, 1), ctx.count);
         reopened.deinit();
     }
+}
+
+
+test "write failure injected beneath LogStore poisons writer" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
+    var log = try TestLog.init(a, &backend, "write-fault-store");
+    defer log.deinit();
+    backend.fail_after_bytes = 10;
+    try std.testing.expectError(error.InjectedWriteFailure, log.beginReserved(@splat(4), "failure".len));
+    try std.testing.expect(log.poisoned);
 }
