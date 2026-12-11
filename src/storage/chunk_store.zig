@@ -15,6 +15,7 @@ pub const Store = struct {
     next_id: u64 = 1,
     poisoned: bool = false,
     active_batch: bool = false,
+    read_only: bool = false,
     physical_bytes: u64 = 0,
 
     fn path(self: *const Store, id: u64) ![]u8 {
@@ -30,7 +31,7 @@ pub const Store = struct {
     }
 
     fn openMode(a: std.mem.Allocator, io: std.Io, root: []const u8, read_only: bool) !Store {
-        var self: Store = .{ .allocator = a, .io = io, .root = root, .index = Index.init(a) };
+        var self: Store = .{ .allocator = a, .io = io, .root = root, .index = Index.init(a), .read_only = read_only };
         errdefer self.index.deinit();
         const folder = try std.fmt.allocPrint(a, "{s}/packs", .{root});
         defer a.free(folder);
@@ -131,7 +132,7 @@ pub const Store = struct {
             if (store.next_id > Index.max_entries) return error.IndexLimit;
             const path = try store.path(store.next_id);
             defer store.allocator.free(path);
-            try store.index.entries.ensureUnusedCapacity(self.pending.entries.count());
+            try store.index.entries.ensureUnusedCapacity(@intCast(self.pending.entries.count()));
             const footer = pack.seal(self.bytes.items);
             var atomic = try std.Io.Dir.cwd().createFileAtomic(store.io, path, .{ .replace = false });
             defer atomic.deinit(store.io);
@@ -159,6 +160,7 @@ pub const Store = struct {
     };
 
     pub fn beginBatch(self: *Store, policy: ?compression.Policy) !Batch {
+        if (self.read_only) return error.ReadOnly;
         if (self.poisoned) return error.WriterPoisoned;
         if (self.active_batch) return error.WriterBusy;
         self.active_batch = true;

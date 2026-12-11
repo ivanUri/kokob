@@ -162,10 +162,14 @@ pub const Store = struct {
         crash.hit("content_manifest_directory_synced");
     }
 
-    fn readManifest(self: *Store, digest: [32]u8) !manifest_mod.Manifest {
+    pub fn readManifest(self: *Store, digest: [32]u8) !manifest_mod.Manifest {
         const path = try self.manifestPath(digest);
         defer self.allocator.free(path);
-        const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .allow_directory = false, .follow_symlinks = false });
+        const folder = try self.allocator.print("{s}/manifests", .{self.root});
+        defer self.allocator.free(folder);
+        var dir = try std.Io.Dir.cwd().openDir(self.io, folder, .{ .follow_symlinks = false });
+        defer dir.close(self.io);
+        const file = try dir.openFile(self.io, std.fs.path.basename(path), .{ .allow_directory = false, .follow_symlinks = false });
         defer file.close(self.io);
         const size = (try file.stat(self.io)).size;
         if (size > manifest_mod.header_size + manifest_mod.entry_size * manifest_mod.max_entries + 4) return error.ManifestLimit;
@@ -210,10 +214,41 @@ pub const Store = struct {
         return output;
     }
 
+    pub fn verifyManifest(self: *Store, manifest: manifest_mod.Manifest) !void {
+        try self.reconstruct(manifest, .discard);
+    }
+
     pub fn verify(self: *Store, digest: [32]u8) !void {
         const manifest = try self.readManifest(digest);
         defer self.allocator.free(manifest.entries);
         try self.reconstruct(manifest, .discard);
+    }
+
+    /// Partial reads verify every touched chunk and the manifest framing, not
+    /// the full logical blob digest. Use verify() for full-blob authentication.
+    pub fn readRange(self: *Store, digest: [32]u8, start: u64, len: usize) ![]u8 {
+        const manifest = try self.readManifest(digest);
+        defer self.allocator.free(manifest.entries);
+        if (start > manifest.size or len > manifest.size - start) return error.InvalidRange;
+        const out = try self.allocator.alloc(u8, len);
+        errdefer self.allocator.free(out);
+        const end = start + len;
+        var offset: u64 = 0;
+        for (manifest.entries) |entry| {
+            const next = offset + entry.length;
+            if (offset >= end) break;
+            if (next > start) {
+                const bytes = try self.chunks.get(entry.digest);
+                defer self.allocator.free(bytes);
+                if (bytes.len != entry.length) return error.InvalidManifest;
+                const from = @max(start, offset);
+                const to = @min(end, next);
+                const n: usize = @intCast(to - from);
+                @memcpy(out[@as(usize, @intCast(from - start))..][0..n], bytes[@as(usize, @intCast(from - offset))..][0..n]);
+            }
+            offset = next;
+        }
+        return out;
     }
 
     /// Output is published only after complete reconstruction and digest verification.
@@ -246,6 +281,10 @@ test "chunked content roundtrip and cross-blob chunk deduplication" {
     const restored = try store.get(one);
     defer a.free(restored);
     try std.testing.expectEqualStrings("abcdefgh", restored);
+    const range = try store.readRange(one, 3, 3);
+    defer a.free(range);
+    try std.testing.expectEqualStrings("def", range);
+    try std.testing.expectError(error.InvalidRange, store.readRange(one, 7, 2));
     const restored_two = try store.get(two);
     defer a.free(restored_two);
     try std.testing.expectEqualStrings("abcdWXYZ", restored_two);

@@ -6,6 +6,9 @@ const layout = @import("storage/layout.zig");
 const Catalog = @import("storage/catalog.zig").Catalog;
 const manifest = @import("storage/manifest.zig");
 const objects = @import("storage/object_store.zig");
+const ContentStore = @import("storage/content_store.zig").Store;
+const chunker = @import("storage/chunker.zig");
+const compression = @import("storage/compression.zig");
 const SnapshotRegistry = @import("storage/snapshot_registry.zig").Registry;
 const key = @import("core/key.zig");
 const backend_mod = @import("storage/backend.zig");
@@ -36,6 +39,7 @@ pub const Engine = struct {
     catalog: Catalog,
     registry: SnapshotRegistry,
     read_only: bool = false,
+    content: ?ContentStore = null,
     checkpoint_image_fallback: bool = false,
 
     pub fn open(allocator: Allocator, io: std.Io, root: []const u8) !Engine {
@@ -146,6 +150,7 @@ pub const Engine = struct {
     }
 
     pub fn deinit(self: *Engine) void {
+        if (self.content) |*content| content.deinit();
         self.log.deinit();
         self.registry.deinit();
         self.catalog.deinit();
@@ -197,13 +202,39 @@ pub const Engine = struct {
         }
     }
 
+    fn contentStore(self: *Engine, writable: bool) !*ContentStore {
+        if (writable and self.read_only) return error.ReadOnly;
+        if (self.content) |*content| {
+            if (!writable or !content.chunks.read_only) return content;
+            content.deinit();
+            self.content = null;
+        }
+        self.content = if (writable)
+            try ContentStore.open(self.allocator, self.io, self.root)
+        else
+            try ContentStore.openReadOnly(self.allocator, self.io, self.root);
+        return &self.content.?;
+    }
+
+    fn verifyBlob(self: *Engine, digest: []const u8) !void {
+        objects.verify(self.allocator, self.io, self.root, digest) catch |err| switch (err) {
+            error.FileNotFound => {
+                var binary: [32]u8 = undefined;
+                _ = try std.fmt.hexToBytes(&binary, digest);
+                const content = try self.contentStore(false);
+                try content.verify(binary);
+            },
+            else => return err,
+        };
+    }
+
     // Validate externally supplied catalog images before writing any WAL bytes.
     fn validateReferences(self: *Engine, state: []const u8) !void {
         if (state.len > max_state_bytes) return error.StateTooLarge;
         var parsed = try Catalog.decode(self.allocator, state);
         defer parsed.deinit();
         var it = parsed.entries.valueIterator();
-        while (it.next()) |digest| try objects.verify(self.allocator, self.io, self.root, digest);
+        while (it.next()) |digest| try self.verifyBlob(digest);
     }
 
     fn commitOperations(self: *Engine, operations: []const []const u8) !void {
@@ -336,7 +367,7 @@ pub const Engine = struct {
                 },
                 .put_reference => |put| blk: {
                     if (!key.isSafeName(put.key) or put.key.len > 180) return error.InvalidKey;
-                    try objects.verify(self.allocator, self.io, self.root, &put.digest);
+                    try self.verifyBlob(&put.digest);
                     const payload = try self.allocator.alloc(u8, 3 + put.key.len + 64);
                     payload[0] = put_operation;
                     std.mem.writeInt(u16, payload[1..3], @intCast(put.key.len), .little);
@@ -389,10 +420,38 @@ pub const Engine = struct {
         std.debug.print("stored {s} ({d} bytes, sha256:{s})\n", .{ logical_key, result.size, &result.digest });
     }
 
+    /// Opt-in packed representation. WAL and catalog keep the same logical
+    /// SHA-256 identity; chunks and manifest are published before the WAL.
+    pub fn putChunkedFile(self: *Engine, logical_key: []const u8, input_path: []const u8, config: chunker.Config, policy: ?compression.Policy) !void {
+        if (self.read_only) return error.ReadOnly;
+        if (!key.isSafeName(logical_key) or logical_key.len > 180) return error.InvalidKey;
+        if (self.log.poisoned) return error.WriterPoisoned;
+        const store = try self.contentStore(true);
+        const digest = try store.putFileWithCompression(input_path, config, policy);
+        const hex = std.fmt.bytesToHex(digest, .lower);
+        try self.transact(&.{.{ .put_reference = .{ .key = logical_key, .digest = hex } }});
+    }
+
     pub fn getFile(self: *Engine, logical_key: []const u8, output_path: []const u8) !void {
         if (self.log.poisoned) return error.WriterPoisoned;
         const digest = self.catalog.find(logical_key) orelse return error.KeyNotFound;
-        try objects.exportFile(self.allocator, self.io, self.root, &digest, output_path);
+        objects.exportFile(self.allocator, self.io, self.root, &digest, output_path) catch |err| switch (err) {
+            error.FileNotFound => {
+                // Only fall back when the loose source is absent, not when an
+                // output path or other operation failed.
+                objects.verify(self.allocator, self.io, self.root, &digest) catch |source_err| switch (source_err) {
+                    error.FileNotFound => {
+                        var binary: [32]u8 = undefined;
+                        _ = try std.fmt.hexToBytes(&binary, &digest);
+                        const store = try self.contentStore(false);
+                        return store.exportFile(binary, output_path);
+                    },
+                    else => return source_err,
+                };
+                return err;
+            },
+            else => return err,
+        };
     }
 
     pub fn snapshot(self: *Engine, name: []const u8) !void {
@@ -455,7 +514,7 @@ pub const Engine = struct {
         var checked: usize = 0;
         var it = self.catalog.entries.valueIterator();
         while (it.next()) |digest| {
-            try objects.verify(self.allocator, self.io, self.root, digest);
+            try self.verifyBlob(digest);
             checked += 1;
         }
         var snapshots_it = self.registry.entries.valueIterator();
@@ -476,6 +535,15 @@ pub const Engine = struct {
         current_references: usize = 0,
         unique_reachable: usize = 0,
         physical_objects: usize = 0,
+        packed_objects: usize = 0,
+        pack_count: u64 = 0,
+        unique_chunks: usize = 0,
+        chunk_references: u64 = 0,
+        packed_logical_bytes: u64 = 0,
+        unique_chunk_bytes: u64 = 0,
+        stored_chunk_bytes: u64 = 0,
+        pack_bytes: u64 = 0,
+        manifest_bytes: u64 = 0,
         orphan_objects: usize = 0,
         stale_temporary: usize = 0,
         invalid_checkpoint_slots: u64 = 0,
@@ -554,14 +622,14 @@ pub const Engine = struct {
         }
     }
 
-    fn markCatalog(self: *Engine, reachable: *std.StringHashMap(void), catalog: *const Catalog) !void {
+    fn markCatalog(self: *Engine, reachable: *std.StringHashMap(bool), catalog: *const Catalog) !void {
         var it = catalog.entries.valueIterator();
         while (it.next()) |digest| {
             if (reachable.contains(digest)) continue;
             if (reachable.count() >= 1024 * 1024) return error.IntegrityResourceLimit;
             const owned = try self.allocator.dupe(u8, digest);
             errdefer self.allocator.free(owned);
-            try reachable.put(owned, {});
+            try reachable.put(owned, false);
         }
     }
 
@@ -570,6 +638,104 @@ pub const Engine = struct {
     fn isHex(value: []const u8) bool {
         for (value) |c| if (!(c >= '0' and c <= '9') and !(c >= 'a' and c <= 'f')) return false;
         return true;
+    }
+
+    fn scanPackedContent(self: *Engine, report: *IntegrityReport, reachable: *std.StringHashMap(bool)) !void {
+        const manifests = try self.allocator.print("{s}/manifests", .{self.root});
+        defer self.allocator.free(manifests);
+        const packs = try self.allocator.print("{s}/packs", .{self.root});
+        defer self.allocator.free(packs);
+        var pack_dir = std.Io.Dir.cwd().openDir(self.io, packs, .{ .iterate = true, .follow_symlinks = false }) catch |err| switch (err) {
+            error.FileNotFound => {
+                // Legacy stores have neither directory.
+                var dir = std.Io.Dir.cwd().openDir(self.io, manifests, .{ .follow_symlinks = false }) catch |manifest_err| switch (manifest_err) {
+                    error.FileNotFound => return,
+                    else => return manifest_err,
+                };
+                dir.close(self.io);
+                return error.MissingPack;
+            },
+            else => return err,
+        };
+        defer pack_dir.close(self.io);
+        var pack_it = pack_dir.iterate();
+        while (try pack_it.next(self.io)) |entry| {
+            if (entry.kind == .file and std.mem.startsWith(u8, entry.name, "pack-") and std.mem.endsWith(u8, entry.name, ".bin")) continue;
+            const path = try self.allocator.print("packs/{s}", .{entry.name});
+            defer self.allocator.free(path);
+            if (entry.kind == .file and isAtomicTemporaryName(entry.name)) {
+                report.stale_temporary += 1;
+                addIntegrityDiagnostic(report, .stale_temporary, path);
+            } else {
+                report.unexpected_entries += 1;
+                addIntegrityDiagnostic(report, .unexpected_entry, path);
+            }
+        }
+        // Rebuild from disk even when the Engine has a cached index.
+        var store = try ContentStore.openReadOnly(self.allocator, self.io, self.root);
+        defer store.deinit();
+        report.pack_count = store.chunks.next_id - 1;
+        report.pack_bytes = store.chunks.physical_bytes;
+        report.unique_chunks = store.chunks.index.entries.count();
+        var locators = store.chunks.index.entries.valueIterator();
+        while (locators.next()) |loc| {
+            report.unique_chunk_bytes += loc.length;
+            report.stored_chunk_bytes += loc.stored_length;
+        }
+        var dir = std.Io.Dir.cwd().openDir(self.io, manifests, .{ .iterate = true, .follow_symlinks = false }) catch |err| switch (err) {
+            error.FileNotFound => return, // interrupted first publication, orphan packs
+            else => return err,
+        };
+        defer dir.close(self.io);
+        var it = dir.iterate();
+        while (try it.next(self.io)) |entry| {
+            const path = try self.allocator.print("manifests/{s}", .{entry.name});
+            defer self.allocator.free(path);
+            if (entry.kind == .file and isAtomicTemporaryName(entry.name)) {
+                report.stale_temporary += 1;
+                addIntegrityDiagnostic(report, .stale_temporary, path);
+                continue;
+            }
+            if (entry.kind != .file or entry.name.len != 69 or !std.mem.endsWith(u8, entry.name, ".kobm") or !isHex(entry.name[0..64])) {
+                report.unexpected_entries += 1;
+                addIntegrityDiagnostic(report, .unexpected_entry, path);
+                continue;
+            }
+            const hex = entry.name[0..64];
+            if (reachable.getPtr(hex)) |found| {
+                found.* = true;
+            } else {
+                report.orphan_objects += 1;
+            }
+            report.physical_objects += 1;
+            report.packed_objects += 1;
+            var binary: [32]u8 = undefined;
+            _ = try std.fmt.hexToBytes(&binary, hex);
+            const manifest_data = store.readManifest(binary) catch |err| {
+                if (!isContentCorruption(err)) return err;
+                report.corrupt_objects += 1;
+                addIntegrityDiagnostic(report, .corrupt_object, path);
+                continue;
+            };
+            defer self.allocator.free(manifest_data.entries);
+            report.packed_logical_bytes += manifest_data.size;
+            report.chunk_references += manifest_data.entries.len;
+            report.manifest_bytes += 60 + 36 * manifest_data.entries.len;
+            store.verifyManifest(manifest_data) catch |err| {
+                if (!isContentCorruption(err)) return err;
+                report.corrupt_objects += 1;
+                addIntegrityDiagnostic(report, .corrupt_object, path);
+            };
+        }
+    }
+
+    pub fn isContentCorruption(err: anyerror) bool {
+        return err == error.MissingPack or err == error.InvalidPackInventory or err == error.InvalidPackSeal or
+            err == error.InvalidPackHeader or err == error.TornPackRecord or err == error.CorruptChunk or
+            err == error.InvalidChunkLength or err == error.InvalidChunkLocator or err == error.InvalidCompressedFrame or
+            err == error.MissingChunk or err == error.InvalidManifest or err == error.ManifestLimit or
+            err == error.ManifestIdentityMismatch or err == error.ContentIntegrityFailed or err == error.FileNotFound or
+            err == error.SymLinkLoop or err == error.IsDir;
     }
 
     pub fn verifyInventory(self: *Engine) !IntegrityReport {
@@ -590,7 +756,7 @@ pub const Engine = struct {
         if ((self.log.invalid_checkpoint_slot_mask & 1) != 0) addIntegrityDiagnostic(&report, .invalid_checkpoint_slot, "state/checkpoint-0.bin");
         if ((self.log.invalid_checkpoint_slot_mask & 2) != 0) addIntegrityDiagnostic(&report, .invalid_checkpoint_slot, "state/checkpoint-1.bin");
 
-        var reachable = std.StringHashMap(void).init(self.allocator);
+        var reachable = std.StringHashMap(bool).init(self.allocator);
         defer {
             var keys = reachable.keyIterator();
             while (keys.next()) |k| self.allocator.free(k.*);
@@ -608,9 +774,8 @@ pub const Engine = struct {
         try self.scanStateDirectory(&report);
         try self.scanSegmentsDirectory(&report);
 
-        // Consume reachable digests as canonical regular files are verified.
-        // Memory therefore scales with reachable references (bounded by the
-        // manifest limit), not with every orphan object in the store.
+        // Mark found roots in place; memory scales with reachable references.
+        // Physical counts include both loose and packed representations.
 
         const path = try self.allocator.print("{s}/objects", .{self.root});
         defer self.allocator.free(path);
@@ -651,9 +816,8 @@ pub const Engine = struct {
                     },
                     else => return err,
                 };
-                const was_reachable = reachable.fetchRemove(entry.name);
-                if (was_reachable) |found| {
-                    self.allocator.free(found.key);
+                if (reachable.getPtr(entry.name)) |found| {
+                    found.* = true;
                 } else {
                     report.orphan_objects += 1;
                 }
@@ -672,11 +836,12 @@ pub const Engine = struct {
             }
         }
 
-        // Any reachable digest left in the set had no canonical regular file.
-        var missing = reachable.keyIterator();
-        while (missing.next()) |digest| {
+        try self.scanPackedContent(&report, &reachable);
+        var missing = reachable.iterator();
+        while (missing.next()) |entry| {
+            if (entry.value_ptr.*) continue;
             report.missing_objects += 1;
-            addIntegrityDiagnostic(&report, .missing_object, digest.*);
+            addIntegrityDiagnostic(&report, .missing_object, entry.key_ptr.*);
         }
         return report;
     }
@@ -1246,4 +1411,37 @@ test "oversized aggregate mutation input is rejected before payload copies or WA
     try std.testing.expectError(error.TransactionTooLarge, engine.transact(&mutations));
     try std.testing.expectEqual(before, engine.log.committed_transactions);
     try std.testing.expect(!engine.log.poisoned);
+}
+
+test "packed content commits through WAL and survives snapshot restore" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer a.free(root);
+    const input = try a.print("{s}/input", .{root});
+    defer a.free(input);
+    const output = try a.print("{s}/output", .{root});
+    defer a.free(output);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = input, .data = "packed content" });
+    {
+        var engine = try Engine.open(a, std.testing.io, root);
+        defer engine.deinit();
+        try engine.putChunkedFile("item", input, .{ .algorithm = .fixed_v1, .min = 2, .avg = 4, .max = 8 }, null);
+        try engine.snapshot("first");
+        try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = input, .data = "second content" });
+        try engine.putFile("item", input);
+        try engine.restore("first");
+    }
+    var reader = try Engine.openReadOnly(a, std.testing.io, root);
+    defer reader.deinit();
+    try reader.getFile("item", output);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, output, a, .limited(64));
+    defer a.free(bytes);
+    try std.testing.expectEqualStrings("packed content", bytes);
+    const report = try reader.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 1), report.packed_objects);
+    try std.testing.expectEqual(@as(usize, 0), report.missing_objects);
+    try std.testing.expectEqual(@as(usize, 0), report.corrupt_objects);
+    try std.testing.expectEqual(@as(usize, 1), report.orphan_objects);
 }

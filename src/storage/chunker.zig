@@ -81,3 +81,24 @@ test "gear boundaries deterministic and bounded" {
     total += a.finish() orelse 0;
     try std.testing.expectEqual(@as(usize, 10000), total);
 }
+
+test "gear chunker golden vector and split equivalence" {
+    const config: Config = .{ .min = 4, .avg = 8, .max = 16 };
+    const input = "the quick brown fox jumps over the lazy dog";
+    var a = try Chunker.init(config);
+    var b = try Chunker.init(config);
+    var expected: std.ArrayList(u32) = .empty;
+    defer expected.deinit(std.testing.allocator);
+    var actual: std.ArrayList(u32) = .empty;
+    defer actual.deinit(std.testing.allocator);
+    for (input) |byte| if (a.push(byte)) |n| { try expected.append(std.testing.allocator, n); };
+    if (a.finish()) |n| try expected.append(std.testing.allocator, n);
+    var offset: usize = 0;
+    while (offset < input.len) {
+        const end = @min(offset + 3, input.len);
+        for (input[offset..end]) |byte| if (b.push(byte)) |n| { try actual.append(std.testing.allocator, n); };
+        offset = end;
+    }
+    if (b.finish()) |n| try actual.append(std.testing.allocator, n);
+    try std.testing.expectEqualSlices(u32, expected.items, actual.items);
+}
