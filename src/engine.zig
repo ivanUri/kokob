@@ -180,7 +180,7 @@ test "engine put is visible only after commit and survives close reopen" {
     const a = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const root = try a.dupe(u8, try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/store", .{tmp.sub_path}));
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/store", .{tmp.sub_path});
     defer a.free(root);
     const input_path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/input.bin", .{tmp.sub_path});
     defer a.free(input_path);
