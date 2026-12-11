@@ -142,3 +142,43 @@ P0 exit gate remains OPEN; user will run tests later. P1.1 partial: 81b9dc8 boun
 - 373d26d: ContentStore composes chunker + chunk store + KOBM manifest; chunk-level dedup across blobs; reconstruct and verify whole blob SHA-256. Manifests atomically published separately.
 - 8c...: tests registered in main (see actual commit).
 - Limitations: no Engine/catalog integration; pack granularity currently one chunk per immutable pack (not packed multi-record append-only); no pack footer/sealing/compaction; index rebuilt in memory, not persisted; no streaming chunk-to-pack writer (put takes []const u8); P1.7 compression absent. No build/test/CI verification. P0 exit gate remains open. Next: fix CI/compiler issues first, then true multi-record append-only pack with footer and bounded rotation, Engine content-object API integration and streaming ingest.
+
+
+## P0 integrity and persistence-boundary execution — 2026-12-12
+
+**Execution branch:** `feature/p0-reliable-local-store-exit-gate`  
+**Base main SHA:** `b00cb6b01139bb53cdbb060edba5c8bc39feb4f5`
+
+This batch does not close P0 and does not authorize starting more P1 work.
+
+### Code changes
+- `9565da2283a5c8539d99d4c4a82f256fe8173863`: `verifyInventory` now verifies authoritative WAL/replay first, then reports missing/corrupt reachable blobs without aborting inventory. Added fixed-size bounded diagnostics and regression tests. Scans known state and segment namespaces; reports stale temporary and unexpected entries.
+- `9cc89a5550fba2f72fc9117e09d09f041e4bf7ef`: test-only failpoints inside actual filesystem atomic publication: temp write, temp file sync, rename and parent-directory sync for checkpoint slots and catalog images; segment create and directory-sync boundaries.
+- `235fc7343f644ca58fcc3d3483972d2881f4fa6e`: failpoints after segment footer write and footer sync.
+- `c2e34f1d9ad4b02040b9bd6d3ba4b27b0ccd3b1a`: CLI verify emits diagnostic kind/path and exits nonzero for missing/corrupt references.
+- `46e499ff685e882cf37f3634816f1cdf226159be`: expanded SIGSTOP/SIGKILL matrix for checkpoint internals, two-operation commit atomicity and segment rotation.
+- `b5b734651c62ad4112bfb392923e4d0f00d7f8ba`, `48d2abdf85eac9a44b1736c136ba8df544218afe`: state inventory compatibility and test type corrections.
+
+### Important implementation details
+- Zig `File.Atomic` fallback uses a 16-character lowercase hexadecimal temporary basename in the destination directory. Inventory recognizes that pattern only inside known KokoB state/object directories; it reports but never deletes temporary files.
+- The 4 KiB segment budget is compile-time restricted to `-Dcrash-hooks=true`; production builds continue to use the 64 MiB segment limit.
+- The hidden `crash-batch` command is compiled only in crash-hook builds and is not part of the normal CLI surface.
+- A process-kill test demonstrates process recovery, not power-loss durability. No power-loss claim is added.
+
+### Verification status
+- Exact feature-head build, unit tests and crash matrix: **UNVERIFIED** pending GitHub Actions.
+- Local build was not possible in the execution environment because the container could not resolve GitHub and has no verified Zig toolchain.
+- Main baseline `b00cb6b01139bb53cdbb060edba5c8bc39feb4f5`, Actions run [48866411990](https://github.com/ivanUri/kokob/actions/runs/48866411990): Linux build/unit/cross-process lock/process-kill/crash matrix PASS; Windows build/unit PASS; macOS queued at last inspection.
+
+### Branch review
+- `feature/p0-recovery-hardening`: 0 commits ahead, 50 behind main; no unique commits to merge.
+- `feature/p0-durable-engine-integration`: 36 ahead and 152 behind, diverged.
+- `feature/p0-durable-storage-engine`: 9 ahead and 154 behind, diverged.
+- Do not merge the two diverged historical branches wholesale. Main already contains the merged implementation line; cherry-pick only after a separate source-level review proves a missing fix.
+
+### Next work — still P0
+1. Open PR and run exact-head CI. Fix all compile, unit and integration failures before proceeding.
+2. Complete MemoryFault's independent durable-byte/durable-directory-entry model. Add deterministic fault scheduling keyed by seed, operation index and fault kind; model both possible outcomes after failed rename/directory sync, plus truncate/remove/lost-entry behavior.
+3. Verify stale-temp detection and diagnostics on Linux/macOS/Windows; Windows namespace sync remains explicitly unsupported.
+4. Review historical WAL references and document the orphan reachability policy. Orphans must never imply automatic deletion.
+5. Re-run the P0 exit gate (A–E) against the exact green head and update this file, IMPLEMENTATION_STATUS, ROADMAP, ADRS and README. P0 remains OPEN; do not advance P1.
