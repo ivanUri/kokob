@@ -1,5 +1,8 @@
 const std = @import("std");
-const Engine = @import("engine.zig").Engine;
+const engine_mod = @import("engine.zig");
+const Engine = engine_mod.Engine;
+const objects = @import("storage/object_store.zig");
+const build_options = @import("build_options");
 
 fn usage() void {
     std.debug.print(
@@ -44,8 +47,26 @@ fn run(init: std.process.Init) !void {
         (if (args.len > 3) args[3] else ".kokob")
     else if (std.mem.eql(u8, command, "get"))
         (if (args.len > 4) args[4] else ".kokob")
+    else if (std.mem.eql(u8, command, "crash-batch"))
+        (if (args.len > 6) args[6] else ".kokob")
     else
         ".kokob";
+
+    if (comptime build_options.crash_hooks) {
+        if (std.mem.eql(u8, command, "crash-batch")) {
+            if (args.len != 7) return error.InvalidArguments;
+            var batch_engine = try Engine.open(allocator, init.io, root);
+            defer batch_engine.deinit();
+            const first = try objects.putFile(allocator, init.io, root, args[3]);
+            const second = try objects.putFile(allocator, init.io, root, args[5]);
+            const mutations = [_]engine_mod.Mutation{
+                .{ .put_reference = .{ .key = args[2], .digest = first.digest } },
+                .{ .put_reference = .{ .key = args[4], .digest = second.digest } },
+            };
+            try batch_engine.transact(&mutations);
+            return;
+        }
+    }
 
     const read_only = std.mem.eql(u8, command, "verify") or std.mem.eql(u8, command, "list") or std.mem.eql(u8, command, "get");
     var engine = if (read_only) try Engine.openReadOnly(allocator, init.io, root) else try Engine.open(allocator, init.io, root);
@@ -74,8 +95,11 @@ fn run(init: std.process.Init) !void {
         std.debug.print("working state restored from snapshot: {s}\n", .{args[2]});
     } else if (std.mem.eql(u8, command, "verify")) {
         const report = try engine.verifyInventory();
-        std.debug.print("verified references={d} reachable={d} physical={d} orphan={d} temporary={d} corrupt={d} unexpected={d}\n", .{ report.current_references, report.unique_reachable, report.physical_objects, report.orphan_objects, report.stale_temporary, report.corrupt_objects, report.unexpected_entries });
-        if (report.corrupt_objects != 0 or report.unexpected_entries != 0) return error.IntegrityCheckFailed;
+        std.debug.print("verified references={d} reachable={d} physical={d} orphan={d} temporary={d} missing={d} corrupt={d} unexpected={d} diagnostics={d}{s}\n", .{ report.current_references, report.unique_reachable, report.physical_objects, report.orphan_objects, report.stale_temporary, report.missing_objects, report.corrupt_objects, report.unexpected_entries, report.diagnostic_count, if (report.diagnostics_truncated) " (truncated)" else "" });
+        for (report.diagnostics[0..report.diagnostic_count]) |diagnostic| {
+            std.debug.print("integrity {s}: {s}\n", .{ @tagName(diagnostic.kind), diagnostic.path[0..@as(usize, diagnostic.path_len)] });
+        }
+        if (report.missing_objects != 0 or report.corrupt_objects != 0 or report.unexpected_entries != 0) return error.IntegrityCheckFailed;
     } else {
         usage();
         return;
