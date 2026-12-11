@@ -1,5 +1,6 @@
 const std = @import("std");
 const durability = @import("durability.zig");
+const crash_hook = @import("crash_hook.zig");
 
 fn segmentNumber(name: []const u8) !?u64 {
     if (!std.mem.startsWith(u8, name, "segment-") or !std.mem.endsWith(u8, name, ".log")) return null;
@@ -77,7 +78,10 @@ pub const FileSystem = struct {
     pub fn create(self: *FileSystem, path: []const u8) !void {
         const file = try std.Io.Dir.cwd().createFile(self.io, path, .{ .exclusive = true, .read = true, .lock = .exclusive });
         file.close(self.io);
+        const is_segment = std.mem.indexOf(u8, path, "/segments/segment-") != null;
+        if (is_segment) crash_hook.hit("segment-file-created");
         self.syncParentDirectory(path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+        if (is_segment) crash_hook.hit("segment-directory-synced");
     }
     pub fn writeAt(self: *FileSystem, path: []const u8, offset: u64, bytes: []const u8) !void {
         const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive });
@@ -91,12 +95,17 @@ pub const FileSystem = struct {
         try file.sync(self.io);
     }
     pub fn atomicWrite(self: *FileSystem, path: []const u8, bytes: []const u8) !void {
+        const is_image = std.mem.indexOf(u8, path, "catalog-") != null;
         var atomic = try std.Io.Dir.cwd().createFileAtomic(self.io, path, .{ .replace = true });
         defer atomic.deinit(self.io);
         try atomic.file.writePositionalAll(self.io, bytes, 0);
+        if (is_image) crash_hook.hit("image-temp-written") else crash_hook.hit("checkpoint-temp-written");
         try atomic.file.sync(self.io);
+        if (is_image) crash_hook.hit("image-temp-synced") else crash_hook.hit("checkpoint-temp-synced");
         try atomic.replace(self.io);
+        if (is_image) crash_hook.hit("image-renamed") else crash_hook.hit("checkpoint-renamed");
         self.syncParentDirectory(path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+        if (is_image) crash_hook.hit("image-directory-synced") else crash_hook.hit("checkpoint-directory-synced");
     }
     pub fn syncDirectory(self: *FileSystem, path: []const u8) !void {
         try durability.syncDirectory(self.allocator, path);
