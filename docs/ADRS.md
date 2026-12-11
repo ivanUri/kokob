@@ -312,7 +312,7 @@ Build a controllable storage backend for tests and run the actual record, transa
 
 ## ADR-028 — Bounded integrity diagnostics and persistence-boundary crash hooks
 
-**Status:** Accepted for P0 implementation; exact-head CI verification pending.
+**Status:** Accepted for P0 implementation; exact-head CI PASS on `d123802c3818dd788dc12f27d62d2459c612b940` (run 48871517429). MemoryFault namespace-model work remains open.
 
 ### Decision
 - Read-only inventory must continue after detecting a missing or corrupt referenced object and return a bounded structured diagnostic report.
@@ -326,4 +326,4 @@ Build a controllable storage backend for tests and run the actual record, transa
 - Diagnostic memory is bounded; when the cap is reached, the report explicitly indicates truncation.
 - Process-kill recovery evidence is not power-loss evidence. Platform namespace durability must be evaluated separately.
 - Orphan classification is informational and is not permission to delete data.
-- Exact-head build/test/CI is required before these additions are considered verified.
+- Exact-head build/test/CI is required before these additions are considered verified. Run 48871517429 confirms Linux/Windows/macOS build and unit tests plus the Linux expanded crash matrix; this ADR does not close the overall P0 exit gate.
