@@ -585,14 +585,9 @@ pub const Engine = struct {
         try self.scanStateDirectory(&report);
         try self.scanSegmentsDirectory(&report);
 
-        // Enumerate canonical regular files before opening any object path.
-        // A shard/file symlink is reported as unexpected and is never followed.
-        var physical = std.StringHashMap(void).init(self.allocator);
-        defer {
-            var physical_keys = physical.keyIterator();
-            while (physical_keys.next()) |physical_key| self.allocator.free(physical_key.*);
-            physical.deinit();
-        }
+        // Consume reachable digests as canonical regular files are verified.
+        // Memory therefore scales with reachable references (bounded by the
+        // manifest limit), not with every orphan object in the store.
 
         const path = try self.allocator.print("{s}/objects", .{self.root});
         defer self.allocator.free(path);
@@ -623,10 +618,6 @@ pub const Engine = struct {
                     addIntegrityDiagnostic(&report, .unexpected_entry, diagnostic_path);
                     continue;
                 }
-                report.physical_objects += 1;
-                try physical.put(try self.allocator.dupe(u8, entry.name), {});
-                if (!reachable.contains(entry.name)) report.orphan_objects += 1;
-
                 // Open relative to the already-open shard and refuse symlink
                 // traversal. This closes the enumerate-then-open TOCTOU window.
                 const file = sub.openFile(self.io, entry.name, .{ .allow_directory = false, .follow_symlinks = false }) catch |err| switch (err) {
@@ -637,6 +628,13 @@ pub const Engine = struct {
                     },
                     else => return err,
                 };
+                const was_reachable = reachable.fetchRemove(entry.name);
+                if (was_reachable) |found| {
+                    self.allocator.free(found.key);
+                } else {
+                    report.orphan_objects += 1;
+                }
+                report.physical_objects += 1;
                 const verification = blk: {
                     defer file.close(self.io);
                     break :blk objects.verifyFile(self.io, file, entry.name);
@@ -651,16 +649,11 @@ pub const Engine = struct {
             }
         }
 
-        // Verify reachable digests only when their canonical regular-file entry
-        // was observed in a real shard directory. Missing refs are still reported.
-        var roots = reachable.keyIterator();
-        while (roots.next()) |digest| {
-            if (!physical.contains(digest.*)) {
-                report.missing_objects += 1;
-                addIntegrityDiagnostic(&report, .missing_object, digest.*);
-                continue;
-            }
-
+        // Any reachable digest left in the set had no canonical regular file.
+        var missing = reachable.keyIterator();
+        while (missing.next()) |digest| {
+            report.missing_objects += 1;
+            addIntegrityDiagnostic(&report, .missing_object, digest.*);
         }
         return report;
     }
