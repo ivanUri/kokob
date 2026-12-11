@@ -601,3 +601,47 @@ test "validated checkpoint restores prefix and replays only committed suffix" {
         reopened.deinit();
     }
 }
+
+
+test "seeded fault matrix preserves committed prefix across reopen" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
+    const footprint = 4 * format.header_size + 32 + "seeded-candidate".len + 56;
+    for (0..64) |seed| {
+        {
+            var backend = backend_mod.MemoryFault.init(a);
+            defer backend.deinit();
+            {
+                var log = try TestLog.init(a, &backend, "seeded-matrix");
+                try log.beginReserved(@splat(31), "stable".len);
+                try log.operation("stable");
+                try log.commit();
+                backend.setSeededWriteFailure(seed, footprint);
+                const result = log.beginReserved(@splat(32), "seeded-candidate".len);
+                if (result) |_| {
+                    const op_result = log.operation("seeded-candidate");
+                    if (op_result) |_| {
+                        _ = log.commit() catch {};
+                    } else |_| {}
+                } else |_| {}
+                log.deinit();
+            }
+            try backend.crash();
+            backend.clearFaults();
+            var reopened = try TestLog.init(a, &backend, "seeded-matrix");
+            const Context = struct {
+                count: usize = 0,
+                pub fn apply(self: *@This(), _: [16]u8, payload: []const u8) !void {
+                    try std.testing.expectEqualStrings("stable", payload);
+                    self.count += 1;
+                }
+            };
+            var context: Context = .{};
+            const summary = try reopened.replay(&context, Context.apply);
+            try std.testing.expectEqual(@as(u64, 1), summary.committed_transactions);
+            try std.testing.expectEqual(@as(usize, 1), context.count);
+            reopened.deinit();
+        }
+    }
+}
