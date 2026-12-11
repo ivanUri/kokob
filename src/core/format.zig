@@ -58,7 +58,15 @@ pub fn decodeHeader(bytes: []const u8) DecodeError!Header {
     if (version != format_version) return error.UnsupportedVersion;
 
     const raw_type = std.mem.readInt(u16, bytes[6..8], .little);
-    const record_type = std.meta.intToEnum(RecordType, raw_type) catch return error.InvalidRecordType;
+    const record_type: RecordType = switch (raw_type) {
+        1 => .transaction_begin,
+        2 => .blob,
+        3 => .object_revision,
+        4 => .snapshot,
+        5 => .tag_update,
+        6 => .transaction_commit,
+        else => return error.InvalidRecordType,
+    };
     const payload_length = std.mem.readInt(u64, bytes[20..28], .little);
     if (payload_length > max_record_payload) return error.PayloadTooLarge;
 
