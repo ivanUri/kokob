@@ -380,3 +380,45 @@ MIT. See LICENSE.
 ## Development continuation
 
 See [Implementation Handoff](docs/IMPLEMENTATION_HANDOFF.md) for the ordered P0 exit gate, P1–P4 implementation tasks, known limitations and session continuation protocol. P0 is not certified complete; latest merged architecture changes require CI verification.
+
+
+## Reliable local store and integrity verification
+
+The P0 Reliable Local Store implementation is verified on Linux, macOS and Windows. Linux additionally runs the process-kill recovery and deterministic persistence-boundary matrix. POSIX cross-process writer contention is tested on Linux/macOS; Windows uses a native `LockFileEx` contention test.
+
+### Verify a store
+
+```sh
+kokob verify [store]
+kokob verify --json [store]
+```
+
+Verification is read-only. It does not remove temporary files, rewrite checkpoints, truncate WAL tails or repair objects. If a final WAL tail is torn or contains an incomplete transaction, the result is `recovery_required`; opening the store with a writer performs the supported recovery.
+
+The JSON report includes reachable/physical/orphan object counts, stale temporary files, missing and corrupt references, unexpected namespace entries, invalid checkpoint slots, checkpoint-image fallback and `directory_sync_supported`.
+
+| Exit code | JSON status | Meaning |
+|---:|---|---|
+| 0 | `healthy` | WAL, reachable objects and namespaces verify cleanly |
+| 1 | `operational_error` | I/O, permission, or other operational failure |
+| 2 | `recovery_required` | A recoverable final WAL tail is present; verify did not modify it |
+| 3 | `corrupt` | Authoritative WAL/object corruption, missing reachable data, or unexpected namespace entries |
+| 4 | `degraded` | Stale atomic temporary files, invalid derived checkpoint slots/image fallback, or unsupported directory sync capability |
+
+A bad derived checkpoint is not treated as authoritative WAL corruption: the engine falls back to WAL replay and reports the checkpoint issue as degraded. The WAL remains authoritative.
+
+### Reachability and orphan policy
+
+Integrity roots are the current catalog and the named snapshots in the committed snapshot registry. References appearing only in superseded historical WAL operations are not roots and do not promise historical object restoration. An orphan is a physical object outside those current roots. Orphan classification is diagnostic only: KokoB does not delete or garbage-collect orphans. Garbage collection requires a separate, explicit retention and mark-and-sweep design.
+
+### Platform durability contract
+
+POSIX directory metadata sync is supported on Linux and macOS. Windows directory metadata flush is currently unsupported. On Windows, `directory_sync_supported` is `false` and verification reports `degraded`; file sync must not be interpreted as a guarantee that directory-entry changes survive power loss. Process-kill recovery tests are not power-loss tests.
+
+### Bounded resources
+
+- WAL segment: 64 MiB in production builds.
+- Individual object read: 1 GiB maximum.
+- Transaction/batch: at most 4,096 operations and 60 MiB aggregate payload.
+- Integrity diagnostics: fixed cap of 128 entries; truncation is reported.
+- The 4 KiB segment budget and crash-only commands are enabled only by `-Dcrash-hooks=true`.

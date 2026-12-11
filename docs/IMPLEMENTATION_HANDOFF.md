@@ -183,3 +183,54 @@ This batch does not close P0 and does not authorize starting more P1 work.
 3. Review historical WAL references and explicitly document the orphan reachability policy. Orphans must never imply automatic deletion.
 4. Review diagnostics and temporary-file inventory on all three platforms; Windows namespace sync remains explicitly unsupported.
 5. Re-run the complete P0 exit gate (A–E) after the MemoryFault batch. Update this file, IMPLEMENTATION_STATUS, ROADMAP, ADRS and README only with verified outcomes. P0 remains OPEN; do not advance P1.
+
+
+## P0 exit-gate re-evaluation — 2026-12-12
+
+**Result: PASS under the documented platform durability contract.**  
+**Current branch head:** `4d8b1e9d8cc36a4e5d8de2e923ce65502ac78a02` (code tree identical to the tested head `a7c08b6d5e3f1d453b5d1d161468f024969c2970`)  
+**Exact-head CI evidence:** [run 48877414020](https://github.com/ivanUri/kokob/actions/runs/48877414020), all jobs PASS.  
+**PR:** [#4](https://github.com/ivanUri/kokob/pull/4), base `main` at `b00cb6b01139bb53cdbb060edba5c8bc39feb4f5`.
+
+### P0 closure evidence
+
+- WAL transaction framing, hash-chain, segment footer and recovery invariants are covered by unit tests and Linux process-kill tests.
+- Read-only open/verify can inspect a torn or incomplete final WAL tail without modifying it. It reports `recovery_required`; writable open performs recovery.
+- Invalid checkpoint slots are counted and diagnosed. An older valid slot can be selected. Missing/corrupt/mismatched catalog images fall back to WAL replay and are reported as derived-checkpoint fallback, not authoritative WAL corruption.
+- Inventory checks current catalog and named snapshot roots, verifies reachable physical blobs, detects corrupt orphans, malformed shards/filenames, stale temporary files and unexpected/symlink entries. It does not follow symlinked object/shard entries.
+- MemoryFault models durable bytes separately from durable directory entries, plus seeded operation-index/fault-kind schedules and before/after-effect outcomes for create/write/sync/directory-sync/rename/link/truncate/remove and namespace loss.
+- Crash hooks cover blob publication, WAL/commit, checkpoint and catalog-image atomic publication, segment footer and rotation boundaries. Multi-operation visibility is all-old/all-new.
+- Cross-process writer lock tests pass on Linux/macOS (POSIX) and Windows (`LockFileEx`). Exact-head build/unit tests pass on all three OS.
+- Linux process-kill recovery and deterministic persistence-boundary matrix pass.
+
+### Integrity reachability policy
+
+- Roots are the current catalog and named snapshots in the committed snapshot registry.
+- References found only in superseded historical WAL operations are history, not reachability roots. KokoB does not promise restoration of arbitrary historical catalog states from WAL alone.
+- An orphan is a physical object outside current roots. Orphan classification is diagnostic only; it is not deletion authorization. Garbage collection remains deferred until a separate retention and mark/sweep design exists.
+
+### Verification CLI contract
+
+`kokob verify --json [store]` is read-only. Status/exit codes:
+
+- `healthy` / 0
+- `operational_error` / 1
+- `recovery_required` / 2
+- `corrupt` / 3
+- `degraded` / 4
+
+Invalid derived checkpoints, checkpoint-image fallback and stale atomic temporary files are `degraded`, not authoritative WAL corruption. A recoverable final WAL tail is `recovery_required`. Missing/corrupt reachable data, WAL corruption and unexpected namespace entries are `corrupt`.
+
+### Platform contract
+
+Linux/macOS support directory metadata sync. Windows directory metadata flush remains unsupported; this is explicitly excluded from the supported durability contract and reported by `directory_sync_supported=false` and `status=degraded`. File sync alone is not represented as full namespace durability. Process-kill testing is not power-loss evidence.
+
+### Remaining limitations
+
+- No automatic orphan deletion or garbage collection.
+- No historical restore guarantee for superseded WAL-only references.
+- Process-kill crash matrix currently runs on Linux; macOS/Windows build/unit and cross-process lock tests pass.
+- No power-loss guarantee is claimed.
+- P1 content-engine work is separate; this batch did not advance it.
+
+P0 is ready for merge. Continue P1 only as a separate phase after the P0 merge and handoff review.
