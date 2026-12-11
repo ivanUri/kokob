@@ -12,6 +12,7 @@ const Log = log_mod.LogStore(backend_mod.FileSystem, log_mod.segment_limit);
 
 const state_operation: u8 = 1;
 const snapshot_operation: u8 = 2;
+const put_operation: u8 = 3;
 const max_state_bytes: usize = 60 * 1024 * 1024;
 
 pub const Engine = struct {
@@ -95,6 +96,17 @@ pub const Engine = struct {
                 self.allocator.free(self.state);
                 self.state = next;
             },
+            put_operation => {
+                if (payload.len < 3 + 64) return error.InvalidOperation;
+                const key_len = std.mem.readInt(u16, payload[1..3], .little);
+                if (key_len == 0 or key_len > 180 or payload.len != 3 + key_len + 64) return error.InvalidOperation;
+                const logical_key = payload[3 .. 3 + key_len];
+                const digest = payload[3 + key_len ..];
+                if (!key.isSafeName(logical_key)) return error.InvalidKey;
+                const next = try manifest.upsert(self.allocator, self.state, logical_key, digest);
+                self.allocator.free(self.state);
+                self.state = next;
+            },
             snapshot_operation => {
                 if (payload.len < 3) return error.InvalidOperation;
                 const name_len = std.mem.readInt(u16, payload[1..3], .little);
@@ -115,13 +127,12 @@ pub const Engine = struct {
         const data = try std.Io.Dir.cwd().readFileAlloc(self.io, input_path, self.allocator, .limited(objects.max_object_bytes));
         defer self.allocator.free(data);
         const digest = try objects.put(self.allocator, self.io, self.root, data);
-        const updated = try manifest.upsert(self.allocator, self.state, logical_key, &digest);
-        defer self.allocator.free(updated);
-        if (updated.len > max_state_bytes) return error.StateTooLarge;
-        const payload = try self.allocator.alloc(u8, updated.len + 1);
+        const payload = try self.allocator.alloc(u8, 3 + logical_key.len + digest.len);
         defer self.allocator.free(payload);
-        payload[0] = state_operation;
-        @memcpy(payload[1..], updated);
+        payload[0] = put_operation;
+        std.mem.writeInt(u16, payload[1..3], @intCast(logical_key.len), .little);
+        @memcpy(payload[3 .. 3 + logical_key.len], logical_key);
+        @memcpy(payload[3 + logical_key.len ..], &digest);
         try self.commitOperation(payload);
         std.debug.print("stored {s} ({d} bytes, sha256:{s})\n", .{ logical_key, data.len, &digest });
     }
