@@ -236,3 +236,33 @@ Build a controllable storage backend for tests and run the actual record, transa
 - On open, image is accepted only when every anchor field matches the validated checkpoint.
 - Recovery applies only the committed suffix after the checkpoint; missing or invalid image triggers full replay.
 - Segment prefix is still scanned for hash-chain integrity.
+
+
+## ADR-023 — Bounded multi-operation transaction API
+
+**Status:** Implemented.
+
+- Reserve the full transaction footprint before writing Begin.
+- Bound operation count to 4,096 and aggregate payload to 60 MiB (also constrained by segment size).
+- Reject commit if actual operation count or payload bytes differ from the reservation.
+- Engine validates and stages all catalog mutations before WAL commit, then publishes the resulting state with one pointer swap after durable Commit.
+- Snapshot files are derived materializations; a failed post-commit publication poisons the Engine so reopen/replay can repair it.
+
+## ADR-024 — Shared readers and exclusive writer
+
+**Status:** Implemented; cross-process integration test pending.
+
+- A writable Engine holds an exclusive lock for its lifetime.
+- Read-only Engine instances hold shared locks and may coexist.
+- Writers cannot acquire the lock while readers are active; readers see a stable committed view loaded at open.
+- Read-only recovery never mutates or repairs the store.
+- Concurrent read/write and multi-writer MVCC remain deferred.
+
+## ADR-025 — Bounded recovery resources
+
+**Status:** Implemented.
+
+- Recovery holds at most 4,096 pending operations and 60 MiB of aggregate transaction payload.
+- Batch operation count is capped at 4,096; aggregate payload is capped at 60 MiB and further constrained by segment reservation.
+- Segment reads are bounded by the 64 MiB segment size.
+- Whole-object in-memory APIs remain capped at 1 GiB and will be replaced by streaming APIs in Phase 2.
