@@ -378,9 +378,42 @@ pub const Engine = struct {
         while (it.next()) |name| std.debug.print("{s}\n", .{name.*});
     }
 
+    const ReplayState = struct {
+        catalog: Catalog,
+        registry: SnapshotRegistry,
+
+        fn apply(self: *@This(), _: [16]u8, payload: []const u8) !void {
+            if (payload.len == 0) return error.InvalidOperation;
+            try applyCatalogMutation(&self.catalog, payload);
+            if (payload[0] == snapshot_operation) try self.registry.apply(payload);
+        }
+    };
+
+    fn verifyReplayEquivalence(self: *Engine) !void {
+        if (self.log.committed_transactions == 0) return;
+        var state = ReplayState{
+            .catalog = Catalog.init(self.allocator),
+            .registry = SnapshotRegistry.init(self.allocator),
+        };
+        defer state.catalog.deinit();
+        defer state.registry.deinit();
+        _ = try self.log.replay(&state, ReplayState.apply);
+        const expected = try state.catalog.encode();
+        defer self.allocator.free(expected);
+        const actual = try self.catalog.encode();
+        defer self.allocator.free(actual);
+        if (!std.mem.eql(u8, expected, actual)) return error.CatalogReplayMismatch;
+        const expected_registry = try state.registry.encode();
+        defer self.allocator.free(expected_registry);
+        const actual_registry = try self.registry.encode();
+        defer self.allocator.free(actual_registry);
+        if (!std.mem.eql(u8, expected_registry, actual_registry)) return error.SnapshotReplayMismatch;
+    }
+
     pub fn verify(self: *Engine) !usize {
         if (self.log.poisoned) return error.WriterPoisoned;
         try self.log.verifyIntegrity();
+        try self.verifyReplayEquivalence();
         var checked: usize = 0;
         var it = self.catalog.entries.valueIterator();
         while (it.next()) |digest| {
@@ -673,4 +706,18 @@ test "inventory distinguishes snapshot reachability from orphan objects" {
     try std.testing.expectEqual(@as(usize, 1), report.unique_reachable);
     try std.testing.expectEqual(@as(usize, 2), report.physical_objects);
     try std.testing.expectEqual(@as(usize, 1), report.orphan_objects);
+}
+
+test "verifier detects catalog divergence from authoritative WAL" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/replay-equivalence", .{tmp.sub_path});
+    defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root);
+    defer engine.deinit();
+    const digest = try objects.put(a, std.testing.io, root, "committed");
+    try engine.transact(&.{.{ .put_reference = .{ .key = "a", .digest = digest } }});
+    try engine.catalog.put("unexpected", &digest);
+    try std.testing.expectError(error.CatalogReplayMismatch, engine.verify());
 }
