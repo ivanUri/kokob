@@ -64,6 +64,7 @@ pub const Engine = struct {
             self.registry.deinit();
         }
         var restored_checkpoint = false;
+        var restored_registry = false;
         if (self.log.checkpoint_valid) {
             const image_path = try allocator.print("{s}/state/catalog-{d}.bin", .{ root, self.log.generation % 2 });
             defer allocator.free(image_path);
@@ -81,15 +82,28 @@ pub const Engine = struct {
                             self.catalog.deinit();
                             self.catalog = restored;
                             restored_checkpoint = true;
+                            if (image.registry) |bytes| {
+                                if (SnapshotRegistry.decode(allocator, bytes)) |registry| {
+                                    self.registry.deinit();
+                                    self.registry = registry;
+                                    restored_registry = true;
+                                } else |_| {
+                                    restored_checkpoint = false;
+                                }
+                            }
                         } else |_| {}
                     }
                 } else |_| {}
             }
         }
-        if (restored_checkpoint) {
+        if (restored_checkpoint and restored_registry) {
+            _ = try self.log.replayAfterCheckpoint(&self, Engine.applyRecoveredOperation);
+        } else if (restored_checkpoint) {
             _ = try self.log.replay(&self, Engine.recoverSnapshotOnly);
             _ = try self.log.replayAfterCheckpoint(&self, Engine.recoverCatalogOnly);
         } else {
+            self.catalog.deinit();
+            self.catalog = Catalog.init(allocator);
             _ = try self.log.replay(&self, Engine.applyRecoveredOperation);
         }
 
@@ -236,6 +250,8 @@ pub const Engine = struct {
         };
         const serialized = self.catalog.encode() catch return;
         defer self.allocator.free(serialized);
+        const registry_bytes = self.registry.encode() catch return;
+        defer self.allocator.free(registry_bytes);
         const image = checkpoint_image.encode(self.allocator, .{
             .generation = self.log.generation,
             .last_sequence = self.log.checkpoint_sequence,
@@ -243,6 +259,7 @@ pub const Engine = struct {
             .committed_operations = self.log.checkpoint_operations,
             .log_digest = self.log.checkpoint_digest,
             .state = serialized,
+            .registry = registry_bytes,
         }) catch |err| {
             std.debug.print("kokob: catalog checkpoint image deferred: {s}\n", .{@errorName(err)});
             return;
