@@ -369,6 +369,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 self.poisoned = true;
                 return err;
             };
+            @import("crash_hook.zig").hit("segment-footer-written");
             self.offset += encoded.len;
             self.previous_digest = format.frameDigest(encoded[0..format.header_size], &payload);
             self.next_sequence += 1;
@@ -376,6 +377,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 self.poisoned = true;
                 return err;
             };
+            @import("crash_hook.zig").hit("segment-footer-synced");
             errdefer self.poisoned = true;
             const next_path = try self.segmentPath(self.segment_number + 1);
             errdefer self.allocator.free(next_path);
