@@ -83,18 +83,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             while (number <= count) : (number += 1) {
                 const path = try self.segmentPath(number);
                 defer self.allocator.free(path);
-                const maybe = try self.backend.readAll(path);
-                if (maybe == null) {
-                    const later_path = try self.segmentPath(number + 1);
-                    defer self.allocator.free(later_path);
-                    const later = try self.backend.readAll(later_path);
-                    if (later) |owned| {
-                        self.allocator.free(owned);
-                        return error.SegmentSequenceGap;
-                    }
-                    break;
-                }
-                const bytes = maybe.?;
+                const bytes = try self.backend.readAll(path) orelse return error.SegmentSequenceGap;
                 var scan = segment.scanBytesFrom(self.allocator, bytes, number == count, self.next_sequence, self.previous_digest) catch {
                     self.allocator.free(bytes);
                     return error.CorruptSegment;
@@ -141,13 +130,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 self.segment_last_sequence = scan.last_sequence;
                 self.segment_record_count = scan.record_count;
                 if (scan.sealed) {
-                    const next_path = try self.segmentPath(number + 1);
-                    defer self.allocator.free(next_path);
-                    const next = try self.backend.readAll(next_path);
-                    if (next) |owned| {
-                        self.allocator.free(owned);
-                        continue;
-                    }
+                    if (number < count) continue;
                     try self.createNextSegment();
                     return;
                 }
@@ -159,23 +142,10 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             var number: u64 = 1;
             const count = try self.backend.segmentCount(self.root);
             if (count == 0) return error.StoreNotInitialized;
-            var found_any = false;
-            while (true) : (number += 1) {
+            while (number <= count) : (number += 1) {
                 const path = try self.segmentPath(number);
                 defer self.allocator.free(path);
-                const maybe = try self.backend.readAll(path);
-                if (maybe == null) {
-                    if (!found_any) return error.StoreNotInitialized;
-                    const later_path = try self.segmentPath(number + 1);
-                    defer self.allocator.free(later_path);
-                    if (try self.backend.readAll(later_path)) |later| {
-                        self.allocator.free(later);
-                        return error.SegmentSequenceGap;
-                    }
-                    return;
-                }
-                found_any = true;
-                const bytes = maybe.?;
+                const bytes = try self.backend.readAll(path) orelse return error.SegmentSequenceGap;
                 const scan = segment.scanBytesFrom(self.allocator, bytes, false, self.next_sequence, self.previous_digest) catch |err| {
                     self.allocator.free(bytes);
                     return err;
@@ -205,14 +175,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                 self.segment_first_sequence = scan.first_sequence;
                 self.segment_last_sequence = scan.last_sequence;
                 self.segment_record_count = scan.record_count;
-                const next_path = try self.segmentPath(number + 1);
-                defer self.allocator.free(next_path);
-                const next_bytes = try self.backend.readAll(next_path);
-                if (next_bytes) |owned_next| {
-                    self.allocator.free(owned_next);
-                    if (!scan.sealed) return error.UnsealedNonFinalSegment;
-                    continue;
-                }
+                if (number < count) continue;
                 return;
             }
         }
