@@ -134,3 +134,11 @@ P0 exit gate remains OPEN; user will run tests later. P1.1 partial: 81b9dc8 boun
 - a30194a: KOBM v1 ordered chunk manifest codec, SHA256 logical digest, per-chunk digest/length, CRC32, bounded entries and size, corruption test.
 - Registered tests in main. No build or CI verification performed. These primitives are not yet connected to Engine persistence; existing loose blob format unchanged.
 - Next: durable chunk store and manifest publication, reconstruction and verifier integration; then pack format/index, compression, metrics and benchmarks. P1 remains incomplete; P0 exit gate open by user exception.
+
+## P1.4–P1.6 implementation batch
+- 443570d: KOPK v1 chunk record framing with length, SHA-256, header CRC and torn/corrupt detection.
+- 42a681f: rebuildable in-memory content index scanning pack records; duplicate chunk identity retains first locator.
+- 12632fb (chunk store module commit from prior step): durable immutable one-record-per-pack publication, startup index rebuild, digest lookup and readback. This is NOT yet multi-record append-only pack rotation/sealing.
+- 373d26d: ContentStore composes chunker + chunk store + KOBM manifest; chunk-level dedup across blobs; reconstruct and verify whole blob SHA-256. Manifests atomically published separately.
+- 8c...: tests registered in main (see actual commit).
+- Limitations: no Engine/catalog integration; pack granularity currently one chunk per immutable pack (not packed multi-record append-only); no pack footer/sealing/compaction; index rebuilt in memory, not persisted; no streaming chunk-to-pack writer (put takes []const u8); P1.7 compression absent. No build/test/CI verification. P0 exit gate remains open. Next: fix CI/compiler issues first, then true multi-record append-only pack with footer and bounded rotation, Engine content-object API integration and streaming ingest.
