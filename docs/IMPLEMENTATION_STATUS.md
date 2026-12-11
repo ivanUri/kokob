@@ -159,3 +159,6 @@
 - 8334574 / 8544af9: 12-boundary SIGSTOP/SIGKILL recovery matrix and Linux CI integration.
 - b64173b / 6629310: inventory diagnostics for .atomic-tmp, corrupt physical blobs and unexpected entries; CLI nonzero on corruption.
 - Remaining: verify exact-head CI/build; rotation and checkpoint internal boundaries, multi-operation crash cases, real atomic temp naming, referenced corruption diagnostics, historical reachability and complete namespace fault model. Windows directory sync unsupported. No power-loss guarantee from process kill. P0 exit gate remains OPEN, P1 gated.
+
+## P1 started by explicit user exception
+P0 exit gate remains OPEN; user will run tests later. P1.1 partial: 81b9dc8 bounded 64 KiB transfer, two-pass file hashing/copy with source change detection, atomic verified export, existing SHA256 format and crash hooks preserved. Engine file APIs routed through transfer. No build/test verification. 1 GiB cap retained; seekable sources only, general streaming writer/cancellation and tests pending. Next: streaming regression tests, fixed-size chunker then CDC research. Do not mark P0 or P1 PASS.
