@@ -166,9 +166,10 @@ This batch does not close P0 and does not authorize starting more P1 work.
 - A process-kill test demonstrates process recovery, not power-loss durability. No power-loss claim is added.
 
 ### Verification status
-- Exact feature-head build, unit tests and crash matrix: **UNVERIFIED** pending GitHub Actions.
-- Local build was not possible in the execution environment because the container could not resolve GitHub and has no verified Zig toolchain.
-- Main baseline `b00cb6b01139bb53cdbb060edba5c8bc39feb4f5`, Actions run [48866411990](https://github.com/ivanUri/kokob/actions/runs/48866411990): Linux build/unit/cross-process lock/process-kill/crash matrix PASS; Windows build/unit PASS; macOS queued at last inspection.
+- Initial PR head `e9ff9de3311f7cc742c0bfd8accb6ddebeaa860f` failed build because Zig 0.17.1 rejected the array-repeat initializer whitespace; corrected in `d123802c3818dd788dc12f27d62d2459c612b940` using `@splat`/undefined bounded storage.
+- Exact feature-head Actions run [48871517429](https://github.com/ivanUri/kokob/actions/runs/48871517429), head `d123802c3818dd788dc12f27d62d2459c612b940`: Ubuntu build/unit PASS; cross-process lock PASS; process-kill recovery PASS; expanded persistence-boundary crash matrix PASS. Windows build/unit PASS. macOS build/unit PASS.
+- Main baseline run [48866411990](https://github.com/ivanUri/kokob/actions/runs/48866411990): Linux, Windows and macOS build/unit PASS; Linux lock/crash matrix PASS.
+- Local build was not possible in the execution environment; exact-head GitHub Actions is the verification source.
 
 ### Branch review
 - `feature/p0-recovery-hardening`: 0 commits ahead, 50 behind main; no unique commits to merge.
@@ -177,8 +178,8 @@ This batch does not close P0 and does not authorize starting more P1 work.
 - Do not merge the two diverged historical branches wholesale. Main already contains the merged implementation line; cherry-pick only after a separate source-level review proves a missing fix.
 
 ### Next work — still P0
-1. Open PR and run exact-head CI. Fix all compile, unit and integration failures before proceeding.
+1. Exact-head CI is green. Keep the expanded matrix enabled and rerun it on every follow-up P0 commit.
 2. Complete MemoryFault's independent durable-byte/durable-directory-entry model. Add deterministic fault scheduling keyed by seed, operation index and fault kind; model both possible outcomes after failed rename/directory sync, plus truncate/remove/lost-entry behavior.
-3. Verify stale-temp detection and diagnostics on Linux/macOS/Windows; Windows namespace sync remains explicitly unsupported.
-4. Review historical WAL references and document the orphan reachability policy. Orphans must never imply automatic deletion.
-5. Re-run the P0 exit gate (A–E) against the exact green head and update this file, IMPLEMENTATION_STATUS, ROADMAP, ADRS and README. P0 remains OPEN; do not advance P1.
+3. Review historical WAL references and explicitly document the orphan reachability policy. Orphans must never imply automatic deletion.
+4. Review diagnostics and temporary-file inventory on all three platforms; Windows namespace sync remains explicitly unsupported.
+5. Re-run the complete P0 exit gate (A–E) after the MemoryFault batch. Update this file, IMPLEMENTATION_STATUS, ROADMAP, ADRS and README only with verified outcomes. P0 remains OPEN; do not advance P1.
