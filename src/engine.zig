@@ -35,6 +35,7 @@ pub const Engine = struct {
     catalog: Catalog,
     registry: SnapshotRegistry,
     read_only: bool = false,
+    checkpoint_image_fallback: bool = false,
 
     pub fn open(allocator: Allocator, io: std.Io, root: []const u8) !Engine {
         return openMode(allocator, io, root, false);
@@ -94,11 +95,20 @@ pub const Engine = struct {
                                     restored_registry = true;
                                 } else |_| {
                                     restored_checkpoint = false;
+                                    self.checkpoint_image_fallback = true;
                                 }
                             }
-                        } else |_| {}
+                        } else |_| {
+                            self.checkpoint_image_fallback = true;
+                        }
+                    } else {
+                        self.checkpoint_image_fallback = true;
                     }
-                } else |_| {}
+                } else |_| {
+                    self.checkpoint_image_fallback = true;
+                }
+            } else {
+                self.checkpoint_image_fallback = true;
             }
         }
         if (restored_checkpoint and restored_registry) {
@@ -449,6 +459,8 @@ pub const Engine = struct {
         recovery_required: bool = false,
         incomplete_transactions: u64 = 0,
         unexpected_entries: usize = 0,
+        invalid_checkpoint_slots: usize = 0,
+        checkpoint_image_fallback: bool = false,
         diagnostic_count: usize = 0,
         diagnostics_truncated: bool = false,
         diagnostics: [max_integrity_diagnostics]IntegrityDiagnostic = undefined,
@@ -546,6 +558,8 @@ pub const Engine = struct {
             .current_references = self.catalog.entries.count(),
             .recovery_required = self.log.needs_recovery,
             .incomplete_transactions = self.log.incomplete_transactions,
+            .invalid_checkpoint_slots = @intCast(self.log.invalid_checkpoint_slots),
+            .checkpoint_image_fallback = self.checkpoint_image_fallback,
         };
         var reachable = std.StringHashMap(void).init(self.allocator);
         defer {
