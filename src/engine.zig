@@ -8,6 +8,7 @@ const snapshots = @import("storage/snapshot_store.zig");
 const key = @import("core/key.zig");
 const backend_mod = @import("storage/backend.zig");
 const log_mod = @import("storage/log_store.zig");
+const checkpoint_image = @import("storage/checkpoint_image.zig");
 const Log = log_mod.LogStore(backend_mod.FileSystem, log_mod.segment_limit);
 
 const state_operation: u8 = 1;
@@ -37,7 +38,33 @@ pub const Engine = struct {
             allocator.free(self.root);
             allocator.free(self.state);
         }
-        _ = try self.log.replay(&self, Engine.applyRecoveredOperation);
+        var restored_checkpoint = false;
+        if (self.log.checkpoint_valid) {
+            const image_path = try allocator.print("{s}/state/catalog-{d}.bin", .{ root, self.log.generation % 2 });
+            defer allocator.free(image_path);
+            const image_bytes = std.Io.Dir.cwd().readFileAlloc(io, image_path, allocator, .limited(checkpoint_image.max_image_bytes)) catch null;
+            if (image_bytes) |owned| {
+                defer allocator.free(owned);
+                if (checkpoint_image.decode(owned)) |image| {
+                    if (image.generation == self.log.generation and
+                        image.last_sequence == self.log.checkpoint_sequence and
+                        image.committed_transactions == self.log.checkpoint_transactions and
+                        image.committed_operations == self.log.checkpoint_operations and
+                        std.mem.eql(u8, &image.log_digest, &self.log.checkpoint_digest))
+                    {
+                        const restored = try allocator.dupe(u8, image.state);
+                        allocator.free(self.state);
+                        self.state = restored;
+                        restored_checkpoint = true;
+                    }
+                } else |_| {}
+            }
+        }
+        if (restored_checkpoint) {
+            _ = try self.log.replayAfterCheckpoint(&self, Engine.applyRecoveredOperation);
+        } else {
+            _ = try self.log.replay(&self, Engine.applyRecoveredOperation);
+        }
 
         // One-time migration: the old text manifest is read only when the WAL
         // contains no committed transactions. It is never written by new code.
@@ -89,6 +116,21 @@ pub const Engine = struct {
         };
         self.log.checkpoint() catch |err| {
             std.debug.print("kokob: checkpoint deferred: {s}\n", .{@errorName(err)});
+            return;
+        };
+        const image = try checkpoint_image.encode(self.allocator, .{
+            .generation = self.log.generation,
+            .last_sequence = self.log.checkpoint_sequence,
+            .committed_transactions = self.log.committed_transactions,
+            .committed_operations = self.log.committed_operations,
+            .log_digest = self.log.checkpoint_digest,
+            .state = self.state,
+        });
+        defer self.allocator.free(image);
+        const image_path = try self.allocator.print("{s}/state/catalog-{d}.bin", .{ self.root, self.log.generation % 2 });
+        defer self.allocator.free(image_path);
+        self.log.backend.atomicWrite(image_path, image) catch |err| {
+            std.debug.print("kokob: catalog checkpoint image deferred: {s}\n", .{@errorName(err)});
         };
     }
 
