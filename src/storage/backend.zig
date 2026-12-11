@@ -173,7 +173,7 @@ pub const MemoryFault = struct {
             self.allocator.free(old.value);
         }
         try self.durable.put(try self.allocator.dupe(u8, path), durable_copy);
-        if (self.files.fetchRemove(temp)) |old| { self.allocator.free(old.key); old.value.deinit(self.allocator); }
+        if (self.files.fetchRemove(temp)) |old| { self.allocator.free(old.key); var old_list = old.value; old_list.deinit(self.allocator); }
         if (self.durable.fetchRemove(temp)) |old| { self.allocator.free(old.key); self.allocator.free(old.value); }
     }
     pub fn sync(self: *MemoryFault, path: []const u8) !void {
