@@ -45,7 +45,7 @@
 
 ### Engine integration
 - [x] \`putFile\` stores and syncs immutable blob content before WAL commit.
-- [x] Put metadata mutation is recorded as a transaction; in-memory state is published only after Commit sync succeeds.
+- [x] Put metadata mutation is a compact per-key WAL operation (key + content digest), not a full manifest rewrite; in-memory state is published only after Commit sync succeeds.
 - [x] \`getFile\` resolves from recovered committed state.
 - [x] Snapshot creation is a committed WAL operation; recovery recreates the snapshot file if it was missing after a crash.
 - [x] Restore is a committed state replacement.
