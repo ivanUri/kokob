@@ -210,6 +210,23 @@ pub const MemoryFault = struct {
         }
         try self.durable.put(try self.allocator.dupe(u8, path), copy);
     }
+    pub fn flipDurableByte(self: *MemoryFault, path: []const u8, offset: usize, mask: u8) !void {
+        const durable_bytes = self.durable.getPtr(path) orelse return error.FileNotFound;
+        if (offset >= durable_bytes.len) return error.OffsetOutOfBounds;
+        durable_bytes[offset] ^= mask;
+        const live = self.files.getPtr(path) orelse return error.FileNotFound;
+        if (offset >= live.items.len) return error.OffsetOutOfBounds;
+        live.items[offset] ^= mask;
+    }
+    pub fn swapDurableRanges(self: *MemoryFault, path: []const u8, first: usize, second: usize, length: usize) !void {
+        const durable_bytes = self.durable.getPtr(path) orelse return error.FileNotFound;
+        if (first > durable_bytes.len or second > durable_bytes.len or length > durable_bytes.len - first or length > durable_bytes.len - second) return error.OffsetOutOfBounds;
+        for (0..length) |i| std.mem.swap(u8, &durable_bytes[first + i], &durable_bytes[second + i]);
+        const live = self.files.getPtr(path) orelse return error.FileNotFound;
+        if (live.items.len != durable_bytes.len) return error.DurableLengthMismatch;
+        @memcpy(live.items, durable_bytes);
+    }
+
     /// Simulates power loss by restoring every file from its last successful sync.
     pub fn crash(self: *MemoryFault) !void {
         var it = self.files.iterator();
@@ -284,4 +301,48 @@ test "store lock allows multiple readers and excludes a writer" {
     reader_a.releaseLock();
     reader_b.releaseLock();
     try writer.tryAcquireLock(root);
+}
+
+
+test "durable bit flips are detected during segment recovery" {
+    const a = std.testing.allocator;
+    const TestLog = @import("log_store.zig").LogStore(*MemoryFault, @import("log_store.zig").segment_limit);
+    for (0..32) |seed| {
+        var backend = MemoryFault.init(a);
+        defer backend.deinit();
+        {
+            var log = try TestLog.init(a, &backend, "bitflip-store");
+            try log.beginReserved(@splat(0x61), "payload-to-protect".len);
+            try log.operation("payload-to-protect");
+            try log.commit();
+            log.deinit();
+        }
+        try backend.crash();
+        const path = "bitflip-store/segments/segment-00000001.log";
+        const bytes = (try backend.readAll(path)).?;
+        const offset = 64 + (seed % (bytes.len - 64));
+        a.free(bytes);
+        try backend.flipDurableByte(path, offset, 0x01);
+        try std.testing.expectError(error.CorruptSegment, TestLog.init(a, &backend, "bitflip-store"));
+    }
+}
+
+test "reordered durable record ranges are rejected by the hash chain" {
+    const a = std.testing.allocator;
+    const TestLog = @import("log_store.zig").LogStore(*MemoryFault, @import("log_store.zig").segment_limit);
+    var backend = MemoryFault.init(a);
+    defer backend.deinit();
+    {
+        var log = try TestLog.init(a, &backend, "reorder-store");
+        try log.beginReserved(@splat(0x62), "reorder-me".len);
+        try log.operation("reorder-me");
+        try log.commit();
+        log.deinit();
+    }
+    try backend.crash();
+    const path = "reorder-store/segments/segment-00000001.log";
+    const operation_frame_len = 64 + 16 + "reorder-me".len;
+    try backend.swapDurableRanges(path, 0, 80, 80);
+    _ = operation_frame_len;
+    try std.testing.expectError(error.CorruptSegment, TestLog.init(a, &backend, "reorder-store"));
 }
