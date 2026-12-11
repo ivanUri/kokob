@@ -17,7 +17,10 @@ pub const FileSystem = struct {
         file.close(self.io);
     }
     pub fn writeAt(self: *FileSystem, path: []const u8, offset: u64, bytes: []const u8) !void {
-        const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive });
+        const file = std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive }) catch |err| switch (err) {
+            error.FileNotFound => try std.Io.Dir.cwd().createFile(self.io, path, .{ .read = true, .lock = .exclusive }),
+            else => return err,
+        };
         defer file.close(self.io);
         try file.writePositionalAll(self.io, bytes, offset);
     }
@@ -119,7 +122,10 @@ pub const MemoryFault = struct {
     /// Simulates power loss by restoring every file from its last successful sync.
     pub fn crash(self: *MemoryFault) !void {
         var it = self.files.iterator();
-        while (it.next()) |entry| entry.value_ptr.deinit(self.allocator);
+        while (it.next()) |entry| {
+            entry.value_ptr.deinit(self.allocator);
+            self.allocator.free(entry.key_ptr.*);
+        }
         self.files.clearRetainingCapacity();
         var dit = self.durable.iterator();
         while (dit.next()) |entry| {
