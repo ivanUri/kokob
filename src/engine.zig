@@ -294,6 +294,29 @@ pub const Engine = struct {
         if (self.read_only) return error.ReadOnly;
         if (self.log.poisoned) return error.WriterPoisoned;
         if (mutations.len == 0 or mutations.len > Log.max_batch_operations) return error.InvalidBatchOperationCount;
+        // Enforce the aggregate encoded budget before allocating payload copies
+        // or reading referenced blobs. A large slice may reuse the same input.
+        var total_bytes: usize = 0;
+        for (mutations) |mutation| {
+            const payload_len: usize = switch (mutation) {
+                .replace_state => |data| blk: {
+                    if (data.len > max_state_bytes) return error.StateTooLarge;
+                    break :blk data.len + 1;
+                },
+                .put_reference => |put| blk: {
+                    if (!key.isSafeName(put.key) or put.key.len > 180) return error.InvalidKey;
+                    break :blk 3 + put.key.len + 64;
+                },
+                .snapshot => |snap| blk: {
+                    if (!key.isSafeName(snap.name) or snap.name.len > 180) return error.InvalidSnapshotName;
+                    if (snap.state.len > max_state_bytes) return error.StateTooLarge;
+                    break :blk 3 + snap.name.len + snap.state.len;
+                },
+            };
+            if (payload_len > @import("core/format.zig").max_record_payload - 16) return error.PayloadTooLarge;
+            total_bytes = std.math.add(usize, total_bytes, payload_len) catch return error.TransactionTooLarge;
+            if (total_bytes > Log.max_batch_payload_bytes) return error.TransactionTooLarge;
+        }
         const encoded = try self.allocator.alloc([]u8, mutations.len);
         var initialized: usize = 0;
         defer {
@@ -1204,4 +1227,23 @@ test "integrity report exposes platform directory namespace durability" {
     defer engine.deinit();
     const report = try engine.verifyInventory();
     try std.testing.expectEqual(durability.directorySyncSupported(), report.directory_sync_supported);
+}
+
+
+test "oversized aggregate mutation input is rejected before payload copies or WAL writes" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/aggregate-budget", .{tmp.sub_path});
+    defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root);
+    defer engine.deinit();
+    const shared = try a.alloc(u8, 1024 * 1024);
+    defer a.free(shared);
+    @memset(shared, 0);
+    const mutations: [64]Engine.Mutation = @splat(.{ .replace_state = shared });
+    const before = engine.log.committed_transactions;
+    try std.testing.expectError(error.TransactionTooLarge, engine.transact(&mutations));
+    try std.testing.expectEqual(before, engine.log.committed_transactions);
+    try std.testing.expect(!engine.log.poisoned);
 }
