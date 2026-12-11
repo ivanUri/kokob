@@ -1,0 +1,93 @@
+# KokoB — Implementation Handoff / Execution Plan
+
+Date: 2026-12-12
+Baseline merge: 923b6de7dfaa537f09a76969762fcb3707662515
+Repository: https://github.com/ivanUri/kokob
+Toolchain: Zig 0.17.1 (verify build.zig.zon and CI before work).
+Status: P0 OPEN; P1 NOT STARTED. Latest CI queued at handoff. Merge is not a release or durability certification.
+
+## 1. Resume instructions for Codex or any engineering agent
+Act as Principal Systems Engineer. Implement production code, behavior tests, documentation, commit and push. Do not stop at interfaces or plans. Read this file, IMPLEMENTATION_STATUS.md, ARCHITECTURE.md, ADRS.md, ROADMAP.md, README, build files and all relevant source/tests. Discover research files if present; do not assume they exist. Verify actual implementation against this handoff; source and reproducible tests take precedence over historical claims.
+Run git status --short, git fetch --all --prune, git branch -avv, git log --oneline -20, git branch --no-merged origin/main. Preserve user changes. Start feature/reliable-local-store-exit-gate from latest main or reuse an existing equivalent branch. Do not force push. Run zig version, zig build, zig build test, inspect CI and execute integration scripts using the built binary. Record exact SHA, OS, filesystem and outcomes. Fix failures before expanding scope. Never disable tests or report queued CI as PASS.
+Product: embedded versioned storage engine for large incrementally changing data. Core understands bytes, identities, logical objects, revisions, snapshots, transactions, metadata. Not SQL/vector/AI-specific/distributed/filesystem replacement. Correctness > durability > simplicity > bounded resources > maintainability > performance.
+
+## 2. Existing implementation map (verify against source)
+- src/engine.zig: Engine, single writer/shared readers, batch mutations, staged catalog and registry, WAL commit, checkpoint publication, legacy manifest migration.
+- src/storage/catalog.zig: owned StringHashMap of logical key to 64-byte hex SHA256; sorted manifest serialization; 60 MiB serialized cap; clone per transaction.
+- src/storage/snapshot_registry.zig: WAL-derived snapshots, owned full manifest copies, 60 MiB payload budget, deterministic length-prefixed encoding.
+- src/storage/checkpoint_image.zig: KOCI v2, 80-byte header, catalog length, registry suffix, CRC32, generation, sequence, counters, digest. V1 reader retained. Combined image max 60 MiB; oversized image falls back to WAL.
+- src/storage/log_store.zig: segmented WAL, sequence/hash chain, reservation, recovery, alternating checkpoint slots, replay suffix; prefix still scanned.
+- src/storage/segment.zig, recovery.zig, core/format.zig: framing, checksums, footer, transaction validation.
+- src/storage/backend.zig: filesystem and MemoryFault, shared/exclusive lock, seeded writes, atomic write, directory sync and segment enumeration.
+- src/storage/object_store.zig: SHA256 sharded blobs, atomic no-clobber publication, bounded verification; putFile still reads whole input.
+- src/storage/durability.zig: POSIX directory sync; Windows unsupported capability.
+- scripts/test-process-crash.sh, scripts/test-cross-process-lock.sh and .github/workflows/ci.yml: existing integration coverage; inspect actual assertions.
+- Legacy manifest/snapshot_store modules may remain; remove unused paths only after compatibility decision and tests.
+
+## 3. P0 remaining work — ordered execution batches
+
+### Batch A: baseline and recovery correctness (blocking)
+[ ] A1. Run all builds/tests on exact main SHA; inspect Linux/macOS/Windows CI jobs and logs. Fix Zig API/type errors, unused declarations, error-path ownership and test regressions from recent catalog/registry migrations. Review every allocation transfer and errdefer; use testing allocator and failure injection where available.
+[ ] A2. Review segment inventory and recovery: canonical segment names, no gaps including distant gaps, duplicate identity, reject unexpected segment after unsealed segment, validate footer, sequence and previous digest. Never truncate sealed or non-final segments. Validate transaction boundaries and distinguish incomplete final tail from corruption. Check empty store creation, final sealed segment rotation, empty segment chain, missing file between enumerate and read. Ensure current_path ownership and lock release on all failures. Add tests for each.
+[ ] A3. Review checkpoint anchor validation: require valid commit boundary or explicitly valid empty anchor; counters and digest must match actual WAL. Handle footer anchors explicitly. Reject stale/mismatched image, corrupted registry, unsupported version, invalid lengths, duplicate keys, oversized image. Select valid alternating slot or fall back to full replay. Verify V1 compatibility and V2 suffix replay across rotation. Check that checkpoint failure never changes acknowledged transaction outcome. Compare canonical recovered state against independent full WAL replay in tests. CRC detects accidental corruption, not malicious rewriting; do not claim cryptographic authentication of catalog.
+[ ] A4. Ensure snapshot restore/list/verify only consult authoritative registry, not legacy files. Decide migration of pre-WAL snapshots explicitly: fail with migration-required or import under controlled transaction; never silently lose data. Test same-name replacement, empty snapshot, snapshot-only blob, read-only reopen, corrupt checkpoint fallback, multiple snapshots across segments.
+[ ] A5. Audit commit outcomes: before commit record failure must not expose state; uncertain write/sync poisons writer and requires reopen; after successful sync publish prepared catalog/registry without allocation or fallible I/O. Derived checkpoint errors must not report transaction aborted. Document caller retry contract and transaction identity. Validate raw replace_state/snapshot and put_reference ingress. Ensure aggregate metadata and batch limits are enforced before WAL writes. Add nonempty multi-key batch test with invalid last operation, allocation failures, crash/reopen.
+Acceptance: exact state equivalence, no silent corruption, no leaked allocations, no known correctness bug.
+
+### Batch B: blob durability and backend contract
+[ ] B1. Audit object_store atomic temp -> bounded write -> file sync -> no-clobber link -> shard directory sync -> parent/root sync for new directory entries. Existing digest must be verified and durability re-established if prior publication failed. Handle concurrent same-digest publication, partial legacy final file, stale temp and failed directory sync. Never overwrite corrupt immutable content silently. Separate orphan from committed content. Test zero length, large object, duplicate, corrupt existing blob, concurrent publishers and failed sync.
+[ ] B2. Backend operations: create/read/write/short-write/file sync/directory sync/atomic publish/rename/truncate/enumerate/remove/lock/unlock. Specify which operations may partially succeed and what becomes durable. No hidden create on WAL append. Review recursive root creation and ancestor directory fsync. Windows: expose explicit weaker namespace durability capability, do not claim equivalent power-loss guarantee; investigate supported APIs and document evidence. Linux/macOS test actual filesystem operations.
+[ ] B3. Extend MemoryFault to model volatile file bytes and directory entries separately, durable bytes and durable namespace, atomic rename/link outcomes, crash restoration, cleanup. Fault schedule keyed by seed + operation index + fault kind; reproducible diagnostics. Cover create, write/short write, partial write, file sync, directory sync, rename/link, truncate, remove, lost entry, torn record/checkpoint, bitflip, missing segment. Model both possible outcomes after failed sync/rename where applicable. Do not model only the convenient outcome.
+Acceptance: no committed reference to missing/corrupt blob in tested supported durability scenarios.
+
+### Batch C: full read-only integrity verification
+[ ] C1. Add structured IntegrityReport (counts and bounded diagnostics) and read-only verification path. Validate WAL framing/chain/transactions, checkpoint slots/anchors/images, catalog equivalence to WAL, snapshot registry, current and snapshot references, historical WAL references if retained as reachable by policy. Revision references when implemented. Distinguish invalid derived checkpoint (recoverable) from authoritative WAL corruption.
+[ ] C2. Enumerate objects/ shards and canonical digest filenames. Reject malformed names/shards or unexpected file types without following symlinks. Verify file digest with bounded buffer. Build reachable digest set from authoritative state and documented historical retention policy. Report missing, corrupt, unreferenced/orphan, stale temporary, unexpected entries separately. Orphan is not automatically corruption or safe-to-delete. Bound memory/diagnostic count; return explicit resource limit if exceeded.
+[ ] C3. CLI verify must not repair/truncate/create store files; use read-only open or dedicated forensic scanner. Report incomplete final transaction separately; no automatic deletion. Machine-readable output and exit status: healthy, corruption, recovery required, operational error. Keep existing API compatibility or document breaking change.
+[ ] C4. Tests: healthy store, missing current blob, missing snapshot-only blob, corrupt referenced/unreferenced blob, orphan, invalid shard, missing segment, corrupt checkpoint with valid WAL, torn tail, verify does not modify filesystem. Test current/snapshot shared digest counted once in physical inventory.
+Acceptance: verifier identifies all injected corruption without modifying store.
+
+### Batch D: deterministic process-level crash tests
+[ ] D1. Add test-only failpoint hooks in actual persistence path; production builds must not enable arbitrary crash hooks. Child emits boundary marker and blocks; parent waits with timeout then kills child, verifies signal exit (not normal exit). Avoid relying solely on sleep/timeout races.
+[ ] D2. Matrix: before/after temp write, blob file sync, atomic publish, shard/root directory sync, WAL begin, operation, commit record write, commit sync, in-memory publication, segment footer sync/new segment creation, checkpoint slot publish, image publish. Reopen using real engine; assert old state or new state according to boundary. Before durable commit no acknowledged mutation; after durable commit new state required under process-kill model. Between write and sync outcome may be old/new but never partial batch. Validate all referenced bytes and snapshots.
+[ ] D3. Cross-process locks: exclusive writer vs writer, writer vs readers, multiple readers, release on kill, no accidental store mutation from reader. Test supported OS; document platform skips. Run deterministic seed matrix in CI with failing seed printed.
+Acceptance: process-kill tests prove process recovery only, not power-loss durability. Power-loss claims require separate storage model/platform evidence.
+
+### Batch E: P0 exit gate
+[ ] E1. Review all P0.1–P0.9 requirements against code and tests. Public batch transaction API currently transact(slice); add explicit begin/put/commit/abort builder if needed, with bounded reservation and ownership. Delete deferred until semantics specified.
+[ ] E2. Build + unit + integration + fault + crash/reopen + cross-process locks pass at exact head SHA. Linux/macOS/Windows results recorded; unsupported durability capabilities explicit. No known P0 correctness bug.
+[ ] E3. Update README, ROADMAP, ADRS, IMPLEMENTATION_STATUS and this handoff. Record commands, seed, CI links, commit SHA, remaining platform limitations. Merge only with checks passing or explicit user exception; exception does not pass exit gate.
+Do not start P1 until E1–E3 verified.
+
+## 4. P1 Content Engine — implementation sequence after P0
+### P1.1 Streaming
+[ ] Introduce reader/writer API with explicit ownership, finish/abort, cancellation and bounded buffers. Incremental SHA256. Stream input to temporary file, sync, publish only after digest known; no whole-object allocation. Stream restore and verify digest; output publication policy explicit. Keep small-object convenience wrappers over same implementation. Tests 0 bytes, boundary sizes, short read/write, cancellation, failure cleanup, large object under RSS budget. Benchmark peak RSS vs size.
+### P1.2 Chunker
+[ ] Research fixed-size vs FastCDC; define pure incremental interface independent of storage, deterministic output across input buffer boundaries. Version algorithm/config, min/avg/max constraints, fixed-size baseline, CDC implementation after research. Test golden vectors, empty input, repetitive/random data, insertion/deletion stability, max bound, split-buffer equivalence. Benchmark before default selection.
+### P1.3 Identity
+[ ] Typed ObjectID, RevisionID, BlobID, ChunkID, PackID/physical locator; review core/ids.zig. Keep SHA256 compatibility unless measured BLAKE3 benefit and migration ADR. Domain separation/versioning where needed; hash uncompressed logical bytes. No physical offset in logical identity.
+### P1.4 Chunk storage
+[ ] Immutable chunk records and ordered blob manifest with version, logical size, chunk IDs and lengths. Validate length sums/overflow, digest and ordering. Commit blob reference only after all chunks and manifest durable. Reconstruct streaming; partial reads when safe. Test exact reconstruction, cross-object/version dedup, missing/corrupt chunk, crash before publication.
+### P1.5 Pack storage
+[ ] Research pack format and choose append-only framing with header/version, chunk ID, logical/stored lengths, codec, checksum, footer/seal. Bound record size; safe rotation and torn-tail recovery. Pack durability before WAL references. Index derived from records, no parallel authoritative mapping. Tests rollover, sealed corruption, incomplete tail, duplicate chunks, crash/reopen.
+### P1.6 Content index
+[ ] Content ID -> pack ID, offset, stored/logical length, codec. Rebuild from authoritative pack records; validate bounds and duplicates. Checkpoint optional derived index with version and anchor. Test rebuild equivalence, corrupt index fallback, missing pack, stale locator.
+### P1.7 Compression
+[ ] Evaluate Zstandard dependency, license, pinned upstream and Zig wrapper. Per-chunk configurable compression, threshold, skip incompressible, bounded decompression, exact length/digest verification. Codec ID and version compatibility. Test invalid codec, malformed compressed data, decompression bomb limits, mixed codec packs. No unnecessary dependency.
+### P1.8 Metrics and exit
+[ ] Logical/physical bytes, unique/reused chunks, dedup ratio separately from compression ratio, metadata overhead, pack utilization, throughput. Benchmark fixed vs CDC, pack vs loose files, compression levels. Exit: bounded RSS for large objects, deterministic chunking, exact reconstruction, dedup across objects/versions, pack recovery, index rebuild, corruption detection and reproducible results.
+
+## 5. P2–P4 subsequent roadmap
+P2: namespace, stable logical identity, immutable revision with parent, opaque metadata, snapshots/tags/history/compare/restore/export/import. Evaluate structural sharing before copying entire catalog. No branching/merge/distribution required. Test snapshot consistency and historical reachability.
+P3: read-only verifier, explicit repair, mark-and-sweep GC, orphan cleanup, compaction, migration. Roots include current state, revisions, snapshots, tags, active transactions and pins. Never delete solely because absent from working catalog. Crash-safe compaction publishes new locations before retiring old packs. Dry-run and recovery tests mandatory.
+P4: batch commit, checkpoint scheduling, read concurrency, bounded cache, range reads, allocation/syscall reduction, write/read amplification, stable Zig API, CLI JSON, examples, optional C ABI. Do not remove sync/checksum without explicit durability mode.
+
+## 6. Benchmark protocol
+Record hardware, OS, filesystem, Zig version, build mode, dataset generator seed, configuration and commit SHA. Datasets: small objects, large objects, random incompressible, repeated content, incrementally edited versions. Measure ingest/read/restore throughput, P50/P95/P99 latency, peak RSS, dedup/compression ratios separately, startup/recovery, index size, metadata overhead, write/read amplification, GC duration when implemented. Report cold/warm cache separately and sync mode. Do not compare competitors on unequal workloads.
+
+## 7. Architecture decisions and research
+Use TigerBeetle principles: authoritative log, deterministic recovery, checksums, bounded resources, fault simulation, serialized commits. Do not copy its financial record model or replication protocol. Research upstream Zig std I/O and OS durability contracts before platform changes. Evaluate existing libraries (FastCDC, Zstd, hashing) with license, version, maintenance and benchmarks. Prefer small wrappers; no dependency types in public API. No LSM/B+Tree/MVCC until workload evidence warrants. Preserve format versioning and migration paths.
+
+## 8. Session handoff discipline
+After every meaningful batch update this file and IMPLEMENTATION_STATUS.md with completed task IDs, exact commits, branch, PR, tests/CI links, invariants verified, known bugs, decisions and next task. Mark only verified tests PASS; use UNVERIFIED otherwise. Keep checklist unchecked for partial work. Never rely on chat history as the only source of implementation state. If context runs low, commit safe changes and write exact next action and reproduction command before ending.
+Next action: Batch A1 — fetch main, inspect latest CI, run build/tests and fix regressions. Then A2–E in order. P1 remains gated.
