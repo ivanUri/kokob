@@ -16,6 +16,7 @@ pub const Writer = struct {
     record_count: u64 = 0,
     previous_digest: [format.digest_size]u8 = zero_digest,
     sealed: bool = false,
+    poisoned: bool = false,
 
     pub fn open(allocator: std.mem.Allocator, io: std.Io, path: []const u8) !Writer {
         const file = try std.Io.Dir.cwd().createFile(io, path, .{ .read = true, .truncate = false, .exclusive = true, .lock = .exclusive });
@@ -27,13 +28,17 @@ pub const Writer = struct {
     }
     pub fn append(self: *Writer, record_type: format.RecordType, payload: []const u8) ![format.digest_size]u8 {
         if (self.sealed) return error.SegmentSealed;
+        if (self.poisoned) return error.WriterPoisoned;
         if (record_type == .segment_footer) return error.InvalidRecordType;
         const seq = if (self.record_count == 0) @as(u64, 1) else self.last_sequence + 1;
         const bytes = try format.encodeFrame(self.allocator, record_type, 0, seq, self.previous_digest, payload);
         defer self.allocator.free(bytes);
         const stat = try self.file.stat(self.io);
         if (stat.size + bytes.len > max_segment_bytes) return error.SegmentTooLarge;
-        try self.file.writePositionalAll(self.io, bytes, stat.size);
+        self.file.writePositionalAll(self.io, bytes, stat.size) catch |err| {
+            self.poisoned = true;
+            return err;
+        };
         const digest = format.frameDigest(bytes[0..format.header_size], payload);
         if (self.record_count == 0) self.first_sequence = seq;
         self.last_sequence = seq;
@@ -43,6 +48,7 @@ pub const Writer = struct {
     }
     pub fn seal(self: *Writer) !void {
         if (self.sealed) return error.SegmentSealed;
+        if (self.poisoned) return error.WriterPoisoned;
         var payload: [footer_payload_size]u8 = @splat(0);
         @memcpy(payload[0..4], footer_magic);
         std.mem.writeInt(u64, payload[4..12], self.first_sequence, .little);
@@ -54,7 +60,10 @@ pub const Writer = struct {
         defer self.allocator.free(bytes);
         const stat = try self.file.stat(self.io);
         if (stat.size + bytes.len > max_segment_bytes) return error.SegmentTooLarge;
-        try self.file.writePositionalAll(self.io, bytes, stat.size);
+        self.file.writePositionalAll(self.io, bytes, stat.size) catch |err| {
+            self.poisoned = true;
+            return err;
+        };
         try self.file.sync(self.io);
         self.sealed = true;
     }
