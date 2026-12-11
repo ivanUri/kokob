@@ -24,21 +24,16 @@ pub fn put(allocator: Allocator, io: std.Io, root: []const u8, data: []const u8)
     const cwd = std.Io.Dir.cwd();
     try cwd.createDirPath(io, parent);
 
-    cwd.writeFile(io, .{
-        .sub_path = target,
-        .data = data,
-        .flags = .{ .exclusive = true },
-    }) catch |err| switch (err) {
-        error.PathAlreadyExists => {
-            // Never commit a reference to a partial blob left by a failed write.
-            try verify(allocator, io, root, &digest);
-        },
+    // Publish immutable objects atomically: readers never observe a partial blob.
+    var atomic = try cwd.createFileAtomic(io, target, .{ .replace = false, .make_path = true });
+    defer atomic.deinit(io);
+    try atomic.file.writePositionalAll(io, data, 0);
+    try atomic.file.sync(io);
+    atomic.link(io) catch |err| switch (err) {
+        error.PathAlreadyExists => try verify(allocator, io, root, &digest),
         else => return err,
     };
-    // WAL Commit must never become durable before the referenced immutable blob.
-    const file = try cwd.openFile(io, target, .{ .mode = .read_write });
-    defer file.close(io);
-    try file.sync(io);
+    // The object file is durable before a WAL transaction can reference it.
     return digest;
 }
 
