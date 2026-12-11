@@ -112,3 +112,8 @@ Next action: Batch A1 — fetch main, inspect latest CI, run build/tests and fix
 - Process crash script now requires killed child and explicitly reopens writer before read-only verification. Timing-based test still not deterministic; temp file classification and persistence boundary failpoints remain pending.
 - Inventory fails fast on corruption/unexpected entries; historical reachability, forensic diagnostics, checkpoint equivalence and symlink race hardening remain pending. No deletion authorization.
 - CI and local build UNVERIFIED. P0 exit gate open, P1 not started.
+
+## Independent WAL verification
+- e1ee41d08cbf57d4c2385e163aeaa1ffcf9c7665: replay into independent catalog and snapshot registry, compare canonical encodings, regression test for catalog divergence.
+- Legacy stores without committed WAL are excluded from equivalence check. Full replay adds bounded metadata allocations and scan cost.
+- CI runs through 48862533460 had no conclusion at inspection. New test unverified; no local build. Remaining: deterministic persistence-boundary process kills, backend namespace fault model, stale temporary classification, exact-head CI and platform durability evidence. P0 remains open.
