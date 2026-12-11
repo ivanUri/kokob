@@ -3,6 +3,8 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const options = b.addOptions();
+    options.addOption(bool, "crash_hooks", b.option(bool, "crash-hooks", "Enable Linux test-only crash hooks") orelse false);
 
     const exe = b.addExecutable(.{
         .name = "kokob",
@@ -13,6 +15,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = target.result.os.tag == .linux or target.result.os.tag == .macos or target.result.os.tag == .freebsd,
         }),
     });
+    exe.root_module.addOptions("build_options", options);
     b.installArtifact(exe);
 
     const run_cmd = b.addRunArtifact(exe);
@@ -28,6 +31,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = target.result.os.tag == .linux or target.result.os.tag == .macos or target.result.os.tag == .freebsd,
         }),
     });
+    unit_tests.root_module.addOptions("build_options", options);
     const test_run = b.addRunArtifact(unit_tests);
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&test_run.step);
