@@ -8,6 +8,10 @@ pub const SnapshotId = struct { bytes: [16]u8 };
 pub const TransactionId = struct { bytes: [16]u8 };
 pub const ContentId = struct { sha256: [32]u8 };
 
+pub const BlobId = struct { sha256: [32]u8 };
+pub const ChunkId = struct { sha256: [32]u8 };
+pub const PackId = struct { number: u64 };
+
 pub const Sequence = u64;
 
 test "logical and content identifiers are distinct types" {

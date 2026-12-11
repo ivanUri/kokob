@@ -12,13 +12,19 @@ pub const Config = struct {
     }
 };
 
-fn gear(byte: u8) u64 {
+fn gearValue(byte: u8) u64 {
     var x = @as(u64, byte) +% 0x9e3779b97f4a7c15;
     x = (x ^ (x >> 30)) *% 0xbf58476d1ce4e5b9;
     x = (x ^ (x >> 27)) *% 0x94d049bb133111eb;
     return x ^ (x >> 31);
 }
 
+const gear_table: [256]u64 = blk: {
+    @setEvalBranchQuota(10000);
+    var table: [256]u64 = undefined;
+    for (&table, 0..) |*value, i| value.* = gearValue(@intCast(i));
+    break :blk table;
+};
 pub const Chunker = struct {
     config: Config,
     length: u32 = 0,
@@ -32,7 +38,7 @@ pub const Chunker = struct {
     /// Returns completed chunk length, or null. Feed bytes in order across arbitrary buffers.
     pub fn push(self: *Chunker, byte: u8) ?u32 {
         self.length += 1;
-        self.rolling = (self.rolling << 1) +% gear(byte);
+        self.rolling = (self.rolling << 1) +% gear_table[byte];
         const cut = switch (self.config.algorithm) {
             .fixed_v1 => self.length == self.config.avg,
             .gear_v1 => self.length >= self.config.max or (self.length >= self.config.min and (self.rolling & (@as(u64, self.config.avg) - 1)) == 0),

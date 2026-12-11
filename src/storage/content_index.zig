@@ -1,6 +1,6 @@
 const std = @import("std");
 const pack = @import("pack.zig");
-pub const Locator = struct { pack_id: u64, offset: u64, length: u32 };
+pub const Locator = struct { pack_id: u64, offset: u64, length: u32, stored_length: u32, codec: pack.Codec };
 pub const Index = struct {
     entries: std.AutoHashMap([32]u8, Locator),
     pub const max_entries = 1024 * 1024;
@@ -19,11 +19,14 @@ pub const Index = struct {
 
     /// Rebuild from a complete validated pack. Duplicate content retains its first locator.
     pub fn scan(self: *Index, pack_id: u64, bytes: []const u8) !void {
-        var offset: usize = 0;
-        while (offset < bytes.len) {
-            const record = try pack.decode(bytes, offset);
-            try self.add(record.digest, .{ .pack_id = pack_id, .offset = offset, .length = @intCast(record.data.len) });
-            offset = record.next;
+        const bounds = try pack.bounds(bytes);
+        var offset = bounds.start;
+        while (offset < bounds.end) {
+            const header = try pack.parseHeader(bytes[offset..bounds.end]);
+            const decoded = try pack.decodeOwned(self.entries.allocator, bytes[0..bounds.end], offset);
+            defer self.entries.allocator.free(decoded);
+            try self.add(header.digest, .{ .pack_id = pack_id, .offset = offset, .length = header.logical, .stored_length = header.stored, .codec = header.codec });
+            offset += header.size + header.stored;
         }
     }
 };
