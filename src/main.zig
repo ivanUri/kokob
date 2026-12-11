@@ -164,7 +164,7 @@ fn run(init: std.process.Init) !void {
             const json = try verifyJsonAlloc(allocator, report);
             defer allocator.free(json);
             try std.Io.File.stdout().writeStreamingAll(init.io, json);
-            try std.Io.File.stdout().writeStreamingAll(init.io, "\\n");
+            try std.Io.File.stdout().writeStreamingAll(init.io, "\n");
         } else {
             std.debug.print("verified references={d} reachable={d} physical={d} orphan={d} temporary={d} missing={d} corrupt={d} unexpected={d} recovery_required={} incomplete_transactions={d} diagnostics={d}{s}\n", .{ report.current_references, report.unique_reachable, report.physical_objects, report.orphan_objects, report.stale_temporary, report.missing_objects, report.corrupt_objects, report.unexpected_entries, report.recovery_required, report.incomplete_transactions, report.diagnostic_count, if (report.diagnostics_truncated) " (truncated)" else "" });
             for (report.diagnostics[0..report.diagnostic_count]) |diagnostic| {
