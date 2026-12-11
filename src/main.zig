@@ -37,6 +37,7 @@ fn verifyJsonAlloc(allocator: std.mem.Allocator, report: Engine.IntegrityReport)
         .incomplete_transactions = report.incomplete_transactions,
         .invalid_checkpoint_slots = report.invalid_checkpoint_slots,
         .checkpoint_image_fallback = report.checkpoint_image_fallback,
+        .directory_sync_supported = report.directory_sync_supported,
         .diagnostics_truncated = report.diagnostics_truncated,
         .diagnostics = diagnostics,
     }, .{});
@@ -174,7 +175,7 @@ fn run(init: std.process.Init) !void {
             try std.Io.File.stdout().writeStreamingAll(init.io, json);
             try std.Io.File.stdout().writeStreamingAll(init.io, "\n");
         } else {
-            std.debug.print("verified references={d} reachable={d} physical={d} orphan={d} temporary={d} missing={d} corrupt={d} unexpected={d} recovery_required={} incomplete_transactions={d} invalid_checkpoint_slots={d} checkpoint_image_fallback={} diagnostics={d}{s}\n", .{ report.current_references, report.unique_reachable, report.physical_objects, report.orphan_objects, report.stale_temporary, report.missing_objects, report.corrupt_objects, report.unexpected_entries, report.recovery_required, report.incomplete_transactions, report.invalid_checkpoint_slots, report.checkpoint_image_fallback, report.diagnostic_count, if (report.diagnostics_truncated) " (truncated)" else "" });
+            std.debug.print("verified references={d} reachable={d} physical={d} orphan={d} temporary={d} missing={d} corrupt={d} unexpected={d} recovery_required={} incomplete_transactions={d} invalid_checkpoint_slots={d} checkpoint_image_fallback={} directory_sync_supported={} diagnostics={d}{s}\n", .{ report.current_references, report.unique_reachable, report.physical_objects, report.orphan_objects, report.stale_temporary, report.missing_objects, report.corrupt_objects, report.unexpected_entries, report.recovery_required, report.incomplete_transactions, report.invalid_checkpoint_slots, report.checkpoint_image_fallback, report.directory_sync_supported, report.diagnostic_count, if (report.diagnostics_truncated) " (truncated)" else "" });
             for (report.diagnostics[0..report.diagnostic_count]) |diagnostic| {
                 std.debug.print("integrity {s}: {s}\n", .{ @tagName(diagnostic.kind), diagnostic.path[0..@as(usize, diagnostic.path_len)] });
             }
@@ -229,6 +230,7 @@ test "verify JSON includes status and bounded diagnostics" {
     try std.testing.expect(std.mem.indexOf(u8, json, "\"status\":\"corrupt\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, json, "\"missing_objects\":1") != null);
     try std.testing.expect(std.mem.indexOf(u8, json, "\"kind\":\"missing_object\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"directory_sync_supported\":") != null);
 }
 
 
