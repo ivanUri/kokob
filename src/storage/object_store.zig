@@ -2,6 +2,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const hash = @import("../core/hash.zig");
 const layout = @import("layout.zig");
+const durability = @import("durability.zig");
 
 pub const max_object_bytes = 1024 * 1024 * 1024;
 
@@ -33,7 +34,8 @@ pub fn put(allocator: Allocator, io: std.Io, root: []const u8, data: []const u8)
         error.PathAlreadyExists => try verify(allocator, io, root, &digest),
         else => return err,
     };
-    // The object file is durable before a WAL transaction can reference it.
+    durability.syncParentDirectory(allocator, target) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+    // The object file and its directory entry are durable before a WAL transaction can reference it.
     return digest;
 }
 
