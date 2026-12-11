@@ -486,7 +486,7 @@ pub const Engine = struct {
     fn scanStateDirectory(self: *Engine, report: *IntegrityReport) !void {
         const path = try self.allocator.print("{s}/state", .{self.root});
         defer self.allocator.free(path);
-        var dir = try std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true });
+        var dir = try std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true, .follow_symlinks = false });
         defer dir.close(self.io);
         var it = dir.iterate();
         while (try it.next(self.io)) |entry| {
@@ -505,7 +505,7 @@ pub const Engine = struct {
     fn scanSegmentsDirectory(self: *Engine, report: *IntegrityReport) !void {
         const path = try self.allocator.print("{s}/segments", .{self.root});
         defer self.allocator.free(path);
-        var dir = try std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true });
+        var dir = try std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true, .follow_symlinks = false });
         defer dir.close(self.io);
         var it = dir.iterate();
         while (try it.next(self.io)) |entry| {
@@ -576,7 +576,7 @@ pub const Engine = struct {
 
         const path = try self.allocator.print("{s}/objects", .{self.root});
         defer self.allocator.free(path);
-        var dir = try std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true });
+        var dir = try std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true, .follow_symlinks = false });
         defer dir.close(self.io);
         var shards = dir.iterate();
         while (try shards.next(self.io)) |shard| {
@@ -587,7 +587,7 @@ pub const Engine = struct {
                 addIntegrityDiagnostic(&report, .unexpected_entry, diagnostic_path);
                 continue;
             }
-            var sub = try dir.openDir(self.io, shard.name, .{ .iterate = true });
+            var sub = try dir.openDir(self.io, shard.name, .{ .iterate = true, .follow_symlinks = false });
             defer sub.close(self.io);
             var files = sub.iterate();
             while (try files.next(self.io)) |entry| {
@@ -605,13 +605,23 @@ pub const Engine = struct {
                 }
                 report.physical_objects += 1;
                 try physical.put(try self.allocator.dupe(u8, entry.name), {});
-                if (reachable.contains(entry.name)) continue;
-                report.orphan_objects += 1;
-                objects.verify(self.allocator, self.io, self.root, entry.name) catch |err| switch (err) {
-                    error.FileNotFound => {
-                        report.missing_objects += 1;
-                        addIntegrityDiagnostic(&report, .missing_object, diagnostic_path);
+                if (!reachable.contains(entry.name)) report.orphan_objects += 1;
+
+                // Open relative to the already-open shard and refuse symlink
+                // traversal. This closes the enumerate-then-open TOCTOU window.
+                const file = sub.openFile(self.io, entry.name, .{ .allow_directory = false, .follow_symlinks = false }) catch |err| switch (err) {
+                    error.SymLinkLoop, error.IsDir => {
+                        report.unexpected_entries += 1;
+                        addIntegrityDiagnostic(&report, .unexpected_entry, diagnostic_path);
+                        continue;
                     },
+                    else => return err,
+                };
+                const verification = blk: {
+                    defer file.close(self.io);
+                    break :blk objects.verifyFile(self.io, file, entry.name);
+                };
+                verification catch |err| switch (err) {
                     error.IntegrityCheckFailed, error.ObjectTooLarge => {
                         report.corrupt_objects += 1;
                         addIntegrityDiagnostic(&report, .corrupt_object, diagnostic_path);
@@ -630,17 +640,7 @@ pub const Engine = struct {
                 addIntegrityDiagnostic(&report, .missing_object, digest.*);
                 continue;
             }
-            objects.verify(self.allocator, self.io, self.root, digest.*) catch |err| switch (err) {
-                error.FileNotFound => {
-                    report.missing_objects += 1;
-                    addIntegrityDiagnostic(&report, .missing_object, digest.*);
-                },
-                error.IntegrityCheckFailed, error.ObjectTooLarge => {
-                    report.corrupt_objects += 1;
-                    addIntegrityDiagnostic(&report, .corrupt_object, digest.*);
-                },
-                else => return err,
-            };
+
         }
         return report;
     }
@@ -946,6 +946,33 @@ test "inventory reports missing and corrupt referenced objects" {
     }
     try std.testing.expect(saw_missing);
     try std.testing.expect(saw_corrupt);
+}
+
+test "inventory rejects symlink object entries without following them" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/inventory-symlink", .{tmp.sub_path});
+    defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root);
+    defer engine.deinit();
+
+    const digest = try objects.put(a, std.testing.io, root, "expected-object");
+    try engine.transact(&.{.{ .put_reference = .{ .key = "linked", .digest = digest } }});
+    const object_path = try objects.objectPath(a, root, &digest);
+    defer a.free(object_path);
+    try std.Io.Dir.cwd().deleteFile(std.testing.io, object_path);
+
+    const outside_path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/outside-object", .{tmp.sub_path});
+    defer a.free(outside_path);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = outside_path, .data = "expected-object" });
+    try std.Io.Dir.cwd().symLink(std.testing.io, outside_path, object_path, .{});
+
+    const report = try engine.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 1), report.missing_objects);
+    try std.testing.expectEqual(@as(usize, 1), report.unexpected_entries);
+    try std.testing.expectEqual(@as(usize, 0), report.corrupt_objects);
 }
 
 test "inventory recognizes Zig atomic temporary basenames" {
