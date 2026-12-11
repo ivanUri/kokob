@@ -5,7 +5,7 @@ const builtin = @import("builtin");
 /// POSIX libc is used because Zig 0.17's generic std.Io directory API has no
 /// directory-fsync operation. Windows currently reports unsupported rather
 /// than silently claiming power-loss durability.
-pub const SyncError = error{ DirectoryOpenFailed, DirectorySyncFailed, DirectorySyncUnsupported };
+pub const SyncError = error{ OutOfMemory, DirectoryOpenFailed, DirectorySyncFailed, DirectorySyncUnsupported };
 
 pub fn syncDirectory(allocator: std.mem.Allocator, path: []const u8) SyncError!void {
     if (builtin.os.tag == .linux or builtin.os.tag == .macos or builtin.os.tag == .freebsd) {
