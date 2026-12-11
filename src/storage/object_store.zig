@@ -1,6 +1,5 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const hash = @import("../core/hash.zig");
 const layout = @import("layout.zig");
 const durability = @import("durability.zig");
 
@@ -16,9 +15,63 @@ pub fn objectPath(allocator: Allocator, root: []const u8, digest: []const u8) ![
 }
 
 /// Store immutable full objects. Exact duplicate payloads share one object.
+pub const stream_buffer_bytes = 64 * 1024;
+pub const FileResult = struct { digest: [64]u8, size: u64 };
+
+const Source = union(enum) {
+    memory: []const u8,
+    file: std.Io.File,
+
+    fn size(self: Source, io: std.Io) !u64 {
+        return switch (self) {
+            .memory => |bytes| bytes.len,
+            .file => |file| (try file.stat(io)).size,
+        };
+    }
+
+    fn read(self: Source, io: std.Io, buffer: []u8, offset: u64) !void {
+        switch (self) {
+            .memory => |bytes| {
+                const start: usize = @intCast(offset);
+                if (start > bytes.len or buffer.len > bytes.len - start) return error.SourceChanged;
+                @memcpy(buffer, bytes[start..][0..buffer.len]);
+            },
+            .file => |file| if (try file.readPositionalAll(io, buffer, offset) != buffer.len) return error.SourceChanged,
+        }
+    }
+};
+
+fn transfer(io: std.Io, source: Source, size: u64, output: ?std.Io.File) ![64]u8 {
+    if (size > max_object_bytes) return error.ObjectTooLarge;
+    var buffer: [stream_buffer_bytes]u8 = undefined;
+    var hasher = std.crypto.hash.sha2.Sha256.init(.{});
+    var offset: u64 = 0;
+    while (offset < size) {
+        const count: usize = @intCast(@min(size - offset, buffer.len));
+        try source.read(io, buffer[0..count], offset);
+        hasher.update(buffer[0..count]);
+        if (output) |file| try file.writePositionalAll(io, buffer[0..count], offset);
+        offset += count;
+    }
+    if (try source.size(io) != size) return error.SourceChanged;
+    var raw: [32]u8 = undefined;
+    hasher.final(&raw);
+    return std.fmt.bytesToHex(raw, .lower);
+}
+
 pub fn put(allocator: Allocator, io: std.Io, root: []const u8, data: []const u8) ![64]u8 {
-    if (data.len > max_object_bytes) return error.ObjectTooLarge;
-    const digest = hash.sha256Hex(data);
+    return (try putSource(allocator, io, root, .{ .memory = data })).digest;
+}
+
+pub fn putFile(allocator: Allocator, io: std.Io, root: []const u8, input_path: []const u8) !FileResult {
+    const file = try std.Io.Dir.cwd().openFile(io, input_path, .{});
+    defer file.close(io);
+    return putSource(allocator, io, root, .{ .file = file });
+}
+
+fn putSource(allocator: Allocator, io: std.Io, root: []const u8, source: Source) !FileResult {
+    const size = try source.size(io);
+    const digest = try transfer(io, source, size, null);
     const target = try objectPath(allocator, root, &digest);
     defer allocator.free(target);
     const parent = try allocator.print("{s}/objects/{s}", .{ root, digest[0..2] });
@@ -26,12 +79,11 @@ pub fn put(allocator: Allocator, io: std.Io, root: []const u8, data: []const u8)
     const cwd = std.Io.Dir.cwd();
     try cwd.createDirPath(io, parent);
     durability.syncParentDirectory(allocator, parent) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
-
-    // Publish immutable objects atomically: readers never observe a partial blob.
     var atomic = try cwd.createFileAtomic(io, target, .{ .replace = false, .make_path = true });
     defer atomic.deinit(io);
     @import("crash_hook.zig").hit("blob-before-write");
-    try atomic.file.writePositionalAll(io, data, 0);
+    const copied = try transfer(io, source, size, atomic.file);
+    if (!std.mem.eql(u8, &digest, &copied)) return error.SourceChanged;
     @import("crash_hook.zig").hit("blob-written");
     try atomic.file.sync(io);
     @import("crash_hook.zig").hit("blob-synced");
@@ -46,9 +98,23 @@ pub fn put(allocator: Allocator, io: std.Io, root: []const u8, data: []const u8)
     };
     @import("crash_hook.zig").hit("blob-linked");
     durability.syncParentDirectory(allocator, target) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
-    // The object file and its directory entry are durable before a WAL transaction can reference it.
     @import("crash_hook.zig").hit("blob-directory-synced");
-    return digest;
+    return .{ .digest = digest, .size = size };
+}
+
+pub fn exportFile(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u8, output_path: []const u8) !void {
+    const path = try objectPath(allocator, root, digest);
+    defer allocator.free(path);
+    const cwd = std.Io.Dir.cwd();
+    const file = try cwd.openFile(io, path, .{});
+    defer file.close(io);
+    const source: Source = .{ .file = file };
+    var atomic = try cwd.createFileAtomic(io, output_path, .{ .replace = true });
+    defer atomic.deinit(io);
+    const actual = try transfer(io, source, try source.size(io), atomic.file);
+    if (!std.mem.eql(u8, &actual, digest)) return error.IntegrityCheckFailed;
+    try atomic.file.sync(io);
+    try atomic.replace(io);
 }
 
 pub fn get(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u8) ![]u8 {
