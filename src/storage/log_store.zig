@@ -5,7 +5,7 @@ const segment = @import("segment.zig");
 pub const segment_limit: usize = 64 * 1024 * 1024;
 pub const ManagerError = error{NoActiveSegment, TransactionAlreadyActive, TransactionNotActive, TransactionTooLarge, SegmentSequenceGap, SegmentChainMismatch, CorruptSegment, CheckpointAheadOfLog};
 
-pub fn LogStore(comptime Backend: type, comptime max_bytes: usize = segment_limit) type {
+pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
     return struct {
         const Self = @This();
         allocator: std.mem.Allocator,
@@ -354,7 +354,7 @@ test "fault injected sync failure does not report a durable commit" {
     const a = std.testing.allocator;
     var backend = backend_mod.MemoryFault.init(a);
     defer backend.deinit();
-    const TestLog = LogStore(*backend_mod.MemoryFault);
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
     var log = try TestLog.init(a, &backend, "fault-store");
     defer log.deinit();
     backend.fail_sync = true;
