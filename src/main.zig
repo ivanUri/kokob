@@ -19,7 +19,7 @@ fn verifyJsonAlloc(allocator: std.mem.Allocator, report: Engine.IntegrityReport)
         "corrupt"
     else if (report.recovery_required)
         "recovery_required"
-    else if (report.invalid_checkpoint_slots != 0 or report.checkpoint_image_fallback or report.stale_temporary != 0)
+    else if (report.invalid_checkpoint_slots != 0 or report.checkpoint_image_fallback or report.stale_temporary != 0 or !report.directory_sync_supported)
         "degraded"
     else
         "healthy";
@@ -182,7 +182,7 @@ fn run(init: std.process.Init) !void {
         }
         if (report.missing_objects != 0 or report.corrupt_objects != 0 or report.unexpected_entries != 0) return error.IntegrityCheckFailed;
         if (report.recovery_required) return error.RecoveryRequired;
-        if (report.invalid_checkpoint_slots != 0 or report.checkpoint_image_fallback or report.stale_temporary != 0) return error.Degraded;
+        if (report.invalid_checkpoint_slots != 0 or report.checkpoint_image_fallback or report.stale_temporary != 0 or !report.directory_sync_supported) return error.Degraded;
     } else {
         usage();
         return;
@@ -248,4 +248,14 @@ test "verify JSON reports recoverable checkpoint damage as degraded" {
     try std.testing.expect(std.mem.indexOf(u8, json, "\"status\":\"degraded\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, json, "\"invalid_checkpoint_slots\":1") != null);
     try std.testing.expect(std.mem.indexOf(u8, json, "\"kind\":\"invalid_checkpoint_slot\"") != null);
+}
+
+
+test "verify JSON reports unsupported namespace durability as degraded" {
+    var report: Engine.IntegrityReport = .{};
+    report.directory_sync_supported = false;
+    const json = try verifyJsonAlloc(std.testing.allocator, report);
+    defer std.testing.allocator.free(json);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"status\":\"degraded\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\"directory_sync_supported\":false") != null);
 }
