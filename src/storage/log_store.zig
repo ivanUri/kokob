@@ -285,9 +285,9 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             self.active_transaction = false;
         }
         pub fn checkpoint(self: *Self) !void {
-            const checkpoint = @import("checkpoint.zig");
+            const checkpoint_mod = @import("checkpoint.zig");
             self.generation += 1;
-            const value = checkpoint.Checkpoint{
+            const value = checkpoint_mod.Checkpoint{
                 .generation = self.generation,
                 .last_sequence = self.next_sequence - 1,
                 .committed_transactions = self.committed_transactions,
@@ -303,7 +303,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             } else {
                 try self.backend.create(path);
             }
-            const bytes = checkpoint.encode(value);
+            const bytes = checkpoint_mod.encode(value);
             try self.backend.writeAt(path, 0, &bytes);
             try self.backend.sync(path);
             self.checkpoint_valid = true;
