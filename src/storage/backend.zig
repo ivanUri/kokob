@@ -346,3 +346,35 @@ test "reordered durable record ranges are rejected by the hash chain" {
     _ = operation_frame_len;
     try std.testing.expectError(error.CorruptSegment, TestLog.init(a, &backend, "reorder-store"));
 }
+
+
+test "truncated committed tail is discarded and never replayed" {
+    const a = std.testing.allocator;
+    const log_mod = @import("log_store.zig");
+    const TestLog = log_mod.LogStore(*MemoryFault, log_mod.segment_limit);
+    var backend = MemoryFault.init(a);
+    defer backend.deinit();
+    {
+        var log = try TestLog.init(a, &backend, "truncate-store");
+        try log.beginReserved(@splat(0x63), "truncate-commit".len);
+        try log.operation("truncate-commit");
+        try log.commit();
+        log.deinit();
+    }
+    try backend.crash();
+    const path = "truncate-store/segments/segment-00000001.log";
+    const begin_len = log_mod.format.header_size + 16;
+    const operation_len = log_mod.format.header_size + 16 + "truncate-commit".len;
+    try backend.truncate(path, begin_len + operation_len);
+    try backend.crash();
+    var reopened = try TestLog.init(a, &backend, "truncate-store");
+    const Context = struct {
+        count: usize = 0,
+        pub fn apply(self: *@This(), _: [16]u8, _: []const u8) !void { self.count += 1; }
+    };
+    var context: Context = .{};
+    const summary = try reopened.replay(&context, Context.apply);
+    try std.testing.expectEqual(@as(u64, 0), summary.committed_transactions);
+    try std.testing.expectEqual(@as(usize, 0), context.count);
+    reopened.deinit();
+}
