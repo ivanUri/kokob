@@ -437,3 +437,28 @@ test "engine transact publishes a multi-mutation batch as one catalog generation
     defer reopened.deinit();
     try std.testing.expectEqualStrings("final-state", reopened.state);
 }
+
+
+test "corrupt catalog checkpoint image falls back to authoritative WAL replay" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/corrupt-image-store", .{tmp.sub_path});
+    defer a.free(root);
+    {
+        var engine = try Engine.open(a, std.testing.io, root);
+        try engine.transact(&.{.{ .replace_state = "authoritative-wal-state" }});
+        engine.deinit();
+    }
+    const image_path = try std.fmt.allocPrint(a, "{s}/state/catalog-1.bin", .{root});
+    defer a.free(image_path);
+    const image = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, image_path, a, .limited(1024 * 1024));
+    defer a.free(image);
+    try std.testing.expect(image.len > 80);
+    image[80] ^= 0x80;
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = image_path, .data = image });
+
+    var recovered = try Engine.open(a, std.testing.io, root);
+    defer recovered.deinit();
+    try std.testing.expectEqualStrings("authoritative-wal-state", recovered.state);
+}
