@@ -785,7 +785,42 @@ test "corrupt catalog checkpoint image falls back to authoritative WAL replay" {
 
     var recovered = try Engine.open(a, std.testing.io, root);
     defer recovered.deinit();
-    try std.testing.expectEqual(@as(usize, 1), try recovered.verify());
+    const report = try recovered.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 1), report.current_references);
+    try std.testing.expect(report.checkpoint_image_fallback);
+    try std.testing.expectEqual(@as(usize, 0), report.invalid_checkpoint_slots);
+}
+
+test "invalid newest checkpoint slot is reported while older slot replays suffix" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/invalid-checkpoint-slot", .{tmp.sub_path});
+    defer a.free(root);
+    {
+        var writer = try Engine.open(a, std.testing.io, root);
+        const first = try objects.put(a, std.testing.io, root, "first-checkpoint");
+        try writer.transact(&.{.{ .put_reference = .{ .key = "first", .digest = first } }});
+        const second = try objects.put(a, std.testing.io, root, "second-checkpoint");
+        try writer.transact(&.{.{ .put_reference = .{ .key = "second", .digest = second } }});
+        const slot = writer.log.generation % 2;
+        const checkpoint_path = try std.fmt.allocPrint(a, "{s}/state/checkpoint-{d}.bin", .{ root, slot });
+        defer a.free(checkpoint_path);
+        const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, checkpoint_path, a, .limited(1024 * 1024));
+        defer a.free(bytes);
+        try std.testing.expect(bytes.len > 0);
+        bytes[0] ^= 0x80;
+        try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = checkpoint_path, .data = bytes });
+        writer.deinit();
+    }
+
+    var recovered = try Engine.open(a, std.testing.io, root);
+    defer recovered.deinit();
+    const report = try recovered.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 2), report.current_references);
+    try std.testing.expectEqual(@as(usize, 1), report.invalid_checkpoint_slots);
+    try std.testing.expect(!report.checkpoint_image_fallback);
+    try std.testing.expectEqual(@as(usize, 0), report.missing_objects);
 }
 
 test "missing blob reference cannot commit" {
