@@ -124,3 +124,62 @@ for boundary in segment-footer-written segment-footer-synced segment-file-create
   fi
   echo "PASS rotation $boundary"
 done
+
+
+# Verify JSON exit states and prove that forensic verification is read-only.
+healthy_store="$tmp/json-healthy"
+"$bin" init "$healthy_store"
+healthy_json=$("$bin" verify --json "$healthy_store")
+printf '%s\n' "$healthy_json" | grep -q '"status":"healthy"'
+
+recovery_store="$tmp/json-recovery"
+"$bin" init "$recovery_store"
+printf 'old-a' > "$tmp/json-old-a"
+printf 'old-b' > "$tmp/json-old-b"
+printf 'new-a' > "$tmp/json-new-a"
+printf 'new-b' > "$tmp/json-new-b"
+"$bin" put a "$tmp/json-old-a" "$recovery_store"
+"$bin" put b "$tmp/json-old-b" "$recovery_store"
+KOKOB_CRASH_BOUNDARY=wal-operations "$bin" crash-batch a "$tmp/json-new-a" b "$tmp/json-new-b" "$recovery_store" > "$tmp/json-crash.log" 2>&1 &
+pid=$!
+for ((i=0;i<500;i++)); do
+  if grep -q 'KOKOB_BOUNDARY:wal-operations' "$tmp/json-crash.log" && [[ $(ps -o stat= -p "$pid") == T* ]]; then break; fi
+  kill -0 "$pid" || { cat "$tmp/json-crash.log"; exit 1; }
+  sleep .02
+done
+grep -q 'KOKOB_BOUNDARY:wal-operations' "$tmp/json-crash.log"
+[[ $(ps -o stat= -p "$pid") == T* ]]
+kill -KILL "$pid"
+status=0
+wait "$pid" || status=$?
+pid=
+[[ "$status" == 137 ]]
+wal="$recovery_store/segments/segment-00000001.log"
+before=$(sha256sum "$wal" | awk '{print $1}')
+set +e
+recovery_json=$("$bin" verify --json "$recovery_store" 2> "$tmp/json-verify.err")
+verify_status=$?
+set -e
+after=$(sha256sum "$wal" | awk '{print $1}')
+[[ "$verify_status" == 2 ]]
+[[ "$before" == "$after" ]]
+printf '%s\n' "$recovery_json" | grep -q '"status":"recovery_required"'
+"$bin" init "$recovery_store"
+repaired_json=$("$bin" verify --json "$recovery_store")
+printf '%s\n' "$repaired_json" | grep -q '"status":"healthy"'
+
+corrupt_store="$tmp/json-corrupt"
+"$bin" init "$corrupt_store"
+printf 'verify-corrupt' > "$tmp/json-corrupt-data"
+"$bin" put corrupt "$tmp/json-corrupt-data" "$corrupt_store"
+object=$(find "$corrupt_store/objects" -type f | grep -E '/[0-9a-f]{2}/[0-9a-f]{64}$' | head -n 1)
+[[ -n "$object" ]]
+printf X | dd of="$object" bs=1 seek=0 conv=notrunc status=none
+set +e
+corrupt_json=$("$bin" verify --json "$corrupt_store" 2> "$tmp/json-corrupt.err")
+corrupt_status=$?
+set -e
+[[ "$corrupt_status" == 3 ]]
+printf '%s\n' "$corrupt_json" | grep -q '"status":"corrupt"'
+printf '%s\n' "$corrupt_json" | grep -q '"corrupt_objects":1'
+echo "PASS JSON verify healthy/recovery_required/corrupt exit states and read-only behavior"
