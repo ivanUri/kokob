@@ -1023,13 +1023,10 @@ test "seeded operation faults hit reproducible trace positions and kinds" {
         }
         try std.testing.expect(injected);
         try std.testing.expectEqual(@as(usize, 1), backend.fault_events);
-        if (seed_value == 63) std.debug.print("MemoryFault seeded loop complete\\n", .{});
     }
 
     for (seen_kinds) |seen| try std.testing.expect(seen);
-    std.debug.print("MemoryFault kind coverage complete\\n", .{});
     for (seen_outcomes) |seen| try std.testing.expect(seen);
-    std.debug.print("MemoryFault outcome coverage complete\\n", .{});
 }
 
 
