@@ -1030,6 +1030,32 @@ test "inventory reports invalid checkpoint slots after WAL fallback" {
     try std.testing.expectEqual(digest, reader.catalog.find("sample").?);
 }
 
+test "inventory reports malformed object shards and filenames" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/invalid-object-namespace", .{tmp.sub_path});
+    defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root);
+    defer engine.deinit();
+    const digest = try objects.put(a, std.testing.io, root, "valid-object");
+    try engine.transact(&.{.{ .put_reference = .{ .key = "valid", .digest = digest } }});
+
+    const malformed_shard = try std.fmt.allocPrint(a, "{s}/objects/not-a-shard", .{root});
+    defer a.free(malformed_shard);
+    try std.Io.Dir.cwd().createDirPath(std.testing.io, malformed_shard);
+    const malformed_file = try std.fmt.allocPrint(a, "{s}/objects/{s}/not-a-digest", .{ root, digest[0..2] });
+    defer a.free(malformed_file);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = malformed_file, .data = "unexpected" });
+
+    const report = try engine.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 1), report.unique_reachable);
+    try std.testing.expectEqual(@as(usize, 1), report.physical_objects);
+    try std.testing.expectEqual(@as(usize, 2), report.unexpected_entries);
+    try std.testing.expectEqual(@as(usize, 0), report.missing_objects);
+    try std.testing.expectEqual(@as(usize, 0), report.corrupt_objects);
+}
+
 test "inventory rejects symlink object entries without following them" {
     if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
     const a = std.testing.allocator;
