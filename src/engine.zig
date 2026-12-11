@@ -271,7 +271,7 @@ pub const Engine = struct {
             if (payload.len == 0) return error.InvalidOperation;
             if (payload[0] == version.wal_operation or payload[0] == version.wal_import) {
                 if (staged_versions == null) staged_versions = try self.versions.clone();
-                try staged_versions.?.applyWal(payload);
+                if (staged_versions) |*state| try state.applyWal(payload);
             }
             if (payload[0] == state_operation) try self.validateReferences(payload[1..], true);
             if (payload[0] == snapshot_operation) {
@@ -608,6 +608,78 @@ pub const Engine = struct {
         try self.commitVersion(event);
     }
 
+    /// A bundle directory must be empty and exclusively controlled by the
+    /// caller. The journal is published last as its completion marker.
+    pub fn exportVersionBundle(self: *Engine, destination: []const u8) !void {
+        if (self.log.poisoned) return error.WriterPoisoned;
+        const cwd = std.Io.Dir.cwd();
+        try cwd.createDirPath(self.io, destination);
+        var dir = try cwd.openDir(self.io, destination, .{ .iterate = true, .follow_symlinks = false });
+        defer dir.close(self.io);
+        var it = dir.iterate();
+        if ((try it.next(self.io)) != null) return error.BundleNotEmpty;
+        const journal = try self.versions.encode();
+        defer self.allocator.free(journal);
+        var seen = std.AutoHashMap([32]u8, void).init(self.allocator);
+        defer seen.deinit();
+        var revisions = self.versions.revisions.valueIterator();
+        while (revisions.next()) |rev| if (rev.blob) |blob| {
+            const entry = try seen.getOrPut(blob.sha256);
+            if (entry.found_existing) continue;
+            const hex = std.fmt.bytesToHex(blob.sha256, .lower);
+            const path = try self.allocator.print("{s}/{s}.blob", .{ destination, &hex });
+            defer self.allocator.free(path);
+            try self.exportBlob(hex, path);
+        };
+        const path = try self.allocator.print("{s}/versions.kovj", .{destination});
+        defer self.allocator.free(path);
+        var atomic = try cwd.createFileAtomic(self.io, path, .{ .replace = false });
+        defer atomic.deinit(self.io);
+        try atomic.file.writePositionalAll(self.io, journal, 0);
+        try atomic.file.sync(self.io);
+        try atomic.link(self.io);
+        durability.syncParentDirectory(self.allocator, path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+        durability.syncParentDirectory(self.allocator, destination) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+    }
+
+    /// Import all historical logical bytes, check the journal and content
+    /// identities, then publish the entire version graph with a single WAL
+    /// operation. Failed import may leave orphan blobs, never a partial graph.
+    pub fn importVersionBundle(self: *Engine, source: []const u8) !void {
+        try self.requireVersionWriter();
+        if (self.versions.events.items.len != 0) return error.VersionStateNotEmpty;
+        var dir = try std.Io.Dir.cwd().openDir(self.io, source, .{ .follow_symlinks = false });
+        defer dir.close(self.io);
+        const file = try dir.openFile(self.io, "versions.kovj", .{ .allow_directory = false, .follow_symlinks = false });
+        defer file.close(self.io);
+        const size = (try file.stat(self.io)).size;
+        if (size > version.max_journal_bytes + 44 or size >= Log.max_batch_payload_bytes) return error.TransactionTooLarge;
+        const journal = try self.allocator.alloc(u8, @intCast(size));
+        defer self.allocator.free(journal);
+        if (try file.readPositionalAll(self.io, journal, 0) != journal.len or (try file.stat(self.io)).size != size) return error.InvalidVersionJournal;
+        var imported = try version.State.decode(self.allocator, journal);
+        defer imported.deinit();
+        var seen = std.AutoHashMap([32]u8, void).init(self.allocator);
+        defer seen.deinit();
+        var revisions = imported.revisions.valueIterator();
+        while (revisions.next()) |rev| if (rev.blob) |blob| {
+            const entry = try seen.getOrPut(blob.sha256);
+            if (entry.found_existing) continue;
+            const hex = std.fmt.bytesToHex(blob.sha256, .lower);
+            const filename = try self.allocator.print("{s}.blob", .{&hex});
+            defer self.allocator.free(filename);
+            // The caller controls the source directory for the duration of
+            // import. Hash verification remains mandatory after ingestion.
+            const check = try dir.openFile(self.io, filename, .{ .allow_directory = false, .follow_symlinks = false });
+            check.close(self.io);
+            const path = try self.allocator.print("{s}/{s}", .{ source, filename });
+            defer self.allocator.free(path);
+            const result = try objects.putFile(self.allocator, self.io, self.root, path);
+            if (!std.mem.eql(u8, &result.digest, &hex)) return error.BundleContentMismatch;
+        };
+        try self.importVersionJournal(journal);
+    }
+
     pub fn importVersionJournal(self: *Engine, journal: []const u8) !void {
         try self.requireVersionWriter();
         if (self.versions.events.items.len != 0) return error.VersionStateNotEmpty;
@@ -649,7 +721,7 @@ pub const Engine = struct {
             if (payload.len == 0) return error.InvalidOperation;
             try applyCatalogMutation(&self.catalog, payload);
             if (payload[0] == snapshot_operation) try self.registry.apply(payload);
-            try recoverVersionOnly(&self.versions, undefined, payload);
+            try recoverVersionOnly(&self.versions, @splat(0), payload);
         }
     };
 
@@ -1661,4 +1733,83 @@ test "packed content commits through WAL and survives snapshot restore" {
     try std.testing.expectEqual(@as(usize, 0), report.missing_objects);
     try std.testing.expectEqual(@as(usize, 0), report.corrupt_objects);
     try std.testing.expectEqual(@as(usize, 1), report.orphan_objects);
+}
+
+
+test "versioned revisions commit, retain history and survive checkpoint reopen" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer a.free(root);
+    const input = try a.print("{s}/input", .{root}); defer a.free(input);
+    const output = try a.print("{s}/output", .{root}); defer a.free(output);
+    const ns = version_event.namespaceId("demo");
+    var first: ids.RevisionId = undefined;
+    var second: ids.RevisionId = undefined;
+    {
+        var engine = try Engine.open(a, std.testing.io, root); defer engine.deinit();
+        _ = try engine.createNamespace("demo");
+        try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = input, .data = "first version" });
+        first = try engine.putRevisionFile(ns, "item", input, "meta-a", true);
+        _ = try engine.createVersionSnapshot(ns, "saved", null, "snapshot metadata");
+        try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = input, .data = "second version" });
+        second = try engine.putRevisionFile(ns, "item", input, "meta-b", false);
+        try engine.setVersionTag(ns, "release", .{ .revision = second });
+        _ = try engine.deleteVersionObject(ns, "item", "");
+        try std.testing.expect(engine.versions.head(ns, "item") == null);
+        try engine.restoreVersionSnapshot(version_event.snapshotId(ns, "saved"));
+        try std.testing.expectEqual(first, engine.versions.head(ns, "item").?.id);
+        try std.testing.expectError(error.SnapshotExists, engine.createVersionSnapshot(ns, "saved", null, ""));
+        const before = engine.log.committed_transactions;
+        const invalid = try version_event.revisionEvent(a, ns, "item", first, .{ .sha256 = @splat(0) }, "");
+        defer a.free(invalid);
+        try std.testing.expectError(error.RevisionConflict, engine.transactVersions(&.{invalid}));
+        try std.testing.expectEqual(before, engine.log.committed_transactions);
+    }
+    var reader = try Engine.openReadOnly(a, std.testing.io, root); defer reader.deinit();
+    try std.testing.expectEqual(first, reader.versions.head(ns, "item").?.id);
+    const history = try reader.versions.history(a, version_event.objectId(ns, "item")); defer a.free(history);
+    try std.testing.expectEqual(@as(usize, 3), history.len);
+    try std.testing.expectEqual(second, history[1]);
+    try std.testing.expectEqual(second, reader.versions.resolveTag(ns, "release").?.revision);
+    try reader.exportRevision(second, output);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, output, a, .limited(128)); defer a.free(bytes);
+    try std.testing.expectEqualStrings("second version", bytes);
+    const report = try reader.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 3), report.version_revisions);
+    try std.testing.expectEqual(@as(usize, 2), report.unique_reachable);
+    try std.testing.expectEqual(@as(usize, 0), report.orphan_objects);
+    try std.testing.expectEqual(@as(usize, 0), report.missing_objects);
+    try std.testing.expectError(error.ReadOnly, reader.createNamespace("blocked"));
+}
+
+test "portable version bundle imports graph atomically and preserves identity" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path}); defer a.free(root);
+    const source = try a.print("{s}/source", .{root}); defer a.free(source);
+    const target = try a.print("{s}/target", .{root}); defer a.free(target);
+    const bundle = try a.print("{s}/bundle", .{root}); defer a.free(bundle);
+    const input = try a.print("{s}/input", .{root}); defer a.free(input);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = input, .data = "portable bytes" });
+    var original = try Engine.open(a, std.testing.io, source); defer original.deinit();
+    const ns = try original.createNamespace("archive");
+    const id = try original.putRevisionFile(ns, "doc", input, "opaque", true);
+    _ = try original.createVersionSnapshot(ns, "point", null, "");
+    try original.exportVersionBundle(bundle);
+    try std.testing.expectError(error.BundleNotEmpty, original.exportVersionBundle(bundle));
+    {
+        var imported = try Engine.open(a, std.testing.io, target); defer imported.deinit();
+        try imported.importVersionBundle(bundle);
+        try std.testing.expectEqual(id, imported.versions.head(ns, "doc").?.id);
+        try std.testing.expectError(error.VersionStateNotEmpty, imported.importVersionBundle(bundle));
+    }
+    var reader = try Engine.openReadOnly(a, std.testing.io, target); defer reader.deinit();
+    try std.testing.expectEqual(id, reader.versions.head(ns, "doc").?.id);
+    const expected = try original.versions.encode(); defer a.free(expected);
+    const actual = try reader.versions.encode(); defer a.free(actual);
+    try std.testing.expectEqualSlices(u8, expected, actual);
+    const report = try reader.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 0), report.missing_objects);
 }
