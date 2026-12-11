@@ -91,6 +91,10 @@ test {
     _ = @import("storage/catalog.zig");
     _ = @import("storage/chunker.zig");
     _ = @import("storage/blob_manifest.zig");
+    _ = @import("storage/pack.zig");
+    _ = @import("storage/content_index.zig");
+    _ = @import("storage/chunk_store.zig");
+    _ = @import("storage/content_store.zig");
     _ = @import("storage/snapshot_registry.zig");
     _ = @import("storage/segment.zig");
     _ = @import("storage/transaction.zig");
