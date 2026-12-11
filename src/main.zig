@@ -54,7 +54,8 @@ fn isDegradedError(err: anyerror) bool {
 fn isCorruptionError(err: anyerror) bool {
     return err == error.IntegrityCheckFailed or err == error.CorruptSegment or err == error.MissingSegment or
         err == error.SegmentSequenceGap or err == error.InvalidFooter or err == error.InvalidFrame or
-        err == error.CatalogReplayMismatch or err == error.SnapshotReplayMismatch;
+        err == error.CatalogReplayMismatch or err == error.SnapshotReplayMismatch or
+        err == error.InvalidSegmentDirectory or err == error.SymLinkLoop or err == error.NotDir;
 }
 
 fn isVerifyJsonArgs(init: std.process.Init) bool {
