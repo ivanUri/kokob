@@ -1,0 +1,74 @@
+# KokoB Roadmap
+
+The roadmap is use-case neutral. It prioritizes correctness and a stable general-purpose storage contract before application integrations.
+
+## Phase 0 — Design baseline
+- [x] General-purpose, domain-neutral product definition.
+- [x] Separate logical object, revision, content and physical identities.
+- [x] Define Store, Namespace, Object, Blob, Revision, Snapshot, Tag and Transaction.
+- [x] Define layered architecture and module boundaries.
+- [ ] Finalize key encoding, metadata representation and deletion semantics.
+- [ ] Finalize binary format and durability decisions.
+
+## Phase 1 — Reliable local store
+- [ ] Replace prototype text manifest with versioned binary records.
+- [ ] Implement transaction log and commit protocol.
+- [ ] Atomic publication of committed metadata.
+- [ ] Recovery after process interruption.
+- [ ] Single-writer cross-process locking.
+- [ ] Multiple-reader committed-state semantics.
+- [ ] Fault injection and end-to-end tests.
+- [ ] Full integrity verification.
+
+**Exit:** interrupted operations recover deterministically; no incomplete transaction is exposed as committed.
+
+## Phase 2 — Content storage
+- [ ] Streaming reader/writer API.
+- [ ] Chunker interface.
+- [ ] Benchmark fixed-size and FastCDC.
+- [ ] Content-addressed chunk storage.
+- [ ] Append-only pack writer/reader.
+- [ ] Rebuildable content index.
+- [ ] Per-chunk Zstandard compression.
+- [ ] Cross-object and cross-revision deduplication.
+- [ ] Storage statistics.
+
+## Phase 3 — Versioned object engine
+- [ ] Namespaces and logical objects.
+- [ ] Immutable revisions and manifests.
+- [ ] Namespace and explicit-set snapshots.
+- [ ] History and version diff.
+- [ ] Restore and export.
+- [ ] Opaque metadata.
+- [ ] Tags and references.
+
+## Phase 4 — Maintenance and scale
+- [ ] Safe mark-and-sweep garbage collection.
+- [ ] Pack compaction.
+- [ ] Cache and index optimization.
+- [ ] Read concurrency.
+- [ ] Benchmark suite and regression tracking.
+- [ ] Format verification and repair tooling.
+
+## Phase 5 — Stable developer experience
+- [ ] Stable Zig API.
+- [ ] CLI and machine-readable output.
+- [ ] C ABI.
+- [ ] Documentation and examples.
+- [ ] Import/export and format migration support.
+
+## Phase 6 — Optional integrations
+- [ ] Filesystem tree adapter.
+- [ ] Web archive adapter.
+- [ ] Dataset/artifact adapter.
+- [ ] JSON/document convenience adapter.
+- [ ] Rust and Node.js bindings.
+- [ ] Optional server and remote backend.
+
+## Deferred until justified
+- Multi-writer MVCC.
+- Distributed replication.
+- SQL query engine.
+- Vector search.
+- Domain-specific schemas in the core.
+- Mandatory delta encoding.
