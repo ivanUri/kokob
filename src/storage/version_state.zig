@@ -52,7 +52,7 @@ pub const State = struct {
         return next;
     }
     pub fn apply(self: *State, event: []const u8) !void {
-        if (event.len == 0 or self.events.items.len >= max_events or event.len > max_journal_bytes - self.journal_bytes -| 4) return error.VersionJournalLimit;
+        if (event.len == 0 or self.events.items.len >= max_events or event.len > (max_journal_bytes - self.journal_bytes) -| 4) return error.VersionJournalLimit;
         try self.events.ensureUnusedCapacity(self.allocator, 1);
         const owned = try self.allocator.dupe(u8, event);
         self.events.appendAssumeCapacity(owned);
@@ -272,3 +272,55 @@ pub const State = struct {
         }
     }
 };
+
+test "namespace isolation, explicit snapshot overlays, tags and stable journal" {
+    const a = std.testing.allocator;
+    var state = State.init(a); defer state.deinit();
+    const ns = ev.namespaceId("demo");
+    const other = ev.namespaceId("other");
+    const ns_event = try ev.namespaceEvent(a, "demo"); defer a.free(ns_event);
+    try state.apply(ns_event);
+    const other_event = try ev.namespaceEvent(a, "other"); defer a.free(other_event);
+    try state.apply(other_event);
+    const first = try ev.revisionEvent(a, ns, "item", null, .{ .sha256 = @splat(1) }, "meta1"); defer a.free(first);
+    try state.apply(first);
+    const rev1 = state.head(ns, "item").?;
+    const other_first = try ev.revisionEvent(a, other, "item", null, .{ .sha256 = @splat(1) }, ""); defer a.free(other_first);
+    try state.apply(other_first);
+    try std.testing.expect(!std.mem.eql(u8, &rev1.object.bytes, &state.head(other, "item").?.object.bytes));
+    const second = try ev.revisionEvent(a, ns, "item", rev1.id, .{ .sha256 = @splat(2) }, "meta2"); defer a.free(second);
+    try state.apply(second);
+    const rev2 = state.head(ns, "item").?;
+    const additional = try ev.revisionEvent(a, ns, "extra", null, .{ .sha256 = @splat(3) }, ""); defer a.free(additional);
+    try state.apply(additional);
+    const items = try state.capture(a, ns); defer a.free(items);
+    const full = try ev.snapshotEvent(a, ns, "full", true, items, ""); defer a.free(full);
+    try state.apply(full);
+    const snap = try ev.snapshotEvent(a, ns, "selected", false, &.{.{ .object = rev1.object, .revision = rev1.id }}, ""); defer a.free(snap);
+    try state.apply(snap);
+    const diff = try state.diffSnapshots(ev.snapshotId(ns, "full"), ev.snapshotId(ns, "selected"));
+    try std.testing.expectEqual(@as(usize, 1), diff.changed);
+    try std.testing.expectEqual(@as(usize, 1), diff.removed);
+    const restore = try ev.restoreEvent(a, ev.snapshotId(ns, "selected")); defer a.free(restore);
+    try state.apply(restore);
+    try std.testing.expectEqual(rev1.id, state.head(ns, "item").?.id);
+    try std.testing.expect(state.head(ns, "extra") != null);
+    try std.testing.expectEqual(rev2.id, state.last(ns, "item").?);
+    const tag = try ev.tagEvent(a, ns, "release", .{ .revision = rev1.id }); defer a.free(tag);
+    try state.apply(tag);
+    const moved = try ev.tagEvent(a, ns, "release", .{ .snapshot = ev.snapshotId(ns, "full") }); defer a.free(moved);
+    try state.apply(moved);
+    try std.testing.expectEqual(ev.snapshotId(ns, "full"), state.resolveTag(ns, "release").?.snapshot);
+    const untag = try ev.tagEvent(a, ns, "release", null); defer a.free(untag);
+    try state.apply(untag);
+    try std.testing.expect(state.resolveTag(ns, "release") == null);
+    const encoded = try state.encode(); defer a.free(encoded);
+    var reopened = try State.decode(a, encoded); defer reopened.deinit();
+    const encoded_again = try reopened.encode(); defer a.free(encoded_again);
+    try std.testing.expectEqualSlices(u8, encoded, encoded_again);
+    const history_ids = try reopened.history(a, rev1.object); defer a.free(history_ids);
+    try std.testing.expectEqual(@as(usize, 2), history_ids.len);
+    try std.testing.expect((try reopened.diff(history_ids[0], history_ids[1])).content_changed);
+    encoded[12] ^= 1;
+    try std.testing.expectError(error.InvalidVersionJournal, State.decode(a, encoded));
+}

@@ -1813,3 +1813,20 @@ test "portable version bundle imports graph atomically and preserves identity" {
     const report = try reader.verifyInventory();
     try std.testing.expectEqual(@as(usize, 0), report.missing_objects);
 }
+
+test "version batch rejects invalid second event without publishing first" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path}); defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root); defer engine.deinit();
+    const first = try version_event.namespaceEvent(a, "new"); defer a.free(first);
+    const bad = try version_event.revisionEvent(a, version_event.namespaceId("missing"), "item", null, .{ .sha256 = @splat(1) }, ""); defer a.free(bad);
+    const before = engine.log.committed_transactions;
+    try std.testing.expectError(error.NamespaceNotFound, engine.transactVersions(&.{ first, bad }));
+    try std.testing.expectEqual(before, engine.log.committed_transactions);
+    try std.testing.expectEqual(@as(usize, 0), engine.versions.namespaces.count());
+    const second = try version_event.namespaceEvent(a, "second"); defer a.free(second);
+    try engine.transactVersions(&.{ first, second });
+    try std.testing.expectEqual(@as(usize, 2), engine.versions.namespaces.count());
+    try std.testing.expectEqual(before+1, engine.log.committed_transactions);
+}

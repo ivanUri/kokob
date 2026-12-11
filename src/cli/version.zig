@@ -22,7 +22,7 @@ fn id(text: []const u8) ![16]u8 {
 fn nibble(c: u8) !u8 {
     return switch (c) { '0'...'9' => c-'0', 'a'...'f' => c-'a'+10, else => error.InvalidVersionId };
 }
-fn metadata(init: std.process.Init, args: []const []const u8, i: usize) ![]u8 {
+fn metadata(init: std.process.Init, args: anytype, i: usize) ![]u8 {
     if (args.len <= i) return init.gpa.alloc(u8, 0);
     return std.Io.Dir.cwd().readFileAlloc(init.io, args[i], init.gpa, .limited(ev.max_metadata));
 }
@@ -44,7 +44,7 @@ fn revisionJson(init: std.process.Init, engine: *Engine, rev: engine_mod.version
         .parent = hexOptional(rev.parent), .blob = blobHex(rev.blob), .ordinal = rev.ordinal, .metadata_hex = meta });
 }
 
-pub fn run(init: std.process.Init, args: []const []const u8) !void {
+pub fn run(init: std.process.Init, args: anytype) !void {
     if (args.len < 4) return error.InvalidArguments;
     const root = args[2]; const command = args[3]; const a = init.gpa;
     const read_only = eq(command, "namespaces") or eq(command, "objects") or eq(command, "history") or eq(command, "head") or
