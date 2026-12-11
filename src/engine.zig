@@ -1077,6 +1077,10 @@ test "inventory rejects symlink object entries without following them" {
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = outside_path, .data = "expected-object" });
     try std.Io.Dir.cwd().symLink(std.testing.io, outside_path, object_path, .{});
     try std.testing.expectError(error.SymLinkLoop, objects.verify(a, std.testing.io, root, &digest));
+    try std.testing.expectError(error.SymLinkLoop, objects.get(a, std.testing.io, root, &digest));
+    const export_path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/symlink-export", .{tmp.sub_path});
+    defer a.free(export_path);
+    try std.testing.expectError(error.SymLinkLoop, objects.exportFile(a, std.testing.io, root, &digest, export_path));
 
     const report = try engine.verifyInventory();
     try std.testing.expectEqual(@as(usize, 1), report.missing_objects);
