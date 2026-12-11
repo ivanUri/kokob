@@ -24,6 +24,10 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
         generation: u64 = 0,
         checkpoint_valid: bool = false,
         poisoned: bool = false,
+        current_path: []const u8 = "",
+        segment_first_sequence: u64 = 0,
+        segment_last_sequence: u64 = 0,
+        segment_record_count: u64 = 0,
 
         pub fn init(allocator: std.mem.Allocator, backend: Backend, root: []const u8) !Self {
             var self = Self{ .allocator = allocator, .backend = backend, .root = try allocator.dupe(u8, root) };
@@ -212,11 +216,6 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             self.segment_last_sequence = 0;
             self.segment_record_count = 0;
         }
-
-        current_path: []const u8 = "",
-        segment_first_sequence: u64 = 0,
-        segment_last_sequence: u64 = 0,
-        segment_record_count: u64 = 0,
 
         fn appendRecord(self: *Self, kind: format.RecordType, payload: []const u8) !void {
             if (self.poisoned) return error.WriterPoisoned;
