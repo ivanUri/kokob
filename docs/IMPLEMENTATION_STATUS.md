@@ -1,20 +1,20 @@
 # KokoB Implementation Status
 
 **Last verified:** 2026-12-12 04:16 Asia/Ho_Chi_Minh  
-**Branch:** `feature/p0-reliable-local-store-exit-gate`  
-**Base main SHA:** `b00cb6b01139bb53cdbb060edba5c8bc39feb4f5`  
-**Latest follow-up code head:** `cbf76adea7bd3f17420697a645787d2be7b0cfb1` (CI pending).
-**Verified code head:** `a7c08b6d5e3f1d453b5d1d161468f024969c2970` (the current tree is identical; the two later commits only added and removed temporary test diagnostics)  
-**PR:** [#4 — P0: harden integrity diagnostics and persistence crash boundaries](https://github.com/ivanUri/kokob/pull/4)  
+**Branch:** `feature/p1-streaming-content-engine`  
+**Base main SHA:** `a9b2050b49ae82dc34d7b69c98ea141bae300dc1`  
+**Latest P1 code:** `a98cd2949b1c7542590a7457cfdd0507f2795f85` (UNVERIFIED).
+**Last verified P0 PR head:** `b90f45f9101147fb4c5aaa72b9734df9784f76cd`  
+**PR:** [#5 — P1 Content Engine](https://github.com/ivanUri/kokob/pull/5)  
 **Toolchain:** Zig 0.17.1  
-**CI evidence:** [run 48877414020](https://github.com/ivanUri/kokob/actions/runs/48877414020) — all jobs PASS.  
+**P0 CI evidence:** [run 48878963858](https://github.com/ivanUri/kokob/actions/runs/48878963858) — all jobs PASS; P1 not checked.  
 **Local build:** Not run in this execution environment; exact-head GitHub Actions is the build/test evidence.
 
 ## Overall status
 
-**P0 Reliable Local Store: PASS and merged. P1 streaming batch: CI pending.**
+**P0 Reliable Local Store: PASS and merged. P1 implementation pushed; verification deferred, exit gate OPEN.**
 
-P0 is complete under the explicitly documented platform durability contract. No P1 code was added in this execution batch. Existing partial P1 work remains separate and is not certified by the P0 result.
+P0 is complete under the documented durability contract. P1 code is present on PR #5 and is not certified by P0 results.
 
 ## Core invariants
 
@@ -105,12 +105,7 @@ Process-kill evidence is not power-loss evidence. The crash matrix currently run
 
 ## P1 status
 
-P1 work exists in earlier commits (including partial streaming/chunking/manifest/pack primitives), but it remains incomplete and was not extended in this batch. P0 is now verified; P1 can proceed as a separate implementation phase without treating its existing partial modules as complete.
-
-## Next action
-
-Merge PR #4 after reviewing the final diff. Then continue P1 from its own implementation handoff and verify the existing partial content primitives before adding more features.
-
+See final P1 batch entry below for coverage, limits, and unrun verification commands.
 
 ## Follow-up hardening — 2026-12-12 04:23+07
 
@@ -131,3 +126,44 @@ Merge PR #4 after reviewing the final diff. Then continue P1 from its own implem
 - Compatibility: existing v1 pack and manifest formats retained. A different chunk configuration for an already-published blob can still yield ManifestCollision; no automatic re-encoding or GC. Caller must serialize access; writer borrows Store and must deinit before Store deinit.
 - Verification: new code and tests UNVERIFIED until CI reports results. Local build unavailable in this connector environment.
 - Next: verify CI, fix regressions; implement bounded multi-record pack publication (currently one chunk per pack), robust index rebuild and alternate-config reuse policy; integrate chunked references with Engine WAL only after publication durability and migration semantics are defined. Then compression, metrics and RSS benchmarks. P1 remains OPEN.
+
+
+## P1 implementation batch — 2026-12-12
+
+**Status: IMPLEMENTED / UNVERIFIED for the implemented scope. P1 exit gate remains OPEN.** No build, test, CI polling or benchmark execution was performed in this batch, at the user's request. Do not infer a successful build from these commits.
+
+- Branch: `feature/p1-streaming-content-engine`, PR [#5](https://github.com/ivanUri/kokob/pull/5). P0 merged at `a9b2050b49ae82dc34d7b69c98ea141bae300dc1`; P1 is not merged.
+- `fcf3f2c`: streaming writer, incremental SHA-256, file import/export, cancellation and regression tests.
+- `e27abc9`: immutable multi-record packs, atomic rotation, sealed envelope, index rebuild, positional reads, optional Zstandard.
+- `eeba188`: Engine/WAL integration, mixed loose/packed snapshots, partial read and integrity metrics.
+- `5658bc9`: manifest v2 with full chunk configuration, v1 decoding, typed blob boundaries, golden chunking vector, referenced/physical byte counters.
+- `5e38b89`: Linux P1 process-kill script, mixed codec/rotation/missing-pack/corruption tests, deterministic CLI benchmark and CDC insertion test.
+- Latest code `a98cd2949b1c7542590a7457cfdd0507f2795f85`: typed pack boundaries, canonical hex parser and explicit directory-sync barrier before committing packed references.
+
+| Task | Implementation state | Remaining gate |
+|---|---|---|
+| P1.1 Streaming | Bounded writer; import/verify/export; finish/abort; convenience API | Runtime RSS, short-I/O and cancellation fault coverage |
+| P1.2 Chunker | Fixed and gear v1; golden/split/insertion tests; versioned config | Measured fixed vs gear comparison; gear is not FastCDC |
+| P1.3 Identity | Typed BlobId/ChunkId/PackId boundaries; logical SHA-256 unchanged | API review |
+| P1.4 Chunk storage | Ordered manifest; first layout wins; reconstruction, range read, WAL ordering | Cross-version/crash evidence |
+| P1.5 Pack storage | 16 MiB immutable batch packs; versioned header, SHA-256 seal, atomic rotation | Crash/corruption tests unrun |
+| P1.6 Content index | Rebuildable locator index; offsets, stored/logical length, codec; duplicate verification | Scale/rebuild performance; no persisted checkpoint |
+| P1.7 Compression | Optional system libzstd, threshold, level, savings, frame/size/digest validation | Pin distribution dependency; linked builds unverified |
+| P1.8 Metrics | Verify JSON counters and ratios; benchmark script and RSS budget | Execute benchmark and report measured results |
+
+Existing `put` stays loose; explicit `put-chunked`, `put-fixed`, `put-zstd` opt into packed ingestion. WAL/catalog keep canonical hex SHA-256. New reader accepts legacy v1 raw packs/manifests; older binaries cannot read new sealed packs/v2 manifests. Loose representation is preferred when present; fall back only on missing loose source, not corruption. Physical/orphan counts count representations; reachable counts distinct digests. Index rebuild fails closed on corrupt/missing packs, potentially returning a corrupt status/error name rather than complete per-blob diagnostics. Range reads authenticate touched chunks and manifest framing, not the complete blob.
+
+Limits: 1 GiB blob, 65,536 manifest entries, 4 MiB logical chunk, 16 MiB pack, 1,048,576 unique index entries. RSS scales with index size, not measured. Abort may leave sealed orphan packs; never delete automatically. No persisted index checkpoint, GC, repack, automatic migration, multi-writer or power-loss certification. Windows namespace sync unsupported. Optional libzstd is not vendored/pinned; builds without `-Dzstd=true` reject compressed packs. Upstream reference https://facebook.github.io/zstd/doc/api_manual_latest.html. Default codec raw; packed algorithm gear_v1. No FastCDC equivalence or performance superiority claimed.
+
+### Verification commands (run when user requests)
+```sh
+zig build
+zig build test
+zig build -Dzstd=true
+zig build test -Dzstd=true
+zig build -Dcrash-hooks=true
+bash scripts/test-p1-crash.sh
+zig build -Doptimize=ReleaseFast -Dzstd=true
+python3 scripts/benchmark-p1.py --zstd --mib 16 64 256 --rounds 3 --build-mode ReleaseFast --filesystem <filesystem>
+```
+The Zstd commands require compatible system libzstd. Re-run P0 regression matrix. Record exact commit, OS/filesystem, linked codec version, throughput, latency, peak RSS and exact reconstruction; `--rss-limit-mib` enforces an explicit Linux budget. Cache is uncontrolled. No CI check until requested. Fix failures and merge only after verification; P1 exit gate remains OPEN.

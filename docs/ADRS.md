@@ -378,3 +378,19 @@ The read-only verifier emits one of five statuses:
 - Invalid derived checkpoints are distinguishable from authoritative WAL corruption; WAL replay can recover the catalog.
 - Read-only verify never truncates WAL, rewrites checkpoints or deletes temporary files.
 - Writable open is the recovery path for supported final-tail recovery.
+
+
+## ADR-032 — Packed publication and stable identity
+**Status:** Implemented; verification pending.
+- Logical SHA-256 identity is independent of layout/codec. Existing loose data and WAL stay readable.
+- Manifest v2 stores algorithm/config; v1 remains readable. First valid published layout wins. Old clients cannot read new formats.
+- KOPS header, KOPK records, KOPE footer (body length and SHA-256). Bounded atomic pack publication, file sync then link then directory sync. Chunks before manifest before WAL. Re-sync publication directories before committing existing packed references.
+- Derived index rebuild validates records; no independent authoritative index. Partial range read validates touched chunks, not full blob digest.
+- Packed ingestion remains opt-in until regression and performance gates pass. No automatic migration/GC.
+
+## ADR-033 — Optional Zstandard
+**Status:** Implemented; distribution pin and tests pending.
+- Optional system libzstd via `-Dzstd=true`; raw default. Reference https://facebook.github.io/zstd/doc/api_manual_latest.html.
+- Raw records v1; compressed records v2 with codec, logical/stored lengths, CRC-protected header and SHA-256 of logical bytes. Configurable level, threshold and savings; small/incompressible chunks stay raw.
+- Decode accepts one exact frame, declared size <= 4 MiB, checks decoded length and digest. Unsupported codec fails explicitly.
+- Record linked version in benchmarks; pin/review distributable dependency before release.
