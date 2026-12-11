@@ -836,3 +836,30 @@ test "batch reservation rejects missing and excess operations" {
     try std.testing.expectError(error.TransactionReservationExceeded, clean_log.operation("two"));
     clean_log.abort();
 }
+
+
+test "directory sync failure during segment creation fails closed" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    backend.fail_directory_sync = true;
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
+    try std.testing.expectError(error.InjectedDirectorySyncFailure, TestLog.init(a, &backend, "dirsync-create-store"));
+}
+
+test "directory sync failure during rotation poisons writer" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    const TestLog = LogStore(*backend_mod.MemoryFault, 768);
+    var log = try TestLog.init(a, &backend, "dirsync-rotate-store");
+    defer log.deinit();
+    try log.beginReserved(@splat(0x71), 180);
+    try log.operation("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    try log.commit();
+    backend.fail_directory_sync = true;
+    try std.testing.expectError(error.InjectedDirectorySyncFailure, log.beginReserved(@splat(0x72), 180));
+    try std.testing.expect(log.poisoned);
+}
