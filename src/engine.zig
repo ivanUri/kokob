@@ -460,7 +460,6 @@ pub const Engine = struct {
         recovery_required: bool = false,
         incomplete_transactions: u64 = 0,
         unexpected_entries: usize = 0,
-        invalid_checkpoint_slots: usize = 0,
         checkpoint_image_fallback: bool = false,
         diagnostic_count: usize = 0,
         diagnostics_truncated: bool = false,
@@ -560,7 +559,6 @@ pub const Engine = struct {
             .invalid_checkpoint_slots = self.log.invalid_checkpoint_slots,
             .recovery_required = self.log.needs_recovery,
             .incomplete_transactions = self.log.incomplete_transactions,
-            .invalid_checkpoint_slots = @intCast(self.log.invalid_checkpoint_slots),
             .checkpoint_image_fallback = self.checkpoint_image_fallback,
         };
         if ((self.log.invalid_checkpoint_slot_mask & 1) != 0) addIntegrityDiagnostic(&report, .invalid_checkpoint_slot, "state/checkpoint-0.bin");
@@ -823,7 +821,7 @@ test "invalid newest checkpoint slot is reported while older slot replays suffix
     defer recovered.deinit();
     const report = try recovered.verifyInventory();
     try std.testing.expectEqual(@as(usize, 2), report.current_references);
-    try std.testing.expectEqual(@as(usize, 1), report.invalid_checkpoint_slots);
+    try std.testing.expectEqual(@as(u64, 1), report.invalid_checkpoint_slots);
     try std.testing.expect(!report.checkpoint_image_fallback);
     try std.testing.expectEqual(@as(usize, 0), report.missing_objects);
 }
