@@ -847,3 +847,33 @@ test "segment enumeration rejects distant missing segment" {
     try backend.create("gap/segments/segment-00000004.log");
     try std.testing.expectError(error.SegmentSequenceGap, LogStore(*B, segment_limit).init(a, &backend, "gap"));
 }
+
+test "invalid newest checkpoint falls back to older committed anchor" {
+    const a = std.testing.allocator;
+    const B = @import("backend.zig").MemoryFault;
+    const CP = @import("checkpoint.zig");
+    var backend = B.init(a);
+    defer backend.deinit();
+    const T = LogStore(*B, segment_limit);
+    {
+        var log = try T.init(a, &backend, "checkpoint-fallback");
+        defer log.deinit();
+        try log.beginReserved(@splat(1), 3);
+        try log.operation("one");
+        try log.commit();
+        try log.checkpoint();
+        const invalid = CP.Checkpoint{
+            .generation = 2,
+            .last_sequence = 0,
+            .committed_transactions = 1,
+            .committed_operations = 0,
+            .log_digest = segment.zero_digest,
+        };
+        const bytes = CP.encode(invalid);
+        try backend.atomicWrite("checkpoint-fallback/state/checkpoint-0.bin", &bytes);
+    }
+    var reopened = try T.init(a, &backend, "checkpoint-fallback");
+    defer reopened.deinit();
+    try std.testing.expect(reopened.checkpoint_valid);
+    try std.testing.expectEqual(@as(u64, 1), reopened.generation);
+}
