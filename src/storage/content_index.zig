@@ -1,6 +1,9 @@
 const std = @import("std");
 const pack = @import("pack.zig");
-pub const Locator = struct { pack_id: u64, offset: u64, length: u32, stored_length: u32, codec: pack.Codec };
+pub const Locator = struct {
+    pack_id: u64, offset: u64, length: u32, stored_length: u32, codec: pack.Codec,
+    pub fn packId(self: Locator) @import("../core/ids.zig").PackId { return .{ .number = self.pack_id }; }
+};
 pub const Index = struct {
     entries: std.AutoHashMap([32]u8, Locator),
     physical_records: u64 = 0,

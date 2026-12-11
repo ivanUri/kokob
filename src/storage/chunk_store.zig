@@ -1,5 +1,6 @@
 const std = @import("std");
 const pack = @import("pack.zig");
+const ids = @import("../core/ids.zig");
 const Index = @import("content_index.zig").Index;
 const compression = @import("compression.zig");
 const crash = @import("crash_hook.zig");
@@ -18,8 +19,8 @@ pub const Store = struct {
     read_only: bool = false,
     physical_bytes: u64 = 0,
 
-    fn path(self: *const Store, id: u64) ![]u8 {
-        return std.fmt.allocPrint(self.allocator, "{s}/packs/pack-{d:0>8}.bin", .{self.root, id});
+    fn path(self: *const Store, id: ids.PackId) ![]u8 {
+        return std.fmt.allocPrint(self.allocator, "{s}/packs/pack-{d:0>8}.bin", .{self.root, id.number});
     }
 
     pub fn open(a: std.mem.Allocator, io: std.Io, root: []const u8) !Store {
@@ -57,7 +58,7 @@ pub const Store = struct {
         }
         if (count != highest) return error.MissingPack;
         while (self.next_id <= highest) : (self.next_id += 1) {
-            const p = try self.path(self.next_id);
+            const p = try self.path(.{ .number = self.next_id });
             defer a.free(p);
             const bytes = try self.readPack(p);
             defer a.free(bytes);
@@ -137,7 +138,7 @@ pub const Store = struct {
             if (self.pending.entries.count() == 0) return;
             const store = self.store;
             if (store.next_id > Index.max_entries) return error.IndexLimit;
-            const path = try store.path(store.next_id);
+            const path = try store.path(.{ .number = store.next_id });
             defer store.allocator.free(path);
             try store.index.entries.ensureUnusedCapacity(@intCast(self.pending.entries.count()));
             const footer = pack.seal(self.bytes.items);
@@ -188,7 +189,7 @@ pub const Store = struct {
 
     pub fn get(self: *Store, digest: [32]u8) ![]u8 {
         const locator = self.index.findChunk(.{ .sha256 = digest }) orelse return error.MissingChunk;
-        const p = try self.path(locator.pack_id);
+        const p = try self.path(locator.packId());
         defer self.allocator.free(p);
         const file = try self.openPack(p);
         defer file.close(self.io);

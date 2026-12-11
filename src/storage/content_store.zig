@@ -143,6 +143,17 @@ pub const Store = struct {
         return .{ .sha256 = try self.putFileWithCompression(input_path, config, policy) };
     }
 
+    /// Files were synced before link. Re-establish directory durability before
+    /// committing a previously published reference, including an orphan.
+    pub fn syncPublicationDirectories(self: *Store) !void {
+        for ([_][]const u8{ "packs", "manifests" }) |folder| {
+            const path = try self.allocator.print("{s}/{s}", .{self.root, folder});
+            defer self.allocator.free(path);
+            durability.syncDirectory(self.allocator, path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+        }
+        durability.syncDirectory(self.allocator, self.root) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+    }
+
     pub fn verifyId(self: *Store, digest: ids.BlobId) !void { try self.verify(digest.sha256); }
     pub fn exportId(self: *Store, digest: ids.BlobId, output_path: []const u8) !void { try self.exportFile(digest.sha256, output_path); }
 

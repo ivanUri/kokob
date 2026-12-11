@@ -8,6 +8,7 @@ const manifest = @import("storage/manifest.zig");
 const objects = @import("storage/object_store.zig");
 const ContentStore = @import("storage/content_store.zig").Store;
 const chunker = @import("storage/chunker.zig");
+const ids = @import("core/ids.zig");
 const compression = @import("storage/compression.zig");
 const SnapshotRegistry = @import("storage/snapshot_registry.zig").Registry;
 const key = @import("core/key.zig");
@@ -216,25 +217,25 @@ pub const Engine = struct {
         return &self.content.?;
     }
 
-    fn verifyBlob(self: *Engine, digest: []const u8) !void {
+    fn verifyBlob(self: *Engine, digest: []const u8, for_commit: bool) !void {
         objects.verify(self.allocator, self.io, self.root, digest) catch |err| switch (err) {
             error.FileNotFound => {
-                var binary: [32]u8 = undefined;
-                _ = try std.fmt.hexToBytes(&binary, digest);
+                const id = try ids.BlobId.fromHex(digest);
                 const content = try self.contentStore(false);
-                try content.verifyId(.{ .sha256 = binary });
+                try content.verifyId(id);
+                if (for_commit) try content.syncPublicationDirectories();
             },
             else => return err,
         };
     }
 
     // Validate externally supplied catalog images before writing any WAL bytes.
-    fn validateReferences(self: *Engine, state: []const u8) !void {
+    fn validateReferences(self: *Engine, state: []const u8, for_commit: bool) !void {
         if (state.len > max_state_bytes) return error.StateTooLarge;
         var parsed = try Catalog.decode(self.allocator, state);
         defer parsed.deinit();
         var it = parsed.entries.valueIterator();
-        while (it.next()) |digest| try self.verifyBlob(digest);
+        while (it.next()) |digest| try self.verifyBlob(digest, for_commit);
     }
 
     fn commitOperations(self: *Engine, operations: []const []const u8) !void {
@@ -256,12 +257,12 @@ pub const Engine = struct {
         errdefer if (staged_state_owned) staged_state.deinit();
         for (operations) |payload| {
             if (payload.len == 0) return error.InvalidOperation;
-            if (payload[0] == state_operation) try self.validateReferences(payload[1..]);
+            if (payload[0] == state_operation) try self.validateReferences(payload[1..], true);
             if (payload[0] == snapshot_operation) {
                 if (payload.len < 3) return error.InvalidOperation;
                 const name_len = std.mem.readInt(u16, payload[1..3], .little);
                 if (payload.len < 3 + @as(usize, name_len)) return error.InvalidOperation;
-                try self.validateReferences(payload[3 + @as(usize, name_len)..]);
+                try self.validateReferences(payload[3 + @as(usize, name_len)..], true);
             }
             try applyCatalogMutation(&staged_state, payload);
             if (payload[0] == snapshot_operation) try staged_registry.apply(payload);
@@ -367,7 +368,7 @@ pub const Engine = struct {
                 },
                 .put_reference => |put| blk: {
                     if (!key.isSafeName(put.key) or put.key.len > 180) return error.InvalidKey;
-                    try self.verifyBlob(&put.digest);
+                    try self.verifyBlob(&put.digest, true);
                     const payload = try self.allocator.alloc(u8, 3 + put.key.len + 64);
                     payload[0] = put_operation;
                     std.mem.writeInt(u16, payload[1..3], @intCast(put.key.len), .little);
@@ -441,10 +442,9 @@ pub const Engine = struct {
                 // output path or other operation failed.
                 objects.verify(self.allocator, self.io, self.root, &digest) catch |source_err| switch (source_err) {
                     error.FileNotFound => {
-                        var binary: [32]u8 = undefined;
-                        _ = try std.fmt.hexToBytes(&binary, &digest);
+                        const id = try ids.BlobId.fromHex(&digest);
                         const store = try self.contentStore(false);
-                        return store.exportId(.{ .sha256 = binary }, output_path);
+                        return store.exportId(id, output_path);
                     },
                     else => return source_err,
                 };
@@ -514,11 +514,11 @@ pub const Engine = struct {
         var checked: usize = 0;
         var it = self.catalog.entries.valueIterator();
         while (it.next()) |digest| {
-            try self.verifyBlob(digest);
+            try self.verifyBlob(digest, false);
             checked += 1;
         }
         var snapshots_it = self.registry.entries.valueIterator();
-        while (snapshots_it.next()) |state| try self.validateReferences(state.*);
+        while (snapshots_it.next()) |state| try self.validateReferences(state.*, false);
         return checked;
     }
 
@@ -718,9 +718,8 @@ pub const Engine = struct {
             }
             report.physical_objects += 1;
             report.packed_objects += 1;
-            var binary: [32]u8 = undefined;
-            _ = try std.fmt.hexToBytes(&binary, hex);
-            const manifest_data = store.readManifest(binary) catch |err| {
+            const id = try ids.BlobId.fromHex(hex);
+            const manifest_data = store.readManifest(id.sha256) catch |err| {
                 if (!isContentCorruption(err)) return err;
                 report.corrupt_objects += 1;
                 addIntegrityDiagnostic(report, .corrupt_object, path);
