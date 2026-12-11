@@ -847,6 +847,33 @@ test "directory sync failure may persist the new name before returning an error"
     try std.testing.expectEqualStrings("new", restored);
 }
 
+test "create and write after-effect failures are visible only until crash" {
+    const a = std.testing.allocator;
+    var backend = MemoryFault.init(a);
+    defer backend.deinit();
+
+    backend.setFaultSchedule(0x1001, 0, .create, true);
+    try std.testing.expectError(error.InjectedCreateFailure, backend.create("state/new"));
+    try std.testing.expect(backend.files.contains("state/new"));
+    try backend.crash();
+    try std.testing.expect((try backend.readAll("state/new")) == null);
+
+    try backend.create("state/file");
+    try backend.writeAt("state/file", 0, "old");
+    try backend.sync("state/file");
+    backend.clearFaults();
+    backend.setFaultSchedule(0x1002, 0, .write, true);
+    try std.testing.expectError(error.InjectedWriteFailure, backend.writeAt("state/file", 3, "-new"));
+    const live = (try backend.readAll("state/file")).?;
+    defer a.free(live);
+    try std.testing.expectEqualStrings("old-new", live);
+    try backend.crash();
+
+    const restored = (try backend.readAll("state/file")).?;
+    defer a.free(restored);
+    try std.testing.expectEqualStrings("old", restored);
+}
+
 test "file sync failure after effect may preserve the new durable bytes" {
     const a = std.testing.allocator;
     var backend = MemoryFault.init(a);
