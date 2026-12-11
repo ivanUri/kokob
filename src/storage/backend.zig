@@ -35,9 +35,7 @@ pub const FileSystem = struct {
             },
             else => return err,
         };
-        if (mode == .exclusive) {
-            durability.syncParentDirectory(self.allocator, path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
-        }
+        if (mode == .exclusive) self.syncParentDirectory(path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
     }
     pub fn releaseLock(self: *FileSystem) void {
         if (self.lock_file) |file| file.close(self.io);
@@ -52,7 +50,7 @@ pub const FileSystem = struct {
     pub fn create(self: *FileSystem, path: []const u8) !void {
         const file = try std.Io.Dir.cwd().createFile(self.io, path, .{ .exclusive = true, .read = true, .lock = .exclusive });
         file.close(self.io);
-        durability.syncParentDirectory(self.allocator, path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+        self.syncParentDirectory(path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
     }
     pub fn writeAt(self: *FileSystem, path: []const u8, offset: u64, bytes: []const u8) !void {
         const file = std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive }) catch |err| switch (err) {
@@ -74,7 +72,13 @@ pub const FileSystem = struct {
         try atomic.file.writePositionalAll(self.io, bytes, 0);
         try atomic.file.sync(self.io);
         try atomic.replace(self.io);
-        durability.syncParentDirectory(self.allocator, path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+        self.syncParentDirectory(path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+    }
+    pub fn syncDirectory(self: *FileSystem, path: []const u8) !void {
+        try durability.syncDirectory(self.allocator, path);
+    }
+    pub fn syncParentDirectory(self: *FileSystem, path: []const u8) !void {
+        try durability.syncParentDirectory(self.allocator, path);
     }
     pub fn sync(self: *FileSystem, path: []const u8) !void {
         const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive });
@@ -90,6 +94,8 @@ pub const MemoryFault = struct {
     fail_after_bytes: ?usize = null,
     max_write_size: usize = std.math.maxInt(usize),
     fail_sync: bool = false,
+    fail_directory_sync: bool = false,
+    directory_sync_count: usize = 0,
     written: usize = 0,
     fault_seed: u64 = 0,
     durable: std.StringHashMap([]u8),
@@ -113,6 +119,7 @@ pub const MemoryFault = struct {
     pub fn clearFaults(self: *MemoryFault) void {
         self.fail_after_bytes = null;
         self.fail_sync = false;
+        self.fail_directory_sync = false;
         self.max_write_size = std.math.maxInt(usize);
     }
     pub fn deinit(self: *MemoryFault) void {
@@ -141,6 +148,15 @@ pub const MemoryFault = struct {
     pub fn acquireReadLock(_: *MemoryFault, _: []const u8) !void {}
     pub fn tryAcquireLock(_: *MemoryFault, _: []const u8) !void {}
     pub fn releaseLock(_: *MemoryFault) void {}
+    pub fn syncDirectory(self: *MemoryFault, _: []const u8) !void {
+        if (self.fail_directory_sync) return error.InjectedDirectorySyncFailure;
+        self.directory_sync_count += 1;
+    }
+    pub fn syncParentDirectory(self: *MemoryFault, path: []const u8) !void {
+        const index = std.mem.lastIndexOfScalar(u8, path, '/') orelse return self.syncDirectory(".");
+        const parent = if (index == 0) path[0..1] else path[0..index];
+        return self.syncDirectory(parent);
+    }
     pub fn readAll(self: *MemoryFault, path: []const u8) !?[]u8 {
         const entry = self.files.get(path) orelse return null;
         return try self.allocator.dupe(u8, entry.items);
@@ -148,6 +164,8 @@ pub const MemoryFault = struct {
     pub fn create(self: *MemoryFault, path: []const u8) !void {
         if (self.files.contains(path)) return error.PathAlreadyExists;
         _ = try self.get(path);
+        try self.syncParentDirectory(path);
+        try self.sync(path);
     }
     pub fn writeAt(self: *MemoryFault, path: []const u8, offset: u64, bytes: []const u8) !void {
         const target = try self.get(path);
@@ -191,6 +209,8 @@ pub const MemoryFault = struct {
         try list.appendSlice(self.allocator, replacement);
         self.allocator.free(replacement);
         try self.files.put(try self.allocator.dupe(u8, path), list);
+        // The new name is not durable until the parent directory sync succeeds.
+        try self.syncParentDirectory(path);
         const durable_copy = try self.allocator.dupe(u8, bytes);
         if (self.durable.fetchRemove(path)) |old| {
             self.allocator.free(old.key);
@@ -378,4 +398,22 @@ test "truncated committed tail is discarded and never replayed" {
     try std.testing.expectEqual(@as(u64, 0), summary.committed_transactions);
     try std.testing.expectEqual(@as(usize, 0), context.count);
     reopened.deinit();
+}
+
+
+test "directory sync fault prevents atomic publication from replacing durable image" {
+    const a = std.testing.allocator;
+    var backend = MemoryFault.init(a);
+    defer backend.deinit();
+    try backend.atomicWrite("state/catalog.bin", "old-image");
+    try backend.crash();
+
+    backend.fail_directory_sync = true;
+    try std.testing.expectError(error.InjectedDirectorySyncFailure, backend.atomicWrite("state/catalog.bin", "new-image"));
+    try backend.crash();
+    backend.clearFaults();
+
+    const restored = (try backend.readAll("state/catalog.bin")).?;
+    defer a.free(restored);
+    try std.testing.expectEqualStrings("old-image", restored);
 }
