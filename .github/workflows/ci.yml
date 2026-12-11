@@ -24,6 +24,10 @@ jobs:
         run: zig build
       - name: Test
         run: zig build test
+      - name: Cross-process writer lock test
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash scripts/test-cross-process-lock.sh
       - name: Process-kill crash/reopen test
         if: runner.os == 'Linux'
         shell: bash
