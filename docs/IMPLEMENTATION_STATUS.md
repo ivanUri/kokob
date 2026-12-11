@@ -125,3 +125,10 @@
 - V2 encodes deterministic snapshot registry after the catalog, under the existing image checksum and WAL anchor. V1 remains readable.
 - V2 recovery restores both structures and applies committed suffix; invalid image falls back to full replay. WAL prefix still scanned.
 - Combined image capped at 60 MiB; larger state falls back to WAL recovery. CI UNVERIFIED. P0 exit gate remains open; P1 not started.
+
+## Main correctness batch — 2026-12-12
+- 1bf97467625237adb58af6ca541d6fad8d59366c: single ownership transfer during Engine.open, canonical catalog validation, early poisoned transaction rejection, digest verification before export.
+- 17cb3a58014bf9d9a6b947ef82fd6ef44477544e: registry framing included in serialized budget; roundtrip/replacement/truncation test.
+- 4b5919b48f3d38c737c9881f306d754ea375f671: nonempty batch atomicity and snapshot replacement/reopen regression test.
+- Baseline merge 923b6de CI run 48860301460 succeeded. New code tests UNVERIFIED until exact head CI completes; no local build performed.
+- Next: verify new CI, then A2 segment recovery and A3 checkpoint anchor correctness. P0 remains open, P1 gated.
