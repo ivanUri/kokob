@@ -338,6 +338,10 @@ pub const Engine = struct {
     pub fn checkpointValid(self: *const Engine) bool {
         return self.log.checkpoint_valid;
     }
+
+    pub fn directorySyncSupported() bool {
+        return @import("storage/durability.zig").directorySyncSupported();
+    }
 };
 
 
