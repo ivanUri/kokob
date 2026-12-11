@@ -538,3 +538,41 @@ test "every transaction write cut preserves the previous durable commit" {
         try std.testing.expectEqual(@as(usize, 1), ctx.count);
     }
 }
+
+
+test "validated checkpoint restores prefix and replays only committed suffix" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
+    {
+        var log = try TestLog.init(a, &backend, "incremental-store");
+        try log.beginReserved(@splat(11), "prefix".len);
+        try log.operation("prefix");
+        try log.commit();
+        try log.checkpoint();
+        try log.beginReserved(@splat(12), "suffix".len);
+        try log.operation("suffix");
+        try log.commit();
+        log.deinit();
+    }
+    try backend.crash();
+    {
+        var reopened = try TestLog.init(a, &backend, "incremental-store");
+        try std.testing.expect(reopened.checkpoint_valid);
+        const Context = struct {
+            count: usize = 0,
+            pub fn apply(self: *@This(), _: [16]u8, payload: []const u8) !void {
+                try std.testing.expectEqualStrings("suffix", payload);
+                self.count += 1;
+            }
+        };
+        var context: Context = .{};
+        const summary = try reopened.replayAfterCheckpoint(&context, Context.apply);
+        try std.testing.expectEqual(@as(u64, 2), summary.committed_transactions);
+        try std.testing.expectEqual(@as(u64, 2), summary.committed_operations);
+        try std.testing.expectEqual(@as(usize, 1), context.count);
+        reopened.deinit();
+    }
+}
