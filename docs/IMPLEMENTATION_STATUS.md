@@ -1,10 +1,11 @@
 # KokoB Implementation Status
 
-**Last updated:** 2026-12-12  
-**Branch:** feature/p0-recovery-hardening  
-**Base:** main at 8dc6ab9e04207ff77f17ecd42a7859ff5d20b7df  
+**Last updated:** 2026-12-12 03:xx Asia/Ho_Chi_Minh  
+**Branch:** feature/p0-reliable-local-store-exit-gate  
+**Base:** main at b00cb6b01139bb53cdbb060edba5c8bc39feb4f5  
 **Toolchain:** Zig 0.17.1  
-**CI:** Linux build, unit tests and process-kill test passed on commit 2acfb8c015db9d0effbbde80b438dbc0f98bf264. Latest commit a3fd83a222e2361e533bfc87521eb3a5550cb36e: Linux build/unit/cross-process lock/process-kill PASS; Windows build/unit PASS; macOS job queued.  
+**CI baseline:** main commit b00cb6b01139bb53cdbb060edba5c8bc39feb4f5 — Linux build/unit/cross-process lock/process-kill/crash matrix PASS; Windows build/unit PASS; macOS queued in run 48866411990.  
+**Current feature batch:** implementation commits are listed in the latest execution note below. Exact feature-head CI is UNVERIFIED until its PR workflow completes.  
 **Purpose:** authoritative implementation handoff. Update this file in every implementation batch.
 
 ## Product and architecture invariants
@@ -176,3 +177,39 @@ P0 exit gate remains OPEN; user will run tests later. P1.1 partial: 81b9dc8 boun
 - 373d26d: ContentStore composes chunker + chunk store + KOBM manifest; chunk-level dedup across blobs; reconstruct and verify whole blob SHA-256. Manifests atomically published separately.
 - 8c...: tests registered in main (see actual commit).
 - Limitations: no Engine/catalog integration; pack granularity currently one chunk per immutable pack (not packed multi-record append-only); no pack footer/sealing/compaction; index rebuilt in memory, not persisted; no streaming chunk-to-pack writer (put takes []const u8); P1.7 compression absent. No build/test/CI verification. P0 exit gate remains open. Next: fix CI/compiler issues first, then true multi-record append-only pack with footer and bounded rotation, Engine content-object API integration and streaming ingest.
+
+
+## Current execution — P0 integrity and persistence-boundary batch (2026-12-12)
+
+**Branch:** `feature/p0-reliable-local-store-exit-gate`  
+**Base:** `b00cb6b01139bb53cdbb060edba5c8bc39feb4f5`  
+**Implementation commits:**
+- `9565da2283a5c8539d99d4c4a82f256fe8173863` — read-only integrity inventory reports missing/corrupt reachable blobs rather than aborting; adds bounded diagnostics, state/segment inventory checks and regression tests.
+- `9cc89a5550fba2f72fc9117e09d09f041e4bf7ef` — crash hooks around atomic checkpoint/catalog temporary write, file sync, rename and directory sync; segment namespace create/sync boundaries.
+- `235fc7343f644ca58fcc3d3483972d2881f4fa6e` — segment footer write/sync failpoints during rotation.
+- `c2e34f1d9ad4b02040b9bd6d3ba4b27b0ccd3b1a` — CLI prints bounded integrity diagnostics and fails on missing/corrupt references.
+- `46e499ff685e882cf37f3634816f1cdf226159be` — process-kill matrix expanded for checkpoint internals, multi-operation atomicity and actual segment rotation.
+- `b5b734651c62ad4112bfb392923e4d0f00d7f8ba` — include the legacy working manifest in the known state inventory.
+- `48d2abdf85eac9a44b1736c136ba8df544218afe` — qualify diagnostic enum references in regression tests.
+
+**Implemented, not yet certified:**
+- Inventory reports missing referenced objects, corrupt referenced objects, stale temporary files and unexpected entries with a fixed 128-entry diagnostic cap.
+- Verifier recognizes Zig File.Atomic's 16-hex temporary basenames in known state/object directories. Temporary files are reported, never deleted.
+- Crash hooks cover checkpoint and catalog image temporary-write/sync/rename/directory-sync, plus segment footer write/sync and new segment create/directory-sync. Hooks remain disabled unless `-Dcrash-hooks=true`.
+- Crash-hook build uses a 4 KiB segment budget only for deterministic rotation tests; normal builds retain 64 MiB.
+- Test-only `crash-batch` command exercises two-reference commits without adding a production CLI command.
+- Process-kill tests now assert all-old/all-new for two-operation transactions and that a rotation-triggering candidate is not exposed.
+
+**Verification:**
+- New feature-branch Zig build: UNVERIFIED.
+- New feature-branch unit tests: UNVERIFIED.
+- Expanded Linux crash matrix: UNVERIFIED.
+- No local Zig executable/build environment was available in the execution container; rely on the exact-head GitHub Actions workflow before any PASS claim.
+- Main baseline CI run 48866411990: Linux PASS, Windows PASS, macOS queued at last inspection.
+
+**Known remaining P0 work:**
+- Complete MemoryFault's separate durable-file-byte and durable-directory-entry model, including deterministic operation-index/fault-kind schedules and both possible outcomes around failed namespace sync.
+- Verify the expanded process-kill matrix on Linux at the exact feature head.
+- Wait for macOS baseline and feature CI; Windows directory metadata sync remains unsupported and is explicitly not a power-loss durability claim.
+- Decide/document historical WAL reference retention for inventory; orphan classification is not deletion authorization.
+- Re-run full P0 exit-gate review only after all exact-head tests are green. P0 remains OPEN; P1 remains gated.
