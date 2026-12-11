@@ -475,6 +475,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             self.transaction_hash.final(&digest);
             @memcpy(payload[24..56], &digest);
             try self.appendRecord(.transaction_commit, &payload);
+            @import("crash_hook.zig").hit("wal-commit-written");
             self.backend.sync(self.current_path) catch |err| {
                 self.poisoned = true;
                 return err;
