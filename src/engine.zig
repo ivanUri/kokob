@@ -2,6 +2,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 
 const layout = @import("storage/layout.zig");
+const Catalog = @import("storage/catalog.zig").Catalog;
 const manifest = @import("storage/manifest.zig");
 const objects = @import("storage/object_store.zig");
 const snapshots = @import("storage/snapshot_store.zig");
@@ -27,7 +28,7 @@ pub const Engine = struct {
     io: std.Io,
     root: []const u8,
     log: Log,
-    state: []u8,
+    catalog: Catalog,
     read_only: bool = false,
 
     pub fn open(allocator: Allocator, io: std.Io, root: []const u8) !Engine {
@@ -52,12 +53,12 @@ pub const Engine = struct {
             .io = io,
             .root = try allocator.dupe(u8, root),
             .log = log,
-            .state = try allocator.dupe(u8, ""),
+            .catalog = Catalog.init(allocator),
             .read_only = read_only,
         };
         errdefer {
             allocator.free(self.root);
-            allocator.free(self.state);
+            self.catalog.deinit();
         }
         var restored_checkpoint = false;
         if (self.log.checkpoint_valid) {
@@ -73,10 +74,11 @@ pub const Engine = struct {
                         image.committed_operations == self.log.checkpoint_operations and
                         std.mem.eql(u8, &image.log_digest, &self.log.checkpoint_digest))
                     {
-                        const restored = try allocator.dupe(u8, image.state);
-                        allocator.free(self.state);
-                        self.state = restored;
-                        restored_checkpoint = true;
+                        if (Catalog.decode(allocator, image.state)) |restored| {
+                            self.catalog.deinit();
+                            self.catalog = restored;
+                            restored_checkpoint = true;
+                        } else |_| {}
                     }
                 } else |_| {}
             }
@@ -94,9 +96,9 @@ pub const Engine = struct {
             defer allocator.free(legacy);
             if (legacy.len != 0) {
                 if (read_only) {
-                    const restored = try allocator.dupe(u8, legacy);
-                    allocator.free(self.state);
-                    self.state = restored;
+                    const restored = try Catalog.decode(allocator, legacy);
+                    self.catalog.deinit();
+                    self.catalog = restored;
                 } else {
                     const payload = try allocator.alloc(u8, legacy.len + 1);
                     defer allocator.free(payload);
@@ -111,7 +113,7 @@ pub const Engine = struct {
 
     pub fn deinit(self: *Engine) void {
         self.log.deinit();
-        self.allocator.free(self.state);
+        self.catalog.deinit();
         self.allocator.free(self.root);
     }
 
@@ -133,24 +135,28 @@ pub const Engine = struct {
         return id;
     }
 
-    fn applyCatalogMutation(allocator: Allocator, current: []const u8, payload: []const u8) ![]u8 {
+    fn applyCatalogMutation(current: *Catalog, payload: []const u8) !void {
         if (payload.len == 0) return error.InvalidOperation;
         switch (payload[0]) {
-            state_operation => return allocator.dupe(u8, payload[1..]),
+            state_operation => {
+                const next = try Catalog.decode(current.allocator, payload[1..]);
+                current.deinit();
+                current.* = next;
+            },
             put_operation => {
                 if (payload.len < 3 + 64) return error.InvalidOperation;
                 const key_len = std.mem.readInt(u16, payload[1..3], .little);
                 if (key_len == 0 or key_len > 180 or payload.len != 3 + key_len + 64) return error.InvalidOperation;
                 const logical_key = payload[3 .. 3 + key_len];
                 if (!key.isSafeName(logical_key)) return error.InvalidKey;
-                return manifest.upsert(allocator, current, logical_key, payload[3 + key_len ..]);
+                try current.put(logical_key, payload[3 + key_len ..]);
             },
             snapshot_operation => {
                 if (payload.len < 3) return error.InvalidOperation;
                 const name_len = std.mem.readInt(u16, payload[1..3], .little);
                 if (name_len == 0 or name_len > 180 or payload.len < 3 + name_len) return error.InvalidOperation;
                 if (!key.isSafeName(payload[3 .. 3 + name_len])) return error.InvalidSnapshotName;
-                return allocator.dupe(u8, current);
+                return;
             },
             else => return error.UnknownOperation,
         }
@@ -184,9 +190,9 @@ pub const Engine = struct {
             if (total_bytes > max_state_bytes) return error.TransactionTooLarge;
         }
 
-        var staged_state = try self.allocator.dupe(u8, self.state);
+        var staged_state = try self.catalog.clone();
         var staged_state_owned = true;
-        errdefer if (staged_state_owned) self.allocator.free(staged_state);
+        errdefer if (staged_state_owned) staged_state.deinit();
         for (operations) |payload| {
             if (payload.len == 0) return error.InvalidOperation;
             if (payload[0] == state_operation) try self.validateReferences(payload[1..]);
@@ -196,13 +202,7 @@ pub const Engine = struct {
                 if (payload.len < 3 + @as(usize, name_len)) return error.InvalidOperation;
                 try self.validateReferences(payload[3 + @as(usize, name_len)..]);
             }
-            const next = try applyCatalogMutation(self.allocator, staged_state, payload);
-            if (next.len > max_state_bytes) {
-                self.allocator.free(next);
-                return error.StateTooLarge;
-            }
-            self.allocator.free(staged_state);
-            staged_state = next;
+            try applyCatalogMutation(&staged_state, payload);
         }
 
         const id = self.transactionIdForOperations(operations);
@@ -214,8 +214,8 @@ pub const Engine = struct {
             return error.CommitOutcomeUnknown;
         };
 
-        self.allocator.free(self.state);
-        self.state = staged_state;
+        self.self.catalog.deinit();
+        self.catalog = staged_state;
         staged_state_owned = false;
         errdefer self.log.poisoned = true;
         for (operations) |payload| {
@@ -229,13 +229,15 @@ pub const Engine = struct {
             std.debug.print("kokob: checkpoint deferred: {s}\n", .{@errorName(err)});
             return;
         };
+        const serialized = self.catalog.encode() catch return;
+        defer self.allocator.free(serialized);
         const image = checkpoint_image.encode(self.allocator, .{
             .generation = self.log.generation,
             .last_sequence = self.log.checkpoint_sequence,
             .committed_transactions = self.log.checkpoint_transactions,
             .committed_operations = self.log.checkpoint_operations,
             .log_digest = self.log.checkpoint_digest,
-            .state = self.state,
+            .state = serialized,
         }) catch |err| {
             std.debug.print("kokob: catalog checkpoint image deferred: {s}\n", .{@errorName(err)});
             return;
@@ -323,7 +325,7 @@ pub const Engine = struct {
             return self.log.backend.atomicWrite(path, data);
         }
         const next = try applyCatalogMutation(self.allocator, self.state, payload);
-        self.allocator.free(self.state);
+        self.self.catalog.deinit();
         self.state = next;
     }
 
@@ -339,8 +341,8 @@ pub const Engine = struct {
 
     pub fn getFile(self: *Engine, logical_key: []const u8, output_path: []const u8) !void {
         if (self.log.poisoned) return error.WriterPoisoned;
-        const digest = manifest.find(self.state, logical_key) orelse return error.KeyNotFound;
-        const data = try objects.get(self.allocator, self.io, self.root, digest);
+        const digest = self.catalog.find(logical_key) orelse return error.KeyNotFound;
+        const data = try objects.get(self.allocator, self.io, self.root, &digest);
         defer self.allocator.free(data);
         try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = output_path, .data = data });
     }
@@ -348,7 +350,9 @@ pub const Engine = struct {
     pub fn snapshot(self: *Engine, name: []const u8) !void {
         if (self.read_only) return error.ReadOnly;
         if (!key.isSafeName(name) or name.len > 180) return error.InvalidSnapshotName;
-        try self.transact(&.{.{ .snapshot = .{ .name = name, .state = self.state } }});
+        const serialized = try self.catalog.encode();
+        defer self.allocator.free(serialized);
+        try self.transact(&.{.{ .snapshot = .{ .name = name, .state = serialized } }});
     }
 
     pub fn restore(self: *Engine, name: []const u8) !void {
@@ -367,11 +371,9 @@ pub const Engine = struct {
         if (self.log.poisoned) return error.WriterPoisoned;
         try self.log.verifyIntegrity();
         var checked: usize = 0;
-        var lines = std.mem.splitScalar(u8, self.state, '\n');
-        while (lines.next()) |line| {
-            if (line.len == 0) continue;
-            const tab = std.mem.indexOfScalar(u8, line, '\t') orelse return error.InvalidManifest;
-            try objects.verify(self.allocator, self.io, self.root, line[tab + 1 ..]);
+        var it = self.catalog.entries.valueIterator();
+        while (it.next()) |digest| {
+            try objects.verify(self.allocator, self.io, self.root, digest);
             checked += 1;
         }
         return checked;
@@ -464,20 +466,20 @@ test "engine transact publishes a multi-mutation batch as one catalog generation
             .{ .put_reference = .{ .key = "../invalid", .digest = @splat('0') } },
         }));
         try std.testing.expectEqual(before, engine.log.committed_transactions);
-        try std.testing.expectEqualStrings("", engine.state);
+        try std.testing.expectEqual(@as(usize, 0), engine.catalog.entries.count());
 
         try engine.transact(&.{
             .{ .replace_state = "" },
             .{ .replace_state = "" },
         });
-        try std.testing.expectEqualStrings("", engine.state);
+        try std.testing.expectEqual(@as(usize, 0), engine.catalog.entries.count());
         try std.testing.expectEqual(before + 1, engine.log.committed_transactions);
         try std.testing.expectEqual(@as(u64, 3), engine.log.committed_operations);
         engine.deinit();
     }
     var reopened = try Engine.openReadOnly(a, std.testing.io, root);
     defer reopened.deinit();
-    try std.testing.expectEqualStrings("", reopened.state);
+    try std.testing.expectEqual(@as(usize, 0), reopened.catalog.entries.count());
 }
 
 
