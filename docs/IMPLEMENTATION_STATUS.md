@@ -3,6 +3,7 @@
 **Last updated:** 2026-12-11  
 **Branch:** `main`  
 **Toolchain:** Zig 0.17.1  
+**Latest verified CI:** PASS — commit `0176add900ff256d31d61414e8bff504962a1eed` (version check, build, unit tests)  
 **Purpose:** Durable handoff record. Update this file in every implementation batch so work can resume without relying on chat history.
 
 ## Product and engineering principles
