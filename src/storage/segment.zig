@@ -158,3 +158,29 @@ test "scan validates a record frame" {
     try std.testing.expectEqual(@as(u64, 1), scan.record_count);
     try std.testing.expectEqualStrings("record", scan.records[0].payload);
 }
+
+
+test "sealed segment footer binds record range and previous digest" {
+    const a = std.testing.allocator;
+    var bytes: std.ArrayList(u8) = .empty;
+    defer bytes.deinit(a);
+    const payload = "entry";
+    const frame = try format.encodeFrame(a, .blob, 0, 1, zero_digest, payload);
+    defer a.free(frame);
+    try bytes.appendSlice(a, frame);
+    const prior = format.frameDigest(frame[0..format.header_size], payload);
+    var footer: [footer_payload_size]u8 = @splat(0);
+    @memcpy(footer[0..4], footer_magic);
+    std.mem.writeInt(u64, footer[4..12], 1, .little);
+    std.mem.writeInt(u64, footer[12..20], 1, .little);
+    std.mem.writeInt(u64, footer[20..28], 1, .little);
+    @memcpy(footer[28..60], &prior);
+    const footer_frame = try format.encodeFrame(a, .segment_footer, 0, 2, prior, &footer);
+    defer a.free(footer_frame);
+    try bytes.appendSlice(a, footer_frame);
+    const scan_bytes = try a.dupe(u8, bytes.items);
+    const scan = try scanBytes(a, scan_bytes, false);
+    defer scan.deinit(a);
+    try std.testing.expect(scan.sealed);
+    try std.testing.expectEqual(@as(u64, 1), scan.record_count);
+}
