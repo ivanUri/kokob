@@ -4,7 +4,7 @@
 **Branch:** feature/p0-recovery-hardening  
 **Base:** main at 8dc6ab9e04207ff77f17ecd42a7859ff5d20b7df  
 **Toolchain:** Zig 0.17.1  
-**CI:** Linux build, unit tests and process-kill test passed on commit 2acfb8c015db9d0effbbde80b438dbc0f98bf264. Linux/macOS/Windows matrix and cross-process lock test were added afterward; latest runs pending.  
+**CI:** Linux build, unit tests and process-kill test passed on commit 2acfb8c015db9d0effbbde80b438dbc0f98bf264. Latest commit a3fd83a222e2361e533bfc87521eb3a5550cb36e: Linux build/unit/cross-process lock/process-kill PASS; Windows build/unit PASS; macOS job queued.  
 **Purpose:** authoritative implementation handoff. Update this file in every implementation batch.
 
 ## Product and architecture invariants
@@ -65,7 +65,9 @@
 - [x] Linux process-kill integration interrupts a real CLI object-ingestion process, reopens the store, verifies integrity and checks committed-object visibility.
 - [x] Linux CI build, unit tests and process-kill test passed on commit 2acfb8c015db9d0effbbde80b438dbc0f98bf264.
 - [ ] Process-kill at every WAL write, Commit sync, checkpoint publication and directory-sync boundary.
-- [ ] Latest Linux/macOS/Windows CI matrix must pass before merge.
+- [x] Latest Linux build, unit, cross-process lock and process-kill jobs pass.
+- [x] Latest Windows build and unit tests pass.
+- [ ] Latest macOS job is still queued; require a green result before merge.
 
 ## Explicit limitations — do not claim Phase 1 fully closed yet
 1. Windows directory metadata flush is not implemented. Windows file sync is available, but namespace durability after create/rename is not claimed. The backend currently treats DirectorySyncUnsupported as an explicit platform limitation so ordinary use can continue.
