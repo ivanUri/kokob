@@ -29,7 +29,10 @@ pub fn put(allocator: Allocator, io: std.Io, root: []const u8, data: []const u8)
         .data = data,
         .flags = .{ .exclusive = true },
     }) catch |err| switch (err) {
-        error.PathAlreadyExists => {},
+        error.PathAlreadyExists => {
+            // Never commit a reference to a partial blob left by a failed write.
+            try verify(allocator, io, root, &digest);
+        },
         else => return err,
     };
     // WAL Commit must never become durable before the referenced immutable blob.
