@@ -843,8 +843,8 @@ test "seeded operation faults hit reproducible trace positions and kinds" {
         .create, .directory_sync, .file_sync, .write, .file_sync,
         .directory_sync, .rename, .truncate, .file_sync, .remove, .directory_sync,
     };
-    var seen_kinds = [_]bool{false} ** 7;
-    var seen_outcomes = [_]bool{false} ** 2;
+    var seen_kinds: [7]bool = @splat(false);
+    var seen_outcomes: [2]bool = @splat(false);
 
     for (0..40) |seed_value| {
         var backend = MemoryFault.init(a);
