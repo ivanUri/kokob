@@ -433,7 +433,7 @@ pub const Engine = struct {
 
     pub const IntegrityDiagnostic = struct {
         kind: IntegrityDiagnosticKind = .unexpected_entry,
-        path: [256]u8 = [_]u8{0} ** 256,
+        path: [256]u8 = @splat(0),
         path_len: u16 = 0,
     };
 
@@ -449,7 +449,7 @@ pub const Engine = struct {
         unexpected_entries: usize = 0,
         diagnostic_count: usize = 0,
         diagnostics_truncated: bool = false,
-        diagnostics: [max_integrity_diagnostics]IntegrityDiagnostic = [_]IntegrityDiagnostic{.{}} ** max_integrity_diagnostics,
+        diagnostics: [max_integrity_diagnostics]IntegrityDiagnostic = undefined,
     };
 
     fn addIntegrityDiagnostic(report: *IntegrityReport, kind: IntegrityDiagnosticKind, path: []const u8) void {
