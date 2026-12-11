@@ -239,7 +239,7 @@ test "verify JSON reports recoverable checkpoint damage as degraded" {
     report.stale_temporary = 1;
     report.diagnostic_count = 1;
     report.diagnostics[0].kind = .invalid_checkpoint_slot;
-    @memcpy(report.diagnostics[0].path[0..25], "state/checkpoint-0.bin");
+    @memcpy(report.diagnostics[0].path[0..22], "state/checkpoint-0.bin");
     report.diagnostics[0].path_len = 22;
     const json = try verifyJsonAlloc(std.testing.allocator, report);
     defer std.testing.allocator.free(json);
