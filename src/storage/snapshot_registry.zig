@@ -22,8 +22,8 @@ pub const Registry = struct {
     fn put(self: *Registry, name: []const u8, state: []const u8) !void {
         if (!key.isSafeName(name) or name.len > 180) return error.InvalidSnapshotName;
         const old = self.entries.get(name);
-        const prior = if (old) |v| v.len + name.len else 0;
-        if (state.len > max_bytes or self.bytes - prior + state.len + name.len > max_bytes) return error.SnapshotRegistryTooLarge;
+        const prior = if (old) |v| v.len + name.len + 6 else 0;
+        if (state.len > max_bytes or self.bytes - prior + state.len + name.len + 6 > max_bytes) return error.SnapshotRegistryTooLarge;
         const copy = try self.allocator.dupe(u8, state);
         errdefer self.allocator.free(copy);
         if (self.entries.getPtr(name)) |v| {
@@ -34,7 +34,7 @@ pub const Registry = struct {
             errdefer self.allocator.free(owned);
             try self.entries.put(owned, copy);
         }
-        self.bytes = self.bytes - prior + state.len + name.len;
+        self.bytes = self.bytes - prior + state.len + name.len + 6;
     }
     pub fn apply(self: *Registry, payload: []const u8) !void {
         if (payload.len < 3 or payload[0] != 2) return error.InvalidOperation;
@@ -55,7 +55,7 @@ pub const Registry = struct {
         var i: usize = 0;
         while (it.next()) |k| : (i += 1) keys[i] = k.*;
         std.mem.sort([]const u8, keys, {}, less);
-        const size = self.bytes + keys.len * 6;
+        const size = self.bytes;
         if (size > max_bytes) return error.SnapshotRegistryTooLarge;
         const out = try self.allocator.alloc(u8, size);
         var pos: usize = 0;
@@ -100,3 +100,23 @@ pub const Registry = struct {
         return result;
     }
 };
+
+test "registry replacement and clone preserve encoded budget" {
+    const a = std.testing.allocator;
+    var registry = Registry.init(a);
+    defer registry.deinit();
+    try registry.put("z", "");
+    try registry.put("a", "");
+    try registry.put("z", "");
+    const encoded = try registry.encode();
+    defer a.free(encoded);
+    try std.testing.expectEqual(@as(usize, 14), encoded.len);
+    var decoded = try Registry.decode(a, encoded);
+    defer decoded.deinit();
+    var copy = try decoded.clone();
+    defer copy.deinit();
+    const again = try copy.encode();
+    defer a.free(again);
+    try std.testing.expectEqualSlices(u8, encoded, again);
+    try std.testing.expectError(error.InvalidSnapshotImage, Registry.decode(a, encoded[0..encoded.len-1]));
+}
