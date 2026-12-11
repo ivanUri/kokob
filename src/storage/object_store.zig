@@ -89,9 +89,9 @@ fn putSource(allocator: Allocator, io: std.Io, root: []const u8, source: Source)
     @import("crash_hook.zig").hit("blob-synced");
     atomic.link(io) catch |err| switch (err) {
         error.PathAlreadyExists => {
-            try verify(allocator, io, root, &digest);
             const existing = try cwd.openFile(io, target, .{ .mode = .read_write, .allow_directory = false, .follow_symlinks = false });
             defer existing.close(io);
+            try verifyFile(io, existing, &digest);
             try existing.sync(io);
         },
         else => return err,
@@ -125,10 +125,13 @@ pub fn get(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u
     defer file.close(io);
     const size = (try file.stat(io)).size;
     if (size > max_object_bytes) return error.ObjectTooLarge;
-    try verifyFile(io, file, digest);
     const bytes = try allocator.alloc(u8, @intCast(size));
     errdefer allocator.free(bytes);
     if (try file.readPositionalAll(io, bytes, 0) != bytes.len) return error.UnexpectedEndOfFile;
+    if ((try file.stat(io)).size != size) return error.IntegrityCheckFailed;
+    // Hash the actual returned bytes instead of verifying a prior read.
+    const actual = try transfer(io, .{ .memory = bytes }, size, null);
+    if (!std.mem.eql(u8, &actual, digest)) return error.IntegrityCheckFailed;
     return bytes;
 }
 
