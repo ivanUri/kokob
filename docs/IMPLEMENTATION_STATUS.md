@@ -1,18 +1,18 @@
 # KokoB Implementation Status
 
 **Last verified:** 2026-12-12 04:16 Asia/Ho_Chi_Minh  
-**Branch:** `feature/p2-versioned-object-engine`  
+**Branch:** `feature/p3-maintenance-engine`  
 **Base main SHA:** `a9b2050b49ae82dc34d7b69c98ea141bae300dc1`  
-**Latest P2 code:** `8785a138398b7f78aec150c00eb8abfcee73bfb6` (UNVERIFIED).
+**Latest P3 code:** `ff31bd9265b39c2c0b1d4cd3cb90805f664cc204` (UNVERIFIED).
 **Last verified P0 PR head:** `b90f45f9101147fb4c5aaa72b9734df9784f76cd`  
-**Parent PR:** [#5 — P1 Content Engine](https://github.com/ivanUri/kokob/pull/5)  
+**Parent PR:** [#6 — P2 Versioned Object Engine](https://github.com/ivanUri/kokob/pull/6)  
 **Toolchain:** Zig 0.17.1  
 **P0 CI evidence:** [run 48878963858](https://github.com/ivanUri/kokob/actions/runs/48878963858) — all jobs PASS; P1 not checked.  
 **Local build:** Not run in this execution environment; exact-head GitHub Actions is the build/test evidence.
 
 ## Overall status
 
-**P0 Reliable Local Store: PASS and merged. P1/P2 implementation pushed; verification deferred, exit gates OPEN.**
+**P0 Reliable Local Store: PASS and merged. P1/P2/P3 implementation pushed; verification deferred, exit gates OPEN.**
 
 P0 is complete under the documented durability contract. P1 code is present on PR #5 and is not certified by P0 results.
 
@@ -214,3 +214,53 @@ bash scripts/test-p2-crash.sh
 Optional codec requires compatible system libzstd. Run platform lock tests and P1 benchmark per previous handoff. P2 tests cover reopen/checkpoint replay, mixed packed and loose revisions, retained history, namespace isolation, explicit/full snapshot, tags, tombstone, diff, journal corruption, import/export identity, all-or-nothing invalid batch and projection divergence. Linux crash script exercises pack/manifest/WAL publication and asserts matching head/history/reachability; all tests are UNVERIFIED. Additional gate: malformed/corrupt bundle and failure-injection import tests, version scale/replay memory benchmark, old-reader compatibility barrier review. Do not mark exit gates passed until evidence exists.
 
 Next: P3 maintenance/GC design and implementation only with explicit retention policy; until P1/P2 tests are run, any new development is unverified. Never auto-delete historical P2 revisions or their blobs.
+
+
+## P3 Maintenance Engine — implementation batch 2026-12-12
+
+**Status: IMPLEMENTED / UNVERIFIED for the scoped functions below. P1/P2/P3 exit gates OPEN.** User requested code-first, no CI inspection, local build, test, or benchmark execution in this batch. No runtime, durability, or reclaimed-space measurement is claimed.
+
+Branch: `feature/p3-maintenance-engine` (stacked on P2 `56cae9b6a2ba4a2f21549653a58bce8492c01e27`, PR #6, which stacks on P1 PR #5). P0 alone is merged and verified at `a9b2050b49ae82dc34d7b69c98ea141bae300dc1`.
+
+| Task | Implemented | Remaining limits / verification |
+|---|---|---|
+| P3.1 Integrity verification | Existing read-only verifier shares retention root enumeration with maintenance; pinned blob counters and fail-closed maintenance gate | Full P1/P2/P3 regression; no forensic salvage |
+| P3.2 Explicit repair | Rebuild both derived checkpoint/image slots from verified WAL; supported final-tail recovery; loose-blob repair from hash-matching caller source | No authoritative WAL/pack/manifest salvage; no auto-repair of unknown entries |
+| P3.3 Retention and pins | Global BlobId pin/unpin via existing version WAL events 7/8; include current pins in version bundle; preserve all P2 revision bytes | No age/count-based history pruning or persistent external leases |
+| P3.4 Mark-and-sweep GC | Read-only dry-run, SHA-256 plan token, exclusive writer replan, canonical orphan loose blob/manifest deletion, sync each parent | No deletion from truncated diagnostic list; no automatic GC |
+| P3.5 Stale temporary cleanup | Same token gate; only recognized atomic temporary files in state, objects shards, manifests, packs | Unknown files and arbitrary tmp directory never deleted |
+| P3.6 Pack compaction | Mark every surviving manifest; keep canonical live chunk record; rewrite and sync sealed replacement at same pack ordinal; drop dead/duplicate records | Not cross-pack consolidation or pack-file count reduction; empty sealed packs retain ordinal |
+| P3.7 Migration | Explicit loose-to-packed migration preserving logical SHA-256; copy by default, opt-in retire loose after durable packed verification; compact can seal legacy raw packs | No bulk/offline format downgrade, no automatic legacy catalog-to-P2 conversion |
+| P3.8 CLI and tests | JSON plan/result; pin/repair/migrate CLI; unit regressions and Linux process-kill matrix | All unrun; destructive operations blocked where directory fsync unsupported |
+
+### Commits
+- `0f4f07f`: transactional pins, shared roots, bundle same-handle ingestion.
+- `f7183c8`: maintenance guards, verified loose repair, handle ingestion, sealed-empty pack support.
+- `3df80c4`: chunk marking and deterministic pack rewrite.
+- `cd64a95`: bounded plan/apply, GC, cleanup, compaction, migration.
+- `6c8ae58`: explicit checkpoint repair and manifest namespace durability barrier.
+- `b1ba855`: maintenance CLI.
+- `3370eac`: regression tests and handle safety refinements.
+- `ff31bd9265b39c2c0b1d4cd3cb90805f664cc204`: Linux P3 process-kill script.
+
+### Safety contract
+- Retention roots: current legacy catalog, named legacy snapshots, **every** immutable non-tombstone P2 revision, current explicit pins. P2 tags and snapshots transitively reference those revisions. Historical legacy WAL-only references are not retained unless rooted/pinned. No history pruning.
+- Dry-run opens read-only; apply is opt-in via exact SHA-256 token. Plan hashes mode, store path, WAL anchor, sorted canonical relative action paths, sizes and before/after file hashes. Recompute under exclusive Engine lock, never trust caller action paths. Reject active transaction/stream batch, poison, recovery-needed, missing/corrupt content or unexpected namespace entries. Max 65,536 actions; fail closed rather than silently truncate. Fingerprints bounded at 1 GiB per file. Existing writable open may perform its supported final-tail recovery before maintenance applies; a stale token never authorizes GC/compaction.
+- GC only removes unrooted physical loose/manifest representations. It does not delete packs. Compaction marks **all surviving manifests**, including any unswept orphan manifests. Sync manifest directory/root before reclaiming absent-manifest chunks; preserve first canonical live locator in the original ordinal. Each atomic replacement prefix remains independently readable after reopen; offsets may change and cache is invalidated. Retain empty sealed packs (48 bytes). No cross-pack merging yet; a max-sized legacy pack that cannot fit a seal remains unchanged.
+- Cleanup only recognizes the existing atomic temporary naming contract in known directories. Unknown files block apply. Repair checkpoint regenerates only derived slots from independently verified WAL projection; external loose repair checks exact digest before and while writing; does not claim to repair corrupt packs or manifests. Full-store verification remains separate.
+- Migration verifies source using same no-follow handle, verifies and syncs packed destination before optional loose retirement. Old readers may not support packed/P2/P3 formats. Require backup and compatible binary before destructive actions. No forward-compatible old-binary guard exists yet.
+- No automatic destructive maintenance. POSIX directory metadata sync is required for apply/repair/migrate; Windows can dry-run, verify, and use existing normal WAL/pin durability contract but destructive commands return DirectorySyncUnsupported. Process-kill tests do not prove power-loss safety. Engine lock is the supported concurrency boundary; external filesystem edits and standalone writers bypassing it are unsupported.
+
+### Deferred verification
+```sh
+zig build
+zig build test
+zig build -Dzstd=true
+zig build test -Dzstd=true
+zig build -Dcrash-hooks=true
+bash scripts/test-crash-boundaries.sh
+bash scripts/test-p1-crash.sh
+bash scripts/test-p2-crash.sh
+bash scripts/test-p3-crash.sh
+```
+Run platform lock tests, P1 benchmarks, malformed-bundle/format compatibility tests, and maintenance large-store resource/space amplification benchmarks. P3 tests added for stale plan rejection, pins, tombstone history retention, orphan manifest removal before chunk compaction, canonical record retention, repeat compaction, corrupt source rejection, loose migration/retire, temp cleanup, derived checkpoint repair. Crash matrix covers before/after unlink, pack replace/sync, migration, external repair and checkpoint/image publication. No CI or tests inspected/run. Do not certify P3 exit gate without evidence. P4 can proceed as unverified code-first work if requested; cross-pack consolidation, old-reader barrier, retention pruning policy, and forensic repair remain separate follow-ups.

@@ -104,15 +104,27 @@ The roadmap is use-case neutral. It prioritizes correctness and a stable general
 - [ ] Measure history/replay scaling, assess structural sharing and checkpointing.
 - [ ] Review old-reader compatibility barrier and certify P1/P2 exit gates.
 
-## Phase 4 — Maintenance and scale
-- [ ] Safe mark-and-sweep garbage collection.
-- [ ] Pack compaction.
+## Phase 4 — Maintenance and scale (P3/P4)
+
+### P3 maintenance — implementation pushed, UNVERIFIED
+- [x] Shared retention roots for verification and maintenance; explicit transactional blob pins.
+- [x] Read-only dry-run, exact plan token, exclusive-lock replan, fail-closed checks.
+- [x] Mark-and-sweep of unrooted loose objects and manifests.
+- [x] Token-gated cleanup of recognized stale atomic temporary files.
+- [x] Per-pack atomic rewrite of canonical live records; sealed empty ordinals.
+- [x] Explicit derived checkpoint repair, supported tail recovery, verified loose-blob repair.
+- [x] Loose-to-packed migration with optional durable retirement; legacy pack sealing.
+- [x] CLI JSON and regression / process-kill scripts.
+- [ ] Execute build, tests, crash matrix and scale benchmarks; certify exit gate.
+- [ ] Cross-pack consolidation / empty pack-file retirement (requires layout generation or equivalent safety design).
+- [ ] History pruning / retention policy beyond preserve-all and explicit pins; forensic repair of damaged authoritative storage; old-reader compatibility barrier.
+
+### P4 performance and scale (next)
 - [ ] Cache and index optimization.
 - [ ] Read concurrency.
 - [ ] Benchmark suite and regression tracking.
 - [ ] Benchmark single-file container versus segmented packs.
 - [ ] Benchmark sorted index, hash index and LSM alternatives before choosing.
-- [ ] Format verification and repair tooling.
 
 ## Phase 5 — Stable developer experience
 - [ ] Stable Zig API.

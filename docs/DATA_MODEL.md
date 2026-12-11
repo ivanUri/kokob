@@ -130,3 +130,10 @@ Large ingest/read operations must support streaming.
 - All immutable non-tombstone revision blobs are retention roots; tags and snapshots reference revisions in the same graph. Legacy retention policy is separate.
 - Portable bundle preserves IDs by replaying canonical version events, copying logical bytes by SHA-256, and importing the whole graph into an empty P2 state. Not a full legacy store backup. No merge/branch/distributed semantics.
 - P2 state is not checkpointed yet; WAL replay authoritative. 32 MiB journal and 65,536 events, snapshots max 65,536 entries. No runtime evidence yet.
+
+
+## 11. P3 retention and physical maintenance
+- A Pin is a mutable, global logical BlobId retention root (not a new object or revision). Pin/unpin are transactional version events and current pins are included in portable version bundles.
+- The retained set is current legacy catalog, named legacy snapshots, all immutable non-tombstone P2 revision blobs and current pins. Tags and snapshots point into retained revision history. Superseded legacy WAL-only references are not roots.
+- Physical representations and pack offsets are not stable logical identifiers. A verified GC can remove unrooted loose objects/manifests. Atomic per-pack compaction may change offsets without changing BlobId or ChunkId; pack ordinals remain contiguous.
+- No implicit time/count retention or history pruning. No automatic GC. External callers must not hold uncommitted standalone writer state outside Engine locking.
