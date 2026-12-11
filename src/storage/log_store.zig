@@ -108,8 +108,10 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                     }
                 }
                 if (number < count and (!scan.sealed or pending_begin != null)) return error.UnsealedNonFinalSegment;
+                if (scan.sealed and (pending_begin != null or scan.valid_length != scan.bytes.len)) return error.CorruptSegment;
                 if (pending_begin) |begin_offset| {
                     try self.backend.truncate(path, @intCast(begin_offset));
+                    try self.backend.sync(path);
                     const repaired = try self.backend.readAll(path) orelse return error.CorruptSegment;
                     const repaired_scan = segment.scanBytesFrom(self.allocator, repaired, false, self.next_sequence, self.previous_digest) catch |err| {
                         self.allocator.free(repaired);
@@ -287,18 +289,22 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
 
         fn validateCheckpoint(self: *Self) !void {
             const checkpoint_mod = @import("checkpoint.zig");
-            var candidate: ?checkpoint_mod.Checkpoint = null;
+            var candidates: [2]?checkpoint_mod.Checkpoint = .{ null, null };
             for ([_]u8{ 0, 1 }) |slot| {
                 const path = try self.allocator.print("{s}/state/checkpoint-{d}.bin", .{ self.root, slot });
                 defer self.allocator.free(path);
                 const bytes = try self.backend.readAll(path) orelse continue;
                 defer self.allocator.free(bytes);
                 const decoded = checkpoint_mod.decode(bytes) catch continue;
-                if (candidate == null or decoded.generation > candidate.?.generation) candidate = decoded;
+                if (decoded.generation % 2 != slot) continue;
+                candidates[slot] = decoded;
             }
-            if (candidate) |cp| {
-                self.generation = cp.generation;
-                if (cp.last_sequence == 0 and std.mem.eql(u8, &cp.log_digest, &segment.zero_digest)) {
+            if (candidates[1] != null and (candidates[0] == null or candidates[1].?.generation > candidates[0].?.generation)) std.mem.swap(?checkpoint_mod.Checkpoint, &candidates[0], &candidates[1]);
+            for (candidates) |candidate| {
+                const cp = candidate orelse continue;
+                self.generation = @max(self.generation, cp.generation);
+                if (cp.last_sequence == 0 and cp.committed_transactions == 0 and cp.committed_operations == 0 and std.mem.eql(u8, &cp.log_digest, &segment.zero_digest)) {
+                    self.generation = cp.generation;
                     self.checkpoint_valid = true;
                     self.checkpoint_sequence = cp.last_sequence;
                     self.checkpoint_transactions = cp.committed_transactions;
@@ -325,7 +331,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                         if (record.header.sequence > cp.last_sequence) break;
                         if (record.header.record_type == .transaction_commit) committed_transactions += 1;
                         if (record.header.record_type == .transaction_operation) committed_operations += 1;
-                        if (record.header.sequence == cp.last_sequence and std.mem.eql(u8, &record.digest, &cp.log_digest)) {
+                        if (record.header.sequence == cp.last_sequence and (record.header.record_type == .transaction_commit or record.header.record_type == .segment_footer) and std.mem.eql(u8, &record.digest, &cp.log_digest)) {
                             found = true;
                             break;
                         }
@@ -342,6 +348,8 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                     self.checkpoint_transactions = cp.committed_transactions;
                     self.checkpoint_operations = cp.committed_operations;
                     self.checkpoint_digest = cp.log_digest;
+                    self.generation = cp.generation;
+                    return;
                 }
             }
         }
