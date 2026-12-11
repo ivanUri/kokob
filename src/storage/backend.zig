@@ -40,18 +40,17 @@ pub const FileSystem = struct {
 /// Deterministic in-memory backend used by the real LogStore implementation in tests.
 pub const MemoryFault = struct {
     allocator: std.mem.Allocator,
-    files: std.StringHashMap(std.ArrayList(u8)),
+    files: std.StringHashMap(std.ArrayList(u8)) = .empty,
     fail_after_bytes: ?usize = null,
     max_write_size: usize = std.math.maxInt(usize),
     fail_sync: bool = false,
     written: usize = 0,
-    durable: std.StringHashMap([]u8),
+    durable: std.StringHashMap([]u8) = .empty,
 
     pub fn init(allocator: std.mem.Allocator) MemoryFault {
         return .{
             .allocator = allocator,
-            .files = std.StringHashMap(std.ArrayList(u8)).init(allocator),
-            .durable = std.StringHashMap([]u8).init(allocator),
+
         };
     }
     pub fn deinit(self: *MemoryFault) void {
@@ -60,16 +59,16 @@ pub const MemoryFault = struct {
             self.allocator.free(entry.key_ptr.*);
             entry.value_ptr.deinit(self.allocator);
         }
-        self.files.deinit();
+        self.files.deinit(self.allocator);
         var dit = self.durable.iterator();
         while (dit.next()) |entry| {
             self.allocator.free(entry.key_ptr.*);
             self.allocator.free(entry.value_ptr.*);
         }
-        self.durable.deinit();
+        self.durable.deinit(self.allocator);
     }
     fn get(self: *MemoryFault, path: []const u8) !*std.ArrayList(u8) {
-        const entry = try self.files.getOrPut(path);
+        const entry = try self.files.getOrPut(self.allocator, path);
         if (!entry.found_existing) {
             entry.key_ptr.* = try self.allocator.dupe(u8, path);
             entry.value_ptr.* = .empty;
@@ -117,7 +116,7 @@ pub const MemoryFault = struct {
             self.allocator.free(old.key);
             self.allocator.free(old.value);
         }
-        try self.durable.put(try self.allocator.dupe(u8, path), copy);
+        try self.durable.put(self.allocator, try self.allocator.dupe(u8, path), copy);
     }
     /// Simulates power loss by restoring every file from its last successful sync.
     pub fn crash(self: *MemoryFault) !void {
@@ -132,7 +131,7 @@ pub const MemoryFault = struct {
             const copy = try self.allocator.dupe(u8, entry.value_ptr.*);
             var list: std.ArrayList(u8) = .empty;
             try list.appendSlice(self.allocator, copy);
-            try self.files.put(try self.allocator.dupe(u8, entry.key_ptr.*), list);
+            try self.files.put(self.allocator, try self.allocator.dupe(u8, entry.key_ptr.*), list);
             self.allocator.free(copy);
         }
         self.written = 0;
