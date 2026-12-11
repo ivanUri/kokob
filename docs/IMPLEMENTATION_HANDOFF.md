@@ -103,3 +103,12 @@ Next action: Batch A1 — fetch main, inspect latest CI, run build/tests and fix
 - 74d3bd51f6aef970925ebc7c7aff06565905b7f6: reject repair of sealed segment tails, sync incomplete transaction truncation, validate checkpoint slot parity and commit/footer boundaries, reject nonzero counters on empty anchor, try older valid slot.
 - 723cfab9e7b02fc58955af0d47dbbaef48c49658: regression test for invalid newest checkpoint fallback.
 - Tests added, new CI unverified; no local build. A2/A3 remain open pending tests and full anchor transaction validation. Next: verify CI, audit blob durability, integrity inventory and deterministic crash boundaries. P0 not certified; P1 gated.
+
+## P0 durability and inventory follow-up
+- 0834b9b: enforce object size and sync existing duplicate file before publication returns.
+- 9745c73: CLI verify/list/get use shared read-only engine; register catalog and registry tests.
+- e7d0c7d: bounded reachability inventory, physical digest verification and orphan counts; regression test for snapshot-only roots.
+- 71477b7: CLI inventory report.
+- Process crash script now requires killed child and explicitly reopens writer before read-only verification. Timing-based test still not deterministic; temp file classification and persistence boundary failpoints remain pending.
+- Inventory fails fast on corruption/unexpected entries; historical reachability, forensic diagnostics, checkpoint equivalence and symlink race hardening remain pending. No deletion authorization.
+- CI and local build UNVERIFIED. P0 exit gate open, P1 not started.
