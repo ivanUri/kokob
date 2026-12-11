@@ -344,23 +344,16 @@ pub const Engine = struct {
     pub fn putFile(self: *Engine, logical_key: []const u8, input_path: []const u8) !void {
         if (self.read_only) return error.ReadOnly;
         if (!key.isSafeName(logical_key)) return error.InvalidKey;
-        const data = try std.Io.Dir.cwd().readFileAlloc(self.io, input_path, self.allocator, .limited(objects.max_object_bytes));
-        defer self.allocator.free(data);
-        const digest = try objects.put(self.allocator, self.io, self.root, data);
-        try self.transact(&.{.{ .put_reference = .{ .key = logical_key, .digest = digest } }});
-        std.debug.print("stored {s} ({d} bytes, sha256:{s})\n", .{ logical_key, data.len, &digest });
+        if (self.log.poisoned) return error.WriterPoisoned;
+        const result = try objects.putFile(self.allocator, self.io, self.root, input_path);
+        try self.transact(&.{.{ .put_reference = .{ .key = logical_key, .digest = result.digest } }});
+        std.debug.print("stored {s} ({d} bytes, sha256:{s})\n", .{ logical_key, result.size, &result.digest });
     }
 
     pub fn getFile(self: *Engine, logical_key: []const u8, output_path: []const u8) !void {
         if (self.log.poisoned) return error.WriterPoisoned;
         const digest = self.catalog.find(logical_key) orelse return error.KeyNotFound;
-        const data = try objects.get(self.allocator, self.io, self.root, &digest);
-        defer self.allocator.free(data);
-        var raw: [32]u8 = undefined;
-        std.crypto.hash.sha2.Sha256.hash(data, &raw, .{});
-        const actual = std.fmt.bytesToHex(raw, .lower);
-        if (!std.mem.eql(u8, &actual, &digest)) return error.IntegrityCheckFailed;
-        try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = output_path, .data = data });
+        try objects.exportFile(self.allocator, self.io, self.root, &digest, output_path);
     }
 
     pub fn snapshot(self: *Engine, name: []const u8) !void {
