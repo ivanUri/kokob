@@ -25,26 +25,26 @@ pub fn write(root: []const u8, relative: []const u8, data: []const u8) !void {
 
 pub fn upsert(allocator: Allocator, source: []const u8, key: []const u8, digest: []const u8) ![]u8 {
     var output = std.array_list.Managed(u8).init(allocator);
-    var lines = std.mem.splitScalar(u8, source, '\\n');
+    var lines = std.mem.splitScalar(u8, source, '\n');
     while (lines.next()) |line| {
         if (line.len == 0) continue;
-        const tab = std.mem.indexOfScalar(u8, line, '\\t') orelse return error.InvalidManifest;
+        const tab = std.mem.indexOfScalar(u8, line, '\t') orelse return error.InvalidManifest;
         if (!std.mem.eql(u8, line[0..tab], key)) {
             try output.appendSlice(line);
-            try output.append('\\n');
+            try output.append('\n');
         }
     }
     try output.appendSlice(key);
-    try output.append('\\t');
+    try output.append('\t');
     try output.appendSlice(digest);
-    try output.append('\\n');
+    try output.append('\n');
     return output.toOwnedSlice();
 }
 
 pub fn find(source: []const u8, key: []const u8) ?[]const u8 {
-    var lines = std.mem.splitScalar(u8, source, '\\n');
+    var lines = std.mem.splitScalar(u8, source, '\n');
     while (lines.next()) |line| {
-        const tab = std.mem.indexOfScalar(u8, line, '\\t') orelse continue;
+        const tab = std.mem.indexOfScalar(u8, line, '\t') orelse continue;
         if (std.mem.eql(u8, line[0..tab], key)) return line[tab + 1 ..];
     }
     return null;
