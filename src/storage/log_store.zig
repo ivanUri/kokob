@@ -5,7 +5,7 @@ const segment = @import("segment.zig");
 pub const segment_limit: usize = 64 * 1024 * 1024;
 pub const ManagerError = error{NoActiveSegment, TransactionAlreadyActive, TransactionNotActive, TransactionTooLarge, SegmentSequenceGap, SegmentChainMismatch, CorruptSegment, CheckpointAheadOfLog};
 
-pub fn LogStore(comptime Backend: type) type {
+pub fn LogStore(comptime Backend: type, comptime max_bytes: usize = segment_limit) type {
     return struct {
         const Self = @This();
         allocator: std.mem.Allocator,
@@ -34,6 +34,7 @@ pub fn LogStore(comptime Backend: type) type {
             return self;
         }
         pub fn deinit(self: *Self) void {
+            if (self.current_path.len != 0) self.allocator.free(self.current_path);
             self.allocator.free(self.root);
         }
         fn segmentPath(self: *Self, number: u64) ![]u8 {
@@ -220,7 +221,7 @@ pub fn LogStore(comptime Backend: type) type {
         fn appendRecord(self: *Self, kind: format.RecordType, payload: []const u8) !void {
             if (self.poisoned) return error.WriterPoisoned;
             const required = format.header_size + payload.len;
-            if (self.offset + required + format.header_size + segment.footer_payload_size > segment_limit) try self.rotate();
+            if (self.offset + required + format.header_size + segment.footer_payload_size > max_bytes) try self.rotate();
             const encoded = try format.encodeFrame(self.allocator, kind, 0, self.next_sequence, self.previous_digest, payload);
             defer self.allocator.free(encoded);
             self.backend.writeAt(self.current_path, self.offset, encoded) catch |err| {
@@ -275,6 +276,7 @@ pub fn LogStore(comptime Backend: type) type {
             self.committed_operations += self.operation_count;
         }
         pub fn abort(self: *Self) void {
+            if (self.active_transaction) self.poisoned = true;
             self.active_transaction = false;
         }
         pub fn checkpoint(self: *Self) !void {
@@ -299,6 +301,59 @@ pub fn LogStore(comptime Backend: type) type {
             const bytes = checkpoint.encode(value);
             try self.backend.writeAt(path, 0, &bytes);
             try self.backend.sync(path);
+            self.checkpoint_valid = true;
         }
     };
+}
+
+
+test "multi-segment log commits replay after reopen and crash" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    const TestLog = LogStore(*backend_mod.MemoryFault, 768);
+    {
+        var log = try TestLog.init(a, &backend, "test-store");
+        const id1: [16]u8 = @splat(1);
+        try log.begin(id1);
+        try log.operation("first transaction payload - enough bytes to exercise segment boundaries");
+        try log.commit();
+        const id2: [16]u8 = @splat(2);
+        try log.begin(id2);
+        try log.operation("second transaction payload - enough bytes to exercise segment boundaries");
+        try log.commit();
+        log.deinit();
+    }
+    try backend.crash();
+    {
+        var reopened = try TestLog.init(a, &backend, "test-store");
+        const Context = struct {
+            count: usize = 0,
+            pub fn apply(self: *@This(), _: [16]u8, _: []const u8) !void {
+                self.count += 1;
+            }
+        };
+        var ctx: Context = .{};
+        const summary = try reopened.replay(&ctx, Context.apply);
+        try std.testing.expectEqual(@as(u64, 2), summary.committed_transactions);
+        try std.testing.expectEqual(@as(usize, 2), ctx.count);
+        try std.testing.expect(reopened.segment_number >= 2);
+        reopened.deinit();
+    }
+}
+
+test "fault injected sync failure does not report a durable commit" {
+    const backend_mod = @import("backend.zig");
+    const a = std.testing.allocator;
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    const TestLog = LogStore(*backend_mod.MemoryFault);
+    var log = try TestLog.init(a, &backend, "fault-store");
+    defer log.deinit();
+    backend.fail_sync = true;
+    try log.begin(@splat(3));
+    try log.operation("not durable");
+    try std.testing.expectError(error.InjectedSyncFailure, log.commit());
+    try std.testing.expect(log.poisoned);
 }
