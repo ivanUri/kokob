@@ -4,6 +4,55 @@ const Engine = engine_mod.Engine;
 const objects = @import("storage/object_store.zig");
 const build_options = @import("build_options");
 
+const JsonDiagnostic = struct { kind: []const u8, path: []const u8 };
+
+fn verifyJsonAlloc(allocator: std.mem.Allocator, report: Engine.IntegrityReport) ![]u8 {
+    const diagnostics = try allocator.alloc(JsonDiagnostic, report.diagnostic_count);
+    defer allocator.free(diagnostics);
+    for (report.diagnostics[0..report.diagnostic_count], 0..) |diagnostic, index| {
+        diagnostics[index] = .{
+            .kind = @tagName(diagnostic.kind),
+            .path = diagnostic.path[0..@as(usize, diagnostic.path_len)],
+        };
+    }
+    const status = if (report.recovery_required)
+        "recovery_required"
+    else if (report.missing_objects != 0 or report.corrupt_objects != 0 or report.unexpected_entries != 0)
+        "corrupt"
+    else
+        "healthy";
+    return std.json.Stringify.valueAlloc(allocator, .{
+        .status = status,
+        .current_references = report.current_references,
+        .unique_reachable = report.unique_reachable,
+        .physical_objects = report.physical_objects,
+        .orphan_objects = report.orphan_objects,
+        .stale_temporary = report.stale_temporary,
+        .missing_objects = report.missing_objects,
+        .corrupt_objects = report.corrupt_objects,
+        .unexpected_entries = report.unexpected_entries,
+        .recovery_required = report.recovery_required,
+        .incomplete_transactions = report.incomplete_transactions,
+        .diagnostics_truncated = report.diagnostics_truncated,
+        .diagnostics = diagnostics,
+    }, .{});
+}
+
+fn isRecoveryError(err: anyerror) bool {
+    return err == error.RecoveryRequired or err == error.StoreNeedsRecovery or err == error.IncompleteTransaction;
+}
+
+fn isCorruptionError(err: anyerror) bool {
+    return err == error.IntegrityCheckFailed or err == error.CorruptSegment or err == error.MissingSegment or
+        err == error.SegmentSequenceGap or err == error.InvalidFooter or err == error.InvalidFrame or
+        err == error.CatalogReplayMismatch or err == error.SnapshotReplayMismatch;
+}
+
+fn isVerifyJsonArgs(init: std.process.Init) bool {
+    const args = init.minimal.args.toSlice(init.arena.allocator()) catch return false;
+    return args.len > 2 and std.mem.eql(u8, args[1], "verify") and std.mem.eql(u8, args[2], "--json");
+}
+
 fn usage() void {
     std.debug.print(
         \\KokoB v0.2 - embedded versioned storage
@@ -16,6 +65,7 @@ fn usage() void {
         \\  kokob get <key> <output-file> [store]
         \\  kokob restore <snapshot> [store]
         \\  kokob verify [store]
+        \\  kokob verify --json [store]
         \\
         \\Default store: .kokob
         \\
@@ -24,9 +74,21 @@ fn usage() void {
 
 pub fn main(init: std.process.Init) void {
     run(init) catch |err| {
-        std.debug.print("kokob: {s}\n", .{@errorName(err)});
-        usage();
-        std.process.exit(1);
+        const json_mode = isVerifyJsonArgs(init);
+        if (json_mode and err != error.IntegrityCheckFailed and err != error.RecoveryRequired) {
+            const status = if (isRecoveryError(err)) "recovery_required" else if (isCorruptionError(err)) "corrupt" else "operational_error";
+            const json = std.json.Stringify.valueAlloc(init.gpa, .{ .status = status, .error_name = @errorName(err) }, .{}) catch {
+                std.process.exit(1);
+            };
+            defer init.gpa.free(json);
+            std.Io.File.stdout().writeStreamingAll(init.io, json) catch {};
+            std.Io.File.stdout().writeStreamingAll(init.io, "\\n") catch {};
+        } else if (!json_mode) {
+            std.debug.print("kokob: {s}\n", .{@errorName(err)});
+            usage();
+        }
+        const exit_code: u8 = if (isRecoveryError(err)) 2 else if (isCorruptionError(err) or err == error.IntegrityCheckFailed) 3 else 1;
+        std.process.exit(exit_code);
     };
 }
 
@@ -39,7 +101,10 @@ fn run(init: std.process.Init) !void {
     }
 
     const command = args[1];
-    const root: []const u8 = if (std.mem.eql(u8, command, "init") or std.mem.eql(u8, command, "list") or std.mem.eql(u8, command, "verify"))
+    const verify_json = std.mem.eql(u8, command, "verify") and args.len > 2 and std.mem.eql(u8, args[2], "--json");
+    const root: []const u8 = if (verify_json)
+        (if (args.len > 3) args[3] else ".kokob")
+    else if (std.mem.eql(u8, command, "init") or std.mem.eql(u8, command, "list") or std.mem.eql(u8, command, "verify"))
         (if (args.len > 2) args[2] else ".kokob")
     else if (std.mem.eql(u8, command, "put"))
         (if (args.len > 4) args[4] else ".kokob")
@@ -95,10 +160,18 @@ fn run(init: std.process.Init) !void {
         std.debug.print("working state restored from snapshot: {s}\n", .{args[2]});
     } else if (std.mem.eql(u8, command, "verify")) {
         const report = try engine.verifyInventory();
-        std.debug.print("verified references={d} reachable={d} physical={d} orphan={d} temporary={d} missing={d} corrupt={d} unexpected={d} diagnostics={d}{s}\n", .{ report.current_references, report.unique_reachable, report.physical_objects, report.orphan_objects, report.stale_temporary, report.missing_objects, report.corrupt_objects, report.unexpected_entries, report.diagnostic_count, if (report.diagnostics_truncated) " (truncated)" else "" });
-        for (report.diagnostics[0..report.diagnostic_count]) |diagnostic| {
-            std.debug.print("integrity {s}: {s}\n", .{ @tagName(diagnostic.kind), diagnostic.path[0..@as(usize, diagnostic.path_len)] });
+        if (verify_json) {
+            const json = try verifyJsonAlloc(allocator, report);
+            defer allocator.free(json);
+            try std.Io.File.stdout().writeStreamingAll(init.io, json);
+            try std.Io.File.stdout().writeStreamingAll(init.io, "\\n");
+        } else {
+            std.debug.print("verified references={d} reachable={d} physical={d} orphan={d} temporary={d} missing={d} corrupt={d} unexpected={d} recovery_required={} incomplete_transactions={d} diagnostics={d}{s}\n", .{ report.current_references, report.unique_reachable, report.physical_objects, report.orphan_objects, report.stale_temporary, report.missing_objects, report.corrupt_objects, report.unexpected_entries, report.recovery_required, report.incomplete_transactions, report.diagnostic_count, if (report.diagnostics_truncated) " (truncated)" else "" });
+            for (report.diagnostics[0..report.diagnostic_count]) |diagnostic| {
+                std.debug.print("integrity {s}: {s}\n", .{ @tagName(diagnostic.kind), diagnostic.path[0..@as(usize, diagnostic.path_len)] });
+            }
         }
+        if (report.recovery_required) return error.RecoveryRequired;
         if (report.missing_objects != 0 or report.corrupt_objects != 0 or report.unexpected_entries != 0) return error.IntegrityCheckFailed;
     } else {
         usage();
@@ -130,4 +203,21 @@ test {
     _ = @import("storage/backend.zig");
     _ = @import("storage/log_store.zig");
     _ = @import("engine.zig");
+}
+
+
+test "verify JSON includes status and bounded diagnostics" {
+    var report: Engine.IntegrityReport = .{};
+    report.current_references = 1;
+    report.unique_reachable = 1;
+    report.missing_objects = 1;
+    report.diagnostic_count = 1;
+    report.diagnostics[0].kind = .missing_object;
+    @memcpy(report.diagnostics[0].path[0..6], "abcdef");
+    report.diagnostics[0].path_len = 6;
+    const json = try verifyJsonAlloc(std.testing.allocator, report);
+    defer std.testing.allocator.free(json);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\\"status\\":\\"corrupt\\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\\"missing_objects\\":1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, json, "\\"kind\\":\\"missing_object\\"") != null);
 }
