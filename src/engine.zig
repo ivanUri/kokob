@@ -213,7 +213,7 @@ pub const Engine = struct {
         }
     }
 
-    fn contentStore(self: *Engine, writable: bool) !*ContentStore {
+    pub fn contentStore(self: *Engine, writable: bool) !*ContentStore {
         if (writable and self.read_only) return error.ReadOnly;
         if (self.content) |*content| {
             if (!writable or !content.chunks.read_only) return content;
@@ -227,7 +227,7 @@ pub const Engine = struct {
         return &self.content.?;
     }
 
-    fn verifyBlob(self: *Engine, digest: []const u8, for_commit: bool) !void {
+    pub fn verifyBlob(self: *Engine, digest: []const u8, for_commit: bool) !void {
         objects.verify(self.allocator, self.io, self.root, digest) catch |err| switch (err) {
             error.FileNotFound => {
                 const id = try ids.BlobId.fromHex(digest);
@@ -486,7 +486,7 @@ pub const Engine = struct {
         try self.exportBlob(digest, output_path);
     }
 
-    fn exportBlob(self: *Engine, digest: [64]u8, output_path: []const u8) !void {
+    pub fn exportBlob(self: *Engine, digest: [64]u8, output_path: []const u8) !void {
         if (self.log.poisoned) return error.WriterPoisoned;
         objects.exportFile(self.allocator, self.io, self.root, &digest, output_path) catch |err| switch (err) {
             error.FileNotFound => {
@@ -506,7 +506,7 @@ pub const Engine = struct {
         };
     }
 
-    fn requireVersionWriter(self: *Engine) !void {
+    pub fn requireVersionWriter(self: *Engine) !void {
         if (self.read_only) return error.ReadOnly;
         if (self.log.poisoned) return error.WriterPoisoned;
     }
@@ -874,7 +874,7 @@ pub const Engine = struct {
         report.diagnostic_count += 1;
     }
 
-    fn isAtomicTemporaryName(name: []const u8) bool {
+    pub fn isAtomicTemporaryName(name: []const u8) bool {
         if (std.mem.endsWith(u8, name, ".atomic-tmp") or std.mem.indexOf(u8, name, ".atomic-tmp-") != null) return true;
         // Zig File.Atomic fallback uses a same-directory temporary basename
         // made from a random u64 rendered as 16 lowercase hexadecimal digits.
@@ -936,7 +936,7 @@ pub const Engine = struct {
     }
 
     /// Canonical lowercase hex check used by physical inventory.
-    fn isHex(value: []const u8) bool {
+    pub fn isHex(value: []const u8) bool {
         for (value) |c| if (!(c >= '0' and c <= '9') and !(c >= 'a' and c <= 'f')) return false;
         return true;
     }
@@ -1053,6 +1053,23 @@ pub const Engine = struct {
 
     /// Owned canonical digests, including legacy heads/snapshots, all P2
     /// revisions and explicit pins. Single root definition shared with GC.
+    /// Call only under the owning Engine lock. Maintenance cannot overlap a
+    /// WAL transaction or a live streaming batch, and must invalidate cached locators.
+    pub fn requireMaintenanceWriter(self: *Engine) !void {
+        try self.requireVersionWriter();
+        if (self.log.active_transaction) return error.TransactionAlreadyActive;
+        if (self.content) |*content| {
+            if (content.chunks.active_batch) return error.WriterBusy;
+            if (content.chunks.poisoned) return error.WriterPoisoned;
+        }
+        if (!durability.directorySyncSupported()) return error.DirectorySyncUnsupported;
+    }
+
+    pub fn clearContentCache(self: *Engine) void {
+        if (self.content) |*content| content.deinit();
+        self.content = null;
+    }
+
     pub fn collectRetentionRoots(self: *Engine) !std.StringHashMap(bool) {
         var reachable = std.StringHashMap(bool).init(self.allocator);
         errdefer {

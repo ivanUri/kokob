@@ -123,6 +123,44 @@ pub fn exportFile(allocator: Allocator, io: std.Io, root: []const u8, digest: []
     durability.syncParentDirectory(allocator, output_path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
 }
 
+/// Explicit repair: verify the caller's source bytes against the expected
+/// logical identity, then atomically replace/create the canonical loose object.
+/// The source may not change while this operation runs.
+pub fn repairFromHandle(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u8, file: std.Io.File) !void {
+    const target = try objectPath(allocator, root, digest);
+    defer allocator.free(target);
+    const parent = try allocator.print("{s}/objects/{s}", .{ root, digest[0..2] });
+    defer allocator.free(parent);
+    const objects_dir = try allocator.print("{s}/objects", .{root});
+    defer allocator.free(objects_dir);
+    var outer = try std.Io.Dir.cwd().openDir(io, objects_dir, .{ .follow_symlinks = false });
+    defer outer.close(io);
+    const size = (try file.stat(io)).size;
+    const source: Source = .{ .file = file };
+    const expected = try transfer(io, source, size, null);
+    if (!std.mem.eql(u8, &expected, digest)) return error.IntegrityCheckFailed;
+    try std.Io.Dir.cwd().createDirPath(io, parent);
+    var shard = try outer.openDir(io, digest[0..2], .{ .follow_symlinks = false });
+    defer shard.close(io);
+    try durability.syncDirectory(allocator, objects_dir);
+    // Refuse a non-regular existing target. A corrupt regular object is
+    // replaceable, but a directory or symbolic link is not repaired here.
+    const existing = shard.openFile(io, digest, .{ .allow_directory = false, .follow_symlinks = false }) catch |err| switch (err) {
+        error.FileNotFound => null,
+        else => return err,
+    };
+    if (existing) |f| f.close(io);
+    var atomic = try std.Io.Dir.cwd().createFileAtomic(io, target, .{ .replace = true });
+    defer atomic.deinit(io);
+    const actual = try transfer(io, source, size, atomic.file);
+    if (!std.mem.eql(u8, &actual, digest)) return error.IntegrityCheckFailed;
+    try atomic.file.sync(io);
+    @import("crash_hook.zig").hit("repair_blob_synced");
+    try atomic.replace(io);
+    @import("crash_hook.zig").hit("repair_blob_replaced");
+    try durability.syncDirectory(allocator, parent);
+}
+
 pub fn get(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u8) ![]u8 {
     const p = try objectPath(allocator, root, digest);
     defer allocator.free(p);
