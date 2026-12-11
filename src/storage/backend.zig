@@ -34,6 +34,7 @@ pub const FileSystem = struct {
         self.lock_file = std.Io.Dir.cwd().openFile(self.io, path, .{
             .mode = .read_write,
             .lock = mode,
+            .follow_symlinks = false,
             .lock_nonblocking = nonblocking,
         }) catch |err| switch (err) {
             error.FileNotFound => blk: {
@@ -55,6 +56,8 @@ pub const FileSystem = struct {
     pub fn segmentCount(self: *FileSystem, root: []const u8) !u64 {
         const path = try self.allocator.print("{s}/segments", .{root});
         defer self.allocator.free(path);
+        const directory_stat = try std.Io.Dir.cwd().statFile(self.io, path, .{ .follow_symlinks = false });
+        if (directory_stat.kind != .directory) return error.InvalidSegmentDirectory;
         var dir = try std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true });
         defer dir.close(self.io);
         var it = dir.iterate();
@@ -70,10 +73,17 @@ pub const FileSystem = struct {
         return count;
     }
     pub fn readAll(self: *FileSystem, path: []const u8) !?[]u8 {
-        return std.Io.Dir.cwd().readFileAlloc(self.io, path, self.allocator, .limited(64 * 1024 * 1024)) catch |err| switch (err) {
-            error.FileNotFound => null,
+        const file = std.Io.Dir.cwd().openFile(self.io, path, .{ .follow_symlinks = false }) catch |err| switch (err) {
+            error.FileNotFound => return null,
             else => return err,
         };
+        defer file.close(self.io);
+        const size = (try file.stat(self.io)).size;
+        if (size > 64 * 1024 * 1024) return error.FileTooLarge;
+        const bytes = try self.allocator.alloc(u8, @intCast(size));
+        errdefer self.allocator.free(bytes);
+        if (try file.readPositionalAll(self.io, bytes, 0) != bytes.len) return error.UnexpectedEndOfFile;
+        return bytes;
     }
     pub fn create(self: *FileSystem, path: []const u8) !void {
         const file = try std.Io.Dir.cwd().createFile(self.io, path, .{ .exclusive = true, .read = true, .lock = .exclusive });
@@ -84,12 +94,12 @@ pub const FileSystem = struct {
         if (is_segment) crash_hook.hit("segment-directory-synced");
     }
     pub fn writeAt(self: *FileSystem, path: []const u8, offset: u64, bytes: []const u8) !void {
-        const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive });
+        const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive, .follow_symlinks = false });
         defer file.close(self.io);
         try file.writePositionalAll(self.io, bytes, offset);
     }
     pub fn truncate(self: *FileSystem, path: []const u8, length: u64) !void {
-        const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive });
+        const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive, .follow_symlinks = false });
         defer file.close(self.io);
         try file.setLength(self.io, length);
         try file.sync(self.io);
@@ -114,7 +124,7 @@ pub const FileSystem = struct {
         try durability.syncParentDirectory(self.allocator, path);
     }
     pub fn sync(self: *FileSystem, path: []const u8) !void {
-        const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive });
+        const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive, .follow_symlinks = false });
         defer file.close(self.io);
         try file.sync(self.io);
     }
