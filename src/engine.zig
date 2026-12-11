@@ -436,6 +436,9 @@ pub const Engine = struct {
         unique_reachable: usize = 0,
         physical_objects: usize = 0,
         orphan_objects: usize = 0,
+        stale_temporary: usize = 0,
+        corrupt_objects: usize = 0,
+        unexpected_entries: usize = 0,
     };
 
     fn markCatalog(self: *Engine, reachable: *std.StringHashMap(void), catalog: *const Catalog) !void {
@@ -451,6 +454,11 @@ pub const Engine = struct {
 
     /// Orphans are relative to current catalog and named snapshots only.
     /// Historical WAL references are not a deletion authorization.
+    fn isHex(value: []const u8) bool {
+        for (value) |c| if (!(c >= '0' and c <= '9') and !(c >= 'a' and c <= 'f')) return false;
+        return true;
+    }
+
     pub fn verifyInventory(self: *Engine) !IntegrityReport {
         var report: IntegrityReport = .{ .current_references = try self.verify() };
         var reachable = std.StringHashMap(void).init(self.allocator);
@@ -473,14 +481,26 @@ pub const Engine = struct {
         defer dir.close(self.io);
         var shards = dir.iterate();
         while (try shards.next(self.io)) |shard| {
-            if (shard.kind != .directory or shard.name.len != 2) return error.InvalidObjectInventory;
-            for (shard.name) |c| if (!(c >= '0' and c <= '9') and !(c >= 'a' and c <= 'f')) return error.InvalidObjectInventory;
+            if (shard.kind != .directory or shard.name.len != 2 or !isHex(shard.name)) {
+                report.unexpected_entries += 1;
+                continue;
+            }
             var sub = try dir.openDir(self.io, shard.name, .{ .iterate = true });
             defer sub.close(self.io);
             var files = sub.iterate();
             while (try files.next(self.io)) |entry| {
-                if (entry.kind != .file or entry.name.len != 64 or !std.mem.eql(u8, entry.name[0..2], shard.name)) return error.InvalidObjectInventory;
-                try objects.verify(self.allocator, self.io, self.root, entry.name);
+                if (entry.kind == .file and std.mem.endsWith(u8, entry.name, ".atomic-tmp")) {
+                    report.stale_temporary += 1;
+                    continue;
+                }
+                if (entry.kind != .file or entry.name.len != 64 or !isHex(entry.name) or !std.mem.eql(u8, entry.name[0..2], shard.name)) {
+                    report.unexpected_entries += 1;
+                    continue;
+                }
+                objects.verify(self.allocator, self.io, self.root, entry.name) catch |err| switch (err) {
+                    error.IntegrityCheckFailed, error.ObjectTooLarge => { report.corrupt_objects += 1; },
+                    else => return err,
+                };
                 report.physical_objects += 1;
                 if (!reachable.contains(entry.name)) report.orphan_objects += 1;
             }
