@@ -327,3 +327,32 @@ Directory-entry durability and power-loss guarantees still require platform-spec
 - Directory fsync is implemented through POSIX libc for Linux, macOS and FreeBSD.
 - Windows currently reports directory-sync unsupported internally; callers preserve functionality but cannot claim directory-entry power-loss durability.
 - CI must be green before the P0.3 branch is merged. Linux process-kill testing is included; boundary-specific crash testing remains incomplete.
+
+
+## 19. Reliable local store concurrency and transaction contract
+
+### Multi-operation transactions
+- A batch reserves the complete encoded footprint before Begin: Begin frame, each Operation frame and transaction ID, Commit frame, and footer reserve.
+- Operation count and aggregate payload bytes are bounded before the first WAL byte is written.
+- Commit is rejected unless exactly the reserved number of operations and payload bytes have been appended.
+- Engine mutation APIs stage the resulting catalog separately, write and sync the WAL Commit, then publish the catalog with one pointer swap.
+- Snapshot files are derived materializations. If their publication fails after Commit, the Engine is poisoned and must be reopened; WAL replay repairs the materialization.
+
+### Reader/writer isolation
+- Exactly one exclusive writer lock is held for the lifetime of a writable Engine.
+- Read-only Engine instances hold shared locks; several readers may coexist.
+- An exclusive writer cannot open while any shared reader is active. Readers observe the committed state loaded at open and do not follow later commits.
+- Read-only recovery never truncates or repairs storage. If the store needs recovery, open it writable first so recovery can repair the tail.
+- Multi-writer MVCC and concurrent read/write operation are intentionally deferred.
+
+### Resource bounds
+- At most 4,096 operations per transaction.
+- Aggregate transaction payload is bounded to 60 MiB, subject to the selected segment size and framing overhead.
+- Recovery buffers at most 4,096 pending operations and 60 MiB of pending payload for a transaction.
+- Segment scan is bounded by the 64 MiB segment limit.
+- Object API currently materializes data up to 1 GiB; streaming is Phase 2.
+
+### Durability platform contract
+- POSIX parent-directory fsync is implemented on Linux, macOS and FreeBSD.
+- Windows directory metadata flush is not implemented; file sync does not imply durable directory-entry publication.
+- Process-kill testing currently covers Linux object ingestion. WAL byte-cut/corruption cases use the same LogStore implementation against MemoryFault.
