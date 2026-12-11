@@ -44,11 +44,15 @@ pub const Engine = struct {
 
     fn openMode(allocator: Allocator, io: std.Io, root: []const u8, read_only: bool) !Engine {
         if (!read_only) try layout.ensure(allocator, io, root);
-        var log = if (read_only)
+        const log = if (read_only)
             try Log.initReadOnly(allocator, .{ .allocator = allocator, .io = io }, root)
         else
             try Log.init(allocator, .{ .allocator = allocator, .io = io }, root);
-        errdefer log.deinit();
+        var log_owned = true;
+        errdefer if (log_owned) {
+            var owned = log;
+            owned.deinit();
+        };
         var self = Engine{
             .allocator = allocator,
             .io = io,
@@ -58,11 +62,8 @@ pub const Engine = struct {
             .registry = SnapshotRegistry.init(allocator),
             .read_only = read_only,
         };
-        errdefer {
-            allocator.free(self.root);
-            self.catalog.deinit();
-            self.registry.deinit();
-        }
+        log_owned = false;
+        errdefer self.deinit();
         var restored_checkpoint = false;
         var restored_registry = false;
         if (self.log.checkpoint_valid) {
@@ -184,18 +185,10 @@ pub const Engine = struct {
     // Validate externally supplied catalog images before writing any WAL bytes.
     fn validateReferences(self: *Engine, state: []const u8) !void {
         if (state.len > max_state_bytes) return error.StateTooLarge;
-        var seen = std.StringHashMap(void).init(self.allocator);
-        defer seen.deinit();
-        var lines = std.mem.splitScalar(u8, state, '\n');
-        while (lines.next()) |line| {
-            if (line.len == 0) continue;
-            const tab = std.mem.indexOfScalar(u8, line, '\t') orelse return error.InvalidManifest;
-            const logical_key = line[0..tab];
-            if (!key.isSafeName(logical_key) or logical_key.len > 180) return error.InvalidKey;
-            const entry = try seen.getOrPut(logical_key);
-            if (entry.found_existing) return error.DuplicateCatalogKey;
-            try objects.verify(self.allocator, self.io, self.root, line[tab + 1 ..]);
-        }
+        var parsed = try Catalog.decode(self.allocator, state);
+        defer parsed.deinit();
+        var it = parsed.entries.valueIterator();
+        while (it.next()) |digest| try objects.verify(self.allocator, self.io, self.root, digest);
     }
 
     fn commitOperations(self: *Engine, operations: []const []const u8) !void {
@@ -277,6 +270,7 @@ pub const Engine = struct {
 
     pub fn transact(self: *Engine, mutations: []const Mutation) !void {
         if (self.read_only) return error.ReadOnly;
+        if (self.log.poisoned) return error.WriterPoisoned;
         if (mutations.len == 0 or mutations.len > Log.max_batch_operations) return error.InvalidBatchOperationCount;
         const encoded = try self.allocator.alloc([]u8, mutations.len);
         var initialized: usize = 0;
@@ -356,6 +350,10 @@ pub const Engine = struct {
         const digest = self.catalog.find(logical_key) orelse return error.KeyNotFound;
         const data = try objects.get(self.allocator, self.io, self.root, &digest);
         defer self.allocator.free(data);
+        var raw: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(data, &raw, .{});
+        const actual = std.fmt.bytesToHex(raw, .lower);
+        if (!std.mem.eql(u8, &actual, &digest)) return error.IntegrityCheckFailed;
         try std.Io.Dir.cwd().writeFile(self.io, .{ .sub_path = output_path, .data = data });
     }
 
