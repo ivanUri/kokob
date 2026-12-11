@@ -32,3 +32,9 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: bash scripts/test-process-crash.sh
+      - name: Deterministic persistence boundary crash matrix
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          zig build -Dcrash-hooks=true
+          bash scripts/test-crash-boundaries.sh
