@@ -257,7 +257,7 @@ The intended first production-capable model is:
 
 Multi-writer transactions, MVCC and distributed coordination are deferred until the single-writer model is correct and benchmarked.
 
-## Current implementation: prototype v0.1
+## Current implementation: prototype v0.2.0
 
 The current code is a small local prototype, not the target architecture and not production-ready. The repository toolchain is pinned to Zig 0.17.1.
 
@@ -265,6 +265,8 @@ The current code is a small local prototype, not the target architecture and not
 |---|---|
 | Zig build and CLI | Present |
 | SHA-256 content identifier | Present |
+| Typed logical/content ID primitives | Present |
+| Versioned binary record header codec | Present (format v1 header; not yet persisted as the store format) |
 | Immutable whole-payload object storage | Present |
 | Exact-payload deduplication | Present |
 | Working manifest | Present |
@@ -272,6 +274,7 @@ The current code is a small local prototype, not the target architecture and not
 | Restore working manifest | Present |
 | Retrieve object by key | Present |
 | Basic integrity verification | Present |
+| Zig 0.17.1 `std.Io` filesystem migration | Present |
 | Chunking and pack storage | Not implemented |
 | Transaction/WAL/recovery | Not implemented |
 | Atomic commits | Not implemented |

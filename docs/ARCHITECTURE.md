@@ -2,7 +2,7 @@
 
 **Status:** Proposed architecture baseline  
 **Scope:** General-purpose embedded versioned storage engine  
-**Implementation baseline:** Zig 0.15.2
+**Implementation baseline:** Zig 0.17.1
 
 ## 1. Product boundary
 
