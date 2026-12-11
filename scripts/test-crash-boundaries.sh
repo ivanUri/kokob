@@ -34,7 +34,7 @@ for boundary in blob-before-write blob-written blob-synced blob-linked blob-dire
   verify_status=0
   "$bin" verify "$store" || verify_status=$?
   case "$boundary" in
-    checkpoint-temp-written|checkpoint-temp-synced|image-temp-written|image-temp-synced)
+    checkpoint-temp-written|checkpoint-temp-synced|checkpoint-renamed|checkpoint-directory-synced|checkpoint-published|image-temp-written|image-temp-synced)
       [[ "$verify_status" == 4 ]] || { echo "expected degraded stale-temp status at $boundary, got $verify_status" >&2; exit 1; };;
     *)
       [[ "$verify_status" == 0 ]] || { echo "unexpected verify status $verify_status at $boundary" >&2; exit 1; };;
@@ -202,7 +202,7 @@ set -e
 printf '%s\n' "$degraded_json" | grep -q '"status":"degraded"'
 printf '%s\n' "$degraded_json" | grep -q '"invalid_checkpoint_slots":1'
 
-echo "PASS JSON verify healthy/recovery_required/corrupt exit states and read-only behavior"
+echo "PASS JSON verify healthy/degraded/recovery_required/corrupt exit states and read-only behavior"
 
 
 # Symlinked object entries and shard directories are diagnostics, never roots
