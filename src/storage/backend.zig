@@ -118,6 +118,8 @@ pub const MemoryFault = struct {
     fail_after_bytes: ?usize = null,
     max_write_size: usize = std.math.maxInt(usize),
     fail_sync: bool = false,
+    fail_rename: bool = false,
+    fail_truncate: bool = false,
     fail_directory_sync: bool = false,
     directory_sync_fail_after: ?usize = null,
     directory_sync_count: usize = 0,
@@ -144,6 +146,8 @@ pub const MemoryFault = struct {
     pub fn clearFaults(self: *MemoryFault) void {
         self.fail_after_bytes = null;
         self.fail_sync = false;
+        self.fail_rename = false;
+        self.fail_truncate = false;
         self.fail_directory_sync = false;
         self.directory_sync_fail_after = null;
         self.max_write_size = std.math.maxInt(usize);
@@ -231,7 +235,8 @@ pub const MemoryFault = struct {
         }
     }
     pub fn truncate(self: *MemoryFault, path: []const u8, length: u64) !void {
-        const target = try self.get(path);
+        if (self.fail_truncate) return error.InjectedTruncateFailure;
+        const target = self.files.getPtr(path) orelse return error.FileNotFound;
         const n: usize = @intCast(length);
         if (n > target.items.len) return error.InvalidTruncate;
         target.shrinkRetainingCapacity(n);
@@ -243,6 +248,7 @@ pub const MemoryFault = struct {
         try self.create(temp);
         try self.writeAt(temp, 0, bytes);
         try self.sync(temp);
+        if (self.fail_rename) return error.InjectedRenameFailure;
         const replacement = try self.allocator.dupe(u8, bytes);
         if (self.files.fetchRemove(path)) |old| {
             self.allocator.free(old.key);
@@ -274,6 +280,18 @@ pub const MemoryFault = struct {
         }
         try self.durable.put(try self.allocator.dupe(u8, path), copy);
     }
+    /// Explicit namespace-loss fault, independent of file-byte corruption.
+    pub fn loseDirectoryEntry(self: *MemoryFault, path: []const u8) !void {
+        const durable = self.durable.fetchRemove(path) orelse return error.FileNotFound;
+        self.allocator.free(durable.key);
+        self.allocator.free(durable.value);
+        if (self.files.fetchRemove(path)) |live| {
+            self.allocator.free(live.key);
+            var list = live.value;
+            list.deinit(self.allocator);
+        }
+    }
+
     pub fn flipDurableByte(self: *MemoryFault, path: []const u8, offset: usize, mask: u8) !void {
         const durable_bytes = self.durable.getPtr(path) orelse return error.FileNotFound;
         if (offset >= durable_bytes.len) return error.OffsetOutOfBounds;
@@ -460,4 +478,23 @@ test "directory sync fault prevents atomic publication from replacing durable im
     const restored = (try backend.readAll("state/catalog.bin")).?;
     defer a.free(restored);
     try std.testing.expectEqualStrings("old-image", restored);
+}
+
+test "rename and truncate failures preserve durable target" {
+    const a = std.testing.allocator;
+    var backend = MemoryFault.init(a);
+    defer backend.deinit();
+    try backend.atomicWrite("state/image", "old");
+    backend.fail_rename = true;
+    try std.testing.expectError(error.InjectedRenameFailure, backend.atomicWrite("state/image", "new"));
+    backend.clearFaults();
+    backend.fail_truncate = true;
+    try std.testing.expectError(error.InjectedTruncateFailure, backend.truncate("state/image", 1));
+    try backend.crash();
+    const bytes = (try backend.readAll("state/image")).?;
+    defer a.free(bytes);
+    try std.testing.expectEqualStrings("old", bytes);
+    try backend.loseDirectoryEntry("state/image");
+    try backend.crash();
+    try std.testing.expect((try backend.readAll("state/image")) == null);
 }
