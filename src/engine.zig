@@ -392,6 +392,63 @@ pub const Engine = struct {
         return checked;
     }
 
+    pub const IntegrityReport = struct {
+        current_references: usize = 0,
+        unique_reachable: usize = 0,
+        physical_objects: usize = 0,
+        orphan_objects: usize = 0,
+    };
+
+    fn markCatalog(self: *Engine, reachable: *std.StringHashMap(void), catalog: *const Catalog) !void {
+        var it = catalog.entries.valueIterator();
+        while (it.next()) |digest| {
+            if (reachable.contains(digest)) continue;
+            if (reachable.count() >= 1024 * 1024) return error.IntegrityResourceLimit;
+            const owned = try self.allocator.dupe(u8, digest);
+            errdefer self.allocator.free(owned);
+            try reachable.put(owned, {});
+        }
+    }
+
+    /// Orphans are relative to current catalog and named snapshots only.
+    /// Historical WAL references are not a deletion authorization.
+    pub fn verifyInventory(self: *Engine) !IntegrityReport {
+        var report: IntegrityReport = .{ .current_references = try self.verify() };
+        var reachable = std.StringHashMap(void).init(self.allocator);
+        defer {
+            var keys = reachable.keyIterator();
+            while (keys.next()) |k| self.allocator.free(k.*);
+            reachable.deinit();
+        }
+        try self.markCatalog(&reachable, &self.catalog);
+        var states = self.registry.entries.valueIterator();
+        while (states.next()) |state| {
+            var catalog = try Catalog.decode(self.allocator, state.*);
+            defer catalog.deinit();
+            try self.markCatalog(&reachable, &catalog);
+        }
+        report.unique_reachable = reachable.count();
+        const path = try self.allocator.print("{s}/objects", .{self.root});
+        defer self.allocator.free(path);
+        var dir = try std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true });
+        defer dir.close(self.io);
+        var shards = dir.iterate();
+        while (try shards.next(self.io)) |shard| {
+            if (shard.kind != .directory or shard.name.len != 2) return error.InvalidObjectInventory;
+            for (shard.name) |c| if (!(c >= '0' and c <= '9') and !(c >= 'a' and c <= 'f')) return error.InvalidObjectInventory;
+            var sub = try dir.openDir(self.io, shard.name, .{ .iterate = true });
+            defer sub.close(self.io);
+            var files = sub.iterate();
+            while (try files.next(self.io)) |entry| {
+                if (entry.kind != .file or entry.name.len != 64 or !std.mem.eql(u8, entry.name[0..2], shard.name)) return error.InvalidObjectInventory;
+                try objects.verify(self.allocator, self.io, self.root, entry.name);
+                report.physical_objects += 1;
+                if (!reachable.contains(entry.name)) report.orphan_objects += 1;
+            }
+        }
+        return report;
+    }
+
     pub fn checkpointValid(self: *const Engine) bool {
         return self.log.checkpoint_valid;
     }
@@ -597,4 +654,23 @@ test "nonempty batch and snapshot replacement survive reopen" {
     try reopened.restore("saved");
     try std.testing.expectEqual(second, reopened.catalog.find("a").?);
     try std.testing.expectEqual(second, reopened.catalog.find("b").?);
+}
+
+test "inventory distinguishes snapshot reachability from orphan objects" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/inventory", .{tmp.sub_path});
+    defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root);
+    defer engine.deinit();
+    const digest = try objects.put(a, std.testing.io, root, "reachable");
+    _ = try objects.put(a, std.testing.io, root, "orphan");
+    try engine.transact(&.{.{ .put_reference = .{ .key = "a", .digest = digest } }});
+    try engine.snapshot("saved");
+    try engine.transact(&.{.{ .replace_state = "" }});
+    const report = try engine.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 1), report.unique_reachable);
+    try std.testing.expectEqual(@as(usize, 2), report.physical_objects);
+    try std.testing.expectEqual(@as(usize, 1), report.orphan_objects);
 }
