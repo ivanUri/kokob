@@ -2,6 +2,7 @@ const std = @import("std");
 const chunker = @import("chunker.zig");
 const manifest_mod = @import("blob_manifest.zig");
 const ChunkStore = @import("chunk_store.zig").Store;
+const ids = @import("../core/ids.zig");
 const compression = @import("compression.zig");
 const crash = @import("crash_hook.zig");
 const durability = @import("durability.zig");
@@ -19,6 +20,8 @@ pub const Store = struct {
         defer a.free(dir);
         try std.Io.Dir.cwd().createDirPath(io, dir);
         durability.syncParentDirectory(a, dir) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+        var check = try std.Io.Dir.cwd().openDir(io, dir, .{ .follow_symlinks = false });
+        check.close(io);
         return .{ .allocator = a, .io = io, .root = root, .chunks = chunks };
     }
 
@@ -86,7 +89,7 @@ pub const Store = struct {
             self.hasher.final(&digest);
             const manifest: manifest_mod.Manifest = .{
                 .digest = digest, .size = self.size,
-                .algorithm = self.cutter.config.algorithm, .entries = self.entries.items,
+                .algorithm = self.cutter.config.algorithm, .entries = self.entries.items, .config = self.cutter.config,
             };
             try self.batch.finish();
             try self.store.publishManifest(manifest);
@@ -136,6 +139,13 @@ pub const Store = struct {
         return writer.finish();
     }
 
+    pub fn putFileId(self: *Store, input_path: []const u8, config: chunker.Config, policy: ?compression.Policy) !ids.BlobId {
+        return .{ .sha256 = try self.putFileWithCompression(input_path, config, policy) };
+    }
+
+    pub fn verifyId(self: *Store, digest: ids.BlobId) !void { try self.verify(digest.sha256); }
+    pub fn exportId(self: *Store, digest: ids.BlobId, output_path: []const u8) !void { try self.exportFile(digest.sha256, output_path); }
+
     fn publishManifest(self: *Store, manifest: manifest_mod.Manifest) !void {
         const encoded = try manifest.encode(self.allocator);
         defer self.allocator.free(encoded);
@@ -169,10 +179,10 @@ pub const Store = struct {
         defer self.allocator.free(folder);
         var dir = try std.Io.Dir.cwd().openDir(self.io, folder, .{ .follow_symlinks = false });
         defer dir.close(self.io);
-        const file = try dir.openFile(self.io, std.fs.path.basename(path), .{ .allow_directory = false, .follow_symlinks = false });
+        const file = try dir.openFile(self.io, path[(std.mem.lastIndexOfScalar(u8, path, '/') orelse unreachable) + 1..], .{ .allow_directory = false, .follow_symlinks = false });
         defer file.close(self.io);
         const size = (try file.stat(self.io)).size;
-        if (size > manifest_mod.header_size + manifest_mod.entry_size * manifest_mod.max_entries + 4) return error.ManifestLimit;
+        if (size > manifest_mod.max_encoded_bytes) return error.ManifestLimit;
         const encoded = try self.allocator.alloc(u8, @intCast(size));
         defer self.allocator.free(encoded);
         if (try file.readPositionalAll(self.io, encoded, 0) != encoded.len) return error.InvalidManifest;

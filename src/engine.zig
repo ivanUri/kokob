@@ -222,7 +222,7 @@ pub const Engine = struct {
                 var binary: [32]u8 = undefined;
                 _ = try std.fmt.hexToBytes(&binary, digest);
                 const content = try self.contentStore(false);
-                try content.verify(binary);
+                try content.verifyId(.{ .sha256 = binary });
             },
             else => return err,
         };
@@ -427,8 +427,8 @@ pub const Engine = struct {
         if (!key.isSafeName(logical_key) or logical_key.len > 180) return error.InvalidKey;
         if (self.log.poisoned) return error.WriterPoisoned;
         const store = try self.contentStore(true);
-        const digest = try store.putFileWithCompression(input_path, config, policy);
-        const hex = std.fmt.bytesToHex(digest, .lower);
+        const digest = try store.putFileId(input_path, config, policy);
+        const hex = std.fmt.bytesToHex(digest.sha256, .lower);
         try self.transact(&.{.{ .put_reference = .{ .key = logical_key, .digest = hex } }});
     }
 
@@ -444,7 +444,7 @@ pub const Engine = struct {
                         var binary: [32]u8 = undefined;
                         _ = try std.fmt.hexToBytes(&binary, &digest);
                         const store = try self.contentStore(false);
-                        return store.exportFile(binary, output_path);
+                        return store.exportId(.{ .sha256 = binary }, output_path);
                     },
                     else => return source_err,
                 };
@@ -544,6 +544,11 @@ pub const Engine = struct {
         stored_chunk_bytes: u64 = 0,
         pack_bytes: u64 = 0,
         manifest_bytes: u64 = 0,
+        physical_chunk_records: u64 = 0,
+        physical_stored_bytes: u64 = 0,
+        referenced_unique_chunks: usize = 0,
+        referenced_unique_bytes: u64 = 0,
+        referenced_stored_bytes: u64 = 0,
         orphan_objects: usize = 0,
         stale_temporary: usize = 0,
         invalid_checkpoint_slots: u64 = 0,
@@ -677,6 +682,10 @@ pub const Engine = struct {
         report.pack_count = store.chunks.next_id - 1;
         report.pack_bytes = store.chunks.physical_bytes;
         report.unique_chunks = store.chunks.index.entries.count();
+        report.physical_chunk_records = store.chunks.index.physical_records;
+        report.physical_stored_bytes = store.chunks.index.physical_stored_bytes;
+        var referenced = std.AutoHashMap([32]u8, void).init(self.allocator);
+        defer referenced.deinit();
         var locators = store.chunks.index.entries.valueIterator();
         while (locators.next()) |loc| {
             report.unique_chunk_bytes += loc.length;
@@ -720,7 +729,16 @@ pub const Engine = struct {
             defer self.allocator.free(manifest_data.entries);
             report.packed_logical_bytes += manifest_data.size;
             report.chunk_references += manifest_data.entries.len;
-            report.manifest_bytes += 60 + 36 * manifest_data.entries.len;
+            report.manifest_bytes += manifest_data.encodedSize();
+            for (manifest_data.entries) |chunk| {
+                const loc = store.chunks.index.find(chunk.digest) orelse continue;
+                const slot = try referenced.getOrPut(chunk.digest);
+                if (!slot.found_existing) {
+                    report.referenced_unique_chunks += 1;
+                    report.referenced_unique_bytes += loc.length;
+                    report.referenced_stored_bytes += loc.stored_length;
+                }
+            }
             store.verifyManifest(manifest_data) catch |err| {
                 if (!isContentCorruption(err)) return err;
                 report.corrupt_objects += 1;
@@ -732,7 +750,7 @@ pub const Engine = struct {
     pub fn isContentCorruption(err: anyerror) bool {
         return err == error.MissingPack or err == error.InvalidPackInventory or err == error.InvalidPackSeal or
             err == error.InvalidPackHeader or err == error.TornPackRecord or err == error.CorruptChunk or
-            err == error.InvalidChunkLength or err == error.InvalidChunkLocator or err == error.InvalidCompressedFrame or
+            err == error.InvalidChunkLength or err == error.InvalidChunkConfig or err == error.InvalidChunkLocator or err == error.InvalidCompressedFrame or
             err == error.MissingChunk or err == error.InvalidManifest or err == error.ManifestLimit or
             err == error.ManifestIdentityMismatch or err == error.ContentIntegrityFailed or err == error.FileNotFound or
             err == error.SymLinkLoop or err == error.IsDir;

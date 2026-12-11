@@ -70,8 +70,15 @@ pub const Store = struct {
 
     pub fn deinit(self: *Store) void { self.index.deinit(); }
 
+    fn openPack(self: *Store, p: []const u8) !std.Io.File {
+        const slash = std.mem.lastIndexOfScalar(u8, p, '/') orelse return error.InvalidPackInventory;
+        var dir = try std.Io.Dir.cwd().openDir(self.io, p[0..slash], .{ .follow_symlinks = false });
+        defer dir.close(self.io);
+        return dir.openFile(self.io, p[slash+1..], .{ .allow_directory = false, .follow_symlinks = false });
+    }
+
     fn readPack(self: *Store, p: []const u8) ![]u8 {
-        const file = try std.Io.Dir.cwd().openFile(self.io, p, .{ .allow_directory = false, .follow_symlinks = false });
+        const file = try self.openPack(p);
         defer file.close(self.io);
         const size = (try file.stat(self.io)).size;
         if (size == 0 or size > max_pack_bytes) return error.InvalidPackInventory;
@@ -146,7 +153,11 @@ pub const Store = struct {
             durability.syncParentDirectory(store.allocator, path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
             crash.hit("pack_directory_synced");
             var it = self.pending.entries.iterator();
-            while (it.next()) |entry| store.index.entries.putAssumeCapacity(entry.key_ptr.*, entry.value_ptr.*);
+            while (it.next()) |entry| {
+                store.index.entries.putAssumeCapacity(entry.key_ptr.*, entry.value_ptr.*);
+                store.index.physical_records += 1;
+                store.index.physical_stored_bytes += entry.value_ptr.stored_length;
+            }
             store.physical_bytes += self.bytes.items.len + footer.len;
             store.next_id += 1;
             self.pending.entries.clearRetainingCapacity();
@@ -176,10 +187,10 @@ pub const Store = struct {
     }
 
     pub fn get(self: *Store, digest: [32]u8) ![]u8 {
-        const locator = self.index.find(digest) orelse return error.MissingChunk;
+        const locator = self.index.findChunk(.{ .sha256 = digest }) orelse return error.MissingChunk;
         const p = try self.path(locator.pack_id);
         defer self.allocator.free(p);
-        const file = try std.Io.Dir.cwd().openFile(self.io, p, .{ .allow_directory = false, .follow_symlinks = false });
+        const file = try self.openPack(p);
         defer file.close(self.io);
         const size = (try file.stat(self.io)).size;
         const header_size = if (locator.codec == .raw) pack.header_size else pack.compressed_header_size;
@@ -241,4 +252,37 @@ test "multi record sealed pack rebuild and positional reads" {
     const bytes = try store.get(second);
     defer a.free(bytes);
     try std.testing.expectEqualStrings("second", bytes);
+}
+
+test "pack rollover respects byte limit and rebuilds all locators" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer a.free(root);
+    const data = try a.alloc(u8, pack.max_chunk);
+    defer a.free(data);
+    @memset(data, 0);
+    var digests: [4][32]u8 = undefined;
+    {
+        var store = try Store.open(a, std.testing.io, root);
+        defer store.deinit();
+        var batch = try store.beginBatch(null);
+        defer batch.deinit();
+        for (&digests, 0..) |*digest, n| {
+            data[0] = @intCast(n);
+            digest.* = try batch.put(data);
+        }
+        try batch.finish();
+        try std.testing.expectEqual(@as(u64, 3), store.next_id);
+    }
+    var store = try Store.openReadOnly(a, std.testing.io, root);
+    defer store.deinit();
+    try std.testing.expectEqual(@as(usize, 4), store.index.entries.count());
+    for (digests, 0..) |digest, n| {
+        const bytes = try store.get(digest);
+        defer a.free(bytes);
+        try std.testing.expectEqual(@as(u8, @intCast(n)), bytes[0]);
+    }
+    try std.testing.expectError(error.ReadOnly, store.beginBatch(null));
 }

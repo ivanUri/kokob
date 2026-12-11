@@ -100,5 +100,6 @@ test "gear chunker golden vector and split equivalence" {
         offset = end;
     }
     if (b.finish()) |n| try actual.append(std.testing.allocator, n);
+    try std.testing.expectEqualSlices(u32, &.{ 16, 9, 16, 2 }, expected.items);
     try std.testing.expectEqualSlices(u32, expected.items, actual.items);
 }

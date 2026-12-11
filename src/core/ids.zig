@@ -17,4 +17,6 @@ pub const Sequence = u64;
 test "logical and content identifiers are distinct types" {
     try @import("std").testing.expect(@sizeOf(ObjectId) == 16);
     try @import("std").testing.expect(@sizeOf(ContentId) == 32);
+    try @import("std").testing.expect(BlobId != ChunkId);
+    try @import("std").testing.expect(@sizeOf(PackId) == 8);
 }

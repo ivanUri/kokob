@@ -3,12 +3,15 @@ const pack = @import("pack.zig");
 pub const Locator = struct { pack_id: u64, offset: u64, length: u32, stored_length: u32, codec: pack.Codec };
 pub const Index = struct {
     entries: std.AutoHashMap([32]u8, Locator),
+    physical_records: u64 = 0,
+    physical_stored_bytes: u64 = 0,
     pub const max_entries = 1024 * 1024;
 
     pub fn init(a: std.mem.Allocator) Index {
         return .{ .entries = std.AutoHashMap([32]u8, Locator).init(a) };
     }
     pub fn deinit(self: *Index) void { self.entries.deinit(); }
+    pub fn findChunk(self: *const Index, digest: @import("../core/ids.zig").ChunkId) ?Locator { return self.find(digest.sha256); }
     pub fn find(self: *const Index, digest: [32]u8) ?Locator { return self.entries.get(digest); }
 
     pub fn add(self: *Index, digest: [32]u8, locator: Locator) !void {
@@ -26,6 +29,8 @@ pub const Index = struct {
             const decoded = try pack.decodeOwned(self.entries.allocator, bytes[0..bounds.end], offset);
             defer self.entries.allocator.free(decoded);
             try self.add(header.digest, .{ .pack_id = pack_id, .offset = offset, .length = header.logical, .stored_length = header.stored, .codec = header.codec });
+            self.physical_records += 1;
+            self.physical_stored_bytes += header.stored;
             offset += header.size + header.stored;
         }
     }
