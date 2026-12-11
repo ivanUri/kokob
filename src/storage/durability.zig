@@ -7,8 +7,9 @@ const builtin = @import("builtin");
 /// than silently claiming power-loss durability.
 pub fn syncDirectory(allocator: std.mem.Allocator, path: []const u8) !void {
     if (builtin.os.tag == .linux or builtin.os.tag == .macos or builtin.os.tag == .freebsd) {
-        const zpath = try allocator.dupeZ(u8, path);
+        const zpath = try allocator.allocSentinel(u8, path.len, 0);
         defer allocator.free(zpath);
+        @memcpy(zpath, path);
         const fd = c_open(zpath, 0);
         if (fd < 0) return error.DirectoryOpenFailed;
         defer _ = c_close(fd);
@@ -40,8 +41,8 @@ fn c_close(fd: c_int) c_int {
 
 
 test "directory fsync is explicit on supported POSIX targets" {
-    const builtin = @import("builtin");
-    if (builtin.os.tag == .linux or builtin.os.tag == .macos or builtin.os.tag == .freebsd) {
+    const platform = @import("builtin");
+    if (platform.os.tag == .linux or platform.os.tag == .macos or platform.os.tag == .freebsd) {
         try syncDirectory(std.testing.allocator, ".");
     } else {
         try std.testing.expectError(error.DirectorySyncUnsupported, syncDirectory(std.testing.allocator, "."));
