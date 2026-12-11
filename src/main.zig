@@ -82,4 +82,6 @@ test {
     _ = @import("core/hash.zig");
     _ = @import("core/key.zig");
     _ = @import("storage/manifest.zig");
+    _ = @import("core/ids.zig");
+    _ = @import("core/format.zig");
 }
