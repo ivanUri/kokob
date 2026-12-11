@@ -3,7 +3,7 @@ const Engine = @import("engine.zig").Engine;
 
 fn usage() void {
     std.debug.print(
-        \\KokoB v0.1 - embedded versioned storage
+        \\KokoB v0.2 - embedded versioned storage
         \\
         \\Usage:
         \\  kokob init [store]
@@ -19,18 +19,17 @@ fn usage() void {
     , .{});
 }
 
-pub fn main() void {
-    run() catch |err| {
+pub fn main(init: std.process.Init) void {
+    run(init) catch |err| {
         std.debug.print("kokob: {s}\n", .{@errorName(err)});
         usage();
         std.process.exit(1);
     };
 }
 
-fn run() !void {
-    const allocator = std.heap.page_allocator;
-    const args = try std.process.argsAlloc(allocator);
-    defer std.process.argsFree(allocator, args);
+fn run(init: std.process.Init) !void {
+    const allocator = init.gpa;
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len < 2) {
         usage();
         return;
@@ -48,7 +47,7 @@ fn run() !void {
     else
         ".kokob";
 
-    var engine = try Engine.open(allocator, root);
+    var engine = try Engine.open(allocator, init.io, root);
     defer engine.deinit();
 
     if (std.mem.eql(u8, command, "init")) {
@@ -81,7 +80,7 @@ fn run() !void {
 test {
     _ = @import("core/hash.zig");
     _ = @import("core/key.zig");
-    _ = @import("storage/manifest.zig");
     _ = @import("core/ids.zig");
     _ = @import("core/format.zig");
+    _ = @import("storage/manifest.zig");
 }

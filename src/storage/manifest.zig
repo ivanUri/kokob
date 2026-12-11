@@ -1,44 +1,42 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const cwd = std.fs.cwd();
 const layout = @import("layout.zig");
 
 pub const max_manifest_bytes = 64 * 1024 * 1024;
 
-/// v0 manifest format: one UTF-8 logical-key<TAB>sha256-hex record per line.
-/// This format is intentionally simple and will be versioned before v1 stability.
-pub fn read(allocator: Allocator, root: []const u8, relative: []const u8) ![]u8 {
+pub fn read(allocator: Allocator, io: std.Io, root: []const u8, relative: []const u8) ![]u8 {
     const p = try layout.path(allocator, root, relative);
     defer allocator.free(p);
-    return cwd.readFileAlloc(allocator, p, max_manifest_bytes) catch |err| switch (err) {
+    return std.Io.Dir.cwd().readFileAlloc(io, p, allocator, .limited(max_manifest_bytes)) catch |err| switch (err) {
         error.FileNotFound => try allocator.dupe(u8, ""),
         else => return err,
     };
 }
 
-pub fn write(root: []const u8, relative: []const u8, data: []const u8) !void {
+pub fn write(io: std.Io, root: []const u8, relative: []const u8, data: []const u8) !void {
     const allocator = std.heap.page_allocator;
     const p = try layout.path(allocator, root, relative);
     defer allocator.free(p);
-    try cwd.writeFile(.{ .sub_path = p, .data = data });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = p, .data = data });
 }
 
 pub fn upsert(allocator: Allocator, source: []const u8, key: []const u8, digest: []const u8) ![]u8 {
-    var output = std.array_list.Managed(u8).init(allocator);
+    var output: std.ArrayList(u8) = .empty;
+    defer output.deinit(allocator);
     var lines = std.mem.splitScalar(u8, source, '\n');
     while (lines.next()) |line| {
         if (line.len == 0) continue;
         const tab = std.mem.indexOfScalar(u8, line, '\t') orelse return error.InvalidManifest;
         if (!std.mem.eql(u8, line[0..tab], key)) {
-            try output.appendSlice(line);
-            try output.append('\n');
+            try output.appendSlice(allocator, line);
+            try output.append(allocator, '\n');
         }
     }
-    try output.appendSlice(key);
-    try output.append('\t');
-    try output.appendSlice(digest);
-    try output.append('\n');
-    return output.toOwnedSlice();
+    try output.appendSlice(allocator, key);
+    try output.append(allocator, '\t');
+    try output.appendSlice(allocator, digest);
+    try output.append(allocator, '\n');
+    return try output.toOwnedSlice(allocator);
 }
 
 pub fn find(source: []const u8, key: []const u8) ?[]const u8 {
