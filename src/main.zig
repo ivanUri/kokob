@@ -74,7 +74,8 @@ fn run(init: std.process.Init) !void {
         std.debug.print("working state restored from snapshot: {s}\n", .{args[2]});
     } else if (std.mem.eql(u8, command, "verify")) {
         const report = try engine.verifyInventory();
-        std.debug.print("verified references={d} reachable={d} physical={d} orphan={d}\n", .{ report.current_references, report.unique_reachable, report.physical_objects, report.orphan_objects });
+        std.debug.print("verified references={d} reachable={d} physical={d} orphan={d} temporary={d} corrupt={d} unexpected={d}\n", .{ report.current_references, report.unique_reachable, report.physical_objects, report.orphan_objects, report.stale_temporary, report.corrupt_objects, report.unexpected_entries });
+        if (report.corrupt_objects != 0 or report.unexpected_entries != 0) return error.IntegrityCheckFailed;
     } else {
         usage();
         return;
