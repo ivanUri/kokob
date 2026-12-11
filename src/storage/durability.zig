@@ -37,3 +37,13 @@ fn c_fsync(fd: c_int) c_int {
 fn c_close(fd: c_int) c_int {
     return close(fd);
 }
+
+
+test "directory fsync is explicit on supported POSIX targets" {
+    const builtin = @import("builtin");
+    if (builtin.os.tag == .linux or builtin.os.tag == .macos or builtin.os.tag == .freebsd) {
+        try syncDirectory(std.testing.allocator, ".");
+    } else {
+        try std.testing.expectError(error.DirectorySyncUnsupported, syncDirectory(std.testing.allocator, "."));
+    }
+}
