@@ -214,7 +214,7 @@ pub const Engine = struct {
             return error.CommitOutcomeUnknown;
         };
 
-        self.self.catalog.deinit();
+        self.catalog.deinit();
         self.catalog = staged_state;
         staged_state_owned = false;
         errdefer self.log.poisoned = true;
@@ -324,9 +324,7 @@ pub const Engine = struct {
             }
             return self.log.backend.atomicWrite(path, data);
         }
-        const next = try applyCatalogMutation(self.allocator, self.state, payload);
-        self.self.catalog.deinit();
-        self.state = next;
+        try applyCatalogMutation(&self.catalog, payload);
     }
 
     pub fn putFile(self: *Engine, logical_key: []const u8, input_path: []const u8) !void {
