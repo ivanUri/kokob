@@ -160,7 +160,8 @@ pub const MemoryFault = struct {
         const replacement = try self.allocator.dupe(u8, bytes);
         if (self.files.fetchRemove(path)) |old| {
             self.allocator.free(old.key);
-            old.value.deinit(self.allocator);
+            var old_list = old.value;
+            old_list.deinit(self.allocator);
         }
         var list: std.ArrayList(u8) = .empty;
         try list.appendSlice(self.allocator, replacement);
