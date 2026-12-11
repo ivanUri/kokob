@@ -22,6 +22,7 @@ pub fn LogStore(comptime Backend: type) type {
         committed_transactions: u64 = 0,
         committed_operations: u64 = 0,
         generation: u64 = 0,
+        checkpoint_valid: bool = false,
         poisoned: bool = false,
 
         pub fn init(allocator: std.mem.Allocator, backend: Backend, root: []const u8) !Self {
@@ -29,6 +30,7 @@ pub fn LogStore(comptime Backend: type) type {
             errdefer allocator.free(self.root);
             try self.recoverSegments();
             if (self.segment_number == 0) try self.createNextSegment();
+            try self.validateCheckpoint();
             return self;
         }
         pub fn deinit(self: *Self) void {
@@ -109,6 +111,73 @@ pub fn LogStore(comptime Backend: type) type {
                 return;
             }
         }
+        pub fn replay(self: *Self, context: anytype, comptime apply: anytype) !@import("recovery.zig").Summary {
+            const recovery = @import("recovery.zig");
+            var total: recovery.Summary = .{};
+            var number: u64 = 1;
+            var sequence: u64 = 1;
+            var previous = segment.zero_digest;
+            while (number <= self.segment_number) : (number += 1) {
+                const path = try self.segmentPath(number);
+                defer self.allocator.free(path);
+                const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
+                const scan = try segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous);
+                defer scan.deinit(self.allocator);
+                const part = try recovery.recover(self.allocator, &scan, context, apply);
+                total.committed_transactions += part.committed_transactions;
+                total.committed_operations += part.committed_operations;
+                total.last_committed_sequence = part.last_committed_sequence;
+                total.last_committed_digest = part.last_committed_digest;
+                total.ignored_incomplete_transactions += part.ignored_incomplete_transactions;
+                sequence = scan.next_sequence;
+                previous = scan.last_digest;
+            }
+            self.committed_transactions = total.committed_transactions;
+            self.committed_operations = total.committed_operations;
+            return total;
+        }
+
+        fn validateCheckpoint(self: *Self) !void {
+            const checkpoint_mod = @import("checkpoint.zig");
+            var candidate: ?checkpoint_mod.Checkpoint = null;
+            inline for (.{ 0, 1 }) |slot| {
+                const path = try self.allocator.print("{s}/state/checkpoint-{d}.bin", .{ self.root, slot });
+                defer self.allocator.free(path);
+                const bytes = try self.backend.readAll(path) orelse continue;
+                defer self.allocator.free(bytes);
+                const decoded = checkpoint_mod.decode(bytes) catch continue;
+                if (candidate == null or decoded.generation > candidate.?.generation) candidate = decoded;
+            }
+            if (candidate) |cp| {
+                self.generation = cp.generation;
+                if (cp.last_sequence == 0 and std.mem.eql(u8, &cp.log_digest, &segment.zero_digest)) {
+                    self.checkpoint_valid = true;
+                    return;
+                }
+                var sequence: u64 = 1;
+                var previous = segment.zero_digest;
+                var found = false;
+                var number: u64 = 1;
+                while (number <= self.segment_number) : (number += 1) {
+                    const path = try self.segmentPath(number);
+                    defer self.allocator.free(path);
+                    const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
+                    const scan = try segment.scanBytesFrom(self.allocator, bytes, false, sequence, previous);
+                    defer scan.deinit(self.allocator);
+                    for (scan.records) |record| {
+                        if (record.header.sequence == cp.last_sequence and std.mem.eql(u8, &record.digest, &cp.log_digest)) {
+                            found = true;
+                            break;
+                        }
+                    }
+                    sequence = scan.next_sequence;
+                    previous = scan.last_digest;
+                    if (found) break;
+                }
+                self.checkpoint_valid = found;
+            }
+        }
+
         fn rotate(self: *Self) !void {
             if (self.active_transaction) return error.TransactionTooLarge;
             if (self.poisoned) return error.WriterPoisoned;
@@ -220,6 +289,13 @@ pub fn LogStore(comptime Backend: type) type {
             };
             const path = try self.allocator.print("{s}/state/checkpoint-{d}.bin", .{ self.root, self.generation % 2 });
             defer self.allocator.free(path);
+            const existing = try self.backend.readAll(path);
+            if (existing) |old| {
+                self.allocator.free(old);
+                try self.backend.truncate(path, 0);
+            } else {
+                try self.backend.create(path);
+            }
             const bytes = checkpoint.encode(value);
             try self.backend.writeAt(path, 0, &bytes);
             try self.backend.sync(path);
