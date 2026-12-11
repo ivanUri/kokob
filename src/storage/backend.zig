@@ -197,10 +197,11 @@ pub const MemoryFault = struct {
         };
     }
 
-    /// Derive an operation index, fault kind and before/after outcome from a
-    /// seed. Re-running the same seed and operation budget yields the same plan.
-    pub fn setSeededOperationFault(self: *MemoryFault, seed: u64, operation_count: usize) void {
-        if (operation_count == 0) {
+    /// Derive a reproducible fault from a seed and an explicit low-level
+    /// operation trace. The selected kind is taken from the selected trace
+    /// position, so a generated schedule always targets a real operation.
+    pub fn setSeededOperationFault(self: *MemoryFault, seed: u64, operation_trace: []const FaultKind) void {
+        if (operation_trace.len == 0) {
             self.fault_schedule = null;
             return;
         }
@@ -208,13 +209,8 @@ pub const MemoryFault = struct {
         z = (z ^ (z >> 30)) *% 0xbf58476d1ce4e5b9;
         z = (z ^ (z >> 27)) *% 0x94d049bb133111eb;
         z ^= z >> 31;
-        const kinds = [_]FaultKind{ .create, .write, .file_sync, .directory_sync, .rename, .truncate, .remove };
-        self.setFaultSchedule(
-            seed,
-            @intCast(z % operation_count),
-            kinds[@intCast((z >> 32) % kinds.len)],
-            (z & 1) != 0,
-        );
+        const index: usize = @intCast(z % operation_trace.len);
+        self.setFaultSchedule(seed, index, operation_trace[index], (z & 1) != 0);
     }
 
     /// Select a deterministic byte offset from a reproducible seed.
@@ -465,32 +461,34 @@ pub const MemoryFault = struct {
         try self.syncParentDirectory(path);
     }
 
+    fn renamePath(self: *MemoryFault, source_path: []const u8, target_path: []const u8) !void {
+        const scheduled = self.takeScheduledFault(.rename);
+        if (self.fail_rename or (scheduled != null and !scheduled.?)) return error.InjectedRenameFailure;
+
+        const source = self.files.fetchRemove(source_path) orelse return error.FileNotFound;
+        if (self.files.fetchRemove(target_path)) |old| {
+            self.allocator.free(old.key);
+            var old_list = old.value;
+            old_list.deinit(self.allocator);
+        }
+        try self.files.put(try self.allocator.dupe(u8, target_path), source.value);
+        self.allocator.free(source.key);
+
+        if (self.pending_renames.fetchRemove(target_path)) |old| {
+            self.allocator.free(old.key);
+            self.allocator.free(old.value);
+        }
+        try self.pending_renames.put(try self.allocator.dupe(u8, target_path), try self.allocator.dupe(u8, source_path));
+        if (self.fail_rename_after_effect or (scheduled != null and scheduled.?)) return error.InjectedRenameFailure;
+    }
+
     pub fn atomicWrite(self: *MemoryFault, path: []const u8, bytes: []const u8) !void {
         const temp = try self.temporaryPath(path);
         defer self.allocator.free(temp);
         try self.create(temp);
         try self.writeAt(temp, 0, bytes);
         try self.sync(temp);
-
-        const scheduled = self.takeScheduledFault(.rename);
-        if (self.fail_rename or (scheduled != null and !scheduled.?)) return error.InjectedRenameFailure;
-
-        const source = self.files.fetchRemove(temp) orelse return error.FileNotFound;
-        if (self.files.fetchRemove(path)) |old| {
-            self.allocator.free(old.key);
-            var old_list = old.value;
-            old_list.deinit(self.allocator);
-        }
-        try self.files.put(try self.allocator.dupe(u8, path), source.value);
-        self.allocator.free(source.key);
-
-        if (self.pending_renames.fetchRemove(path)) |old| {
-            self.allocator.free(old.key);
-            self.allocator.free(old.value);
-        }
-        try self.pending_renames.put(try self.allocator.dupe(u8, path), try self.allocator.dupe(u8, temp));
-        if (self.fail_rename_after_effect or (scheduled != null and scheduled.?)) return error.InjectedRenameFailure;
-
+        try self.renamePath(temp, path);
         try self.syncParentDirectory(path);
     }
 
@@ -822,21 +820,79 @@ test "truncate and remove after-effect failures restore the prior durable entry"
     try std.testing.expectEqualStrings("original", after_remove);
 }
 
-test "seeded operation fault plans and fault diagnostics are reproducible" {
+test "lost durable directory entry leaves only an unreachable durable inode" {
     const a = std.testing.allocator;
-    var first = MemoryFault.init(a);
-    defer first.deinit();
-    var second = MemoryFault.init(a);
-    defer second.deinit();
-    first.setSeededOperationFault(0x1234abcd, 64);
-    second.setSeededOperationFault(0x1234abcd, 64);
-    const first_plan = first.fault_schedule.?;
-    const second_plan = second.fault_schedule.?;
-    try std.testing.expectEqual(first_plan.operation_index, second_plan.operation_index);
-    try std.testing.expectEqual(first_plan.kind, second_plan.kind);
-    try std.testing.expectEqual(first_plan.after_effect, second_plan.after_effect);
+    var backend = MemoryFault.init(a);
+    defer backend.deinit();
+    try backend.atomicWrite("state/lost", "durable-bytes");
+    try std.testing.expect(backend.durable.contains("state/lost"));
+    try std.testing.expect(backend.durable_entries.contains("state/lost"));
 
-    first.setFaultSchedule(0xfeedbeef, 0, .write, false);
-    try std.testing.expectError(error.InjectedWriteFailure, first.writeAt("state/file", 0, "x"));
-    try std.testing.expectEqual(@as(usize, 1), first.fault_events);
+    try backend.loseDirectoryEntry("state/lost");
+    try std.testing.expect(backend.durable.contains("state/lost"));
+    try std.testing.expect(!backend.durable_entries.contains("state/lost"));
+    try backend.crash();
+
+    try std.testing.expect((try backend.readAll("state/lost")) == null);
+    try std.testing.expect(backend.durable.contains("state/lost"));
+}
+
+test "seeded operation faults hit reproducible trace positions and kinds" {
+    const a = std.testing.allocator;
+    const trace = [_]MemoryFault.FaultKind{
+        .create, .directory_sync, .file_sync, .write, .file_sync,
+        .directory_sync, .rename, .truncate, .file_sync, .remove, .directory_sync,
+    };
+    var seen_kinds = [_]bool{false} ** 7;
+    var seen_outcomes = [_]bool{false} ** 2;
+
+    for (0..40) |seed_value| {
+        var backend = MemoryFault.init(a);
+        defer backend.deinit();
+        try backend.create("state/existing");
+        try backend.writeAt("state/existing", 0, "original");
+        try backend.sync("state/existing");
+        try backend.create("state/temp");
+        try backend.writeAt("state/temp", 0, "temp");
+        try backend.sync("state/temp");
+        backend.clearFaults();
+
+        backend.setSeededOperationFault(seed_value, &trace);
+        const plan = backend.fault_schedule.?;
+        try std.testing.expectEqual(trace[plan.operation_index], plan.kind);
+        seen_kinds[@intFromEnum(plan.kind)] = true;
+        seen_outcomes[if (plan.after_effect) 1 else 0] = true;
+
+        var injected = false;
+        for (0..7) |step| {
+            const result: anyerror!void = switch (step) {
+                0 => backend.create("state/new"),
+                1 => backend.writeAt("state/existing", 8, "x"),
+                2 => backend.sync("state/existing"),
+                3 => backend.syncDirectory("state"),
+                4 => backend.renamePath("state/temp", "state/renamed"),
+                5 => backend.truncate("state/existing", 0),
+                6 => backend.remove("state/renamed"),
+                else => unreachable,
+            };
+            if (result) |_| {} else |err| {
+                try std.testing.expectEqualStrings(switch (plan.kind) {
+                    .create => "InjectedCreateFailure",
+                    .write => "InjectedWriteFailure",
+                    .file_sync => "InjectedSyncFailure",
+                    .directory_sync => "InjectedDirectorySyncFailure",
+                    .rename => "InjectedRenameFailure",
+                    .truncate => "InjectedTruncateFailure",
+                    .remove => "InjectedRemoveFailure",
+                }, @errorName(err));
+                injected = true;
+                break;
+            }
+        }
+        try std.testing.expect(injected);
+        try std.testing.expectEqual(@as(usize, 1), backend.fault_events);
+    }
+
+    for (seen_kinds) |seen| try std.testing.expect(seen);
+    for (seen_outcomes) |seen| try std.testing.expect(seen);
 }
