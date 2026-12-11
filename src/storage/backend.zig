@@ -441,7 +441,7 @@ pub const MemoryFault = struct {
 
     pub fn truncate(self: *MemoryFault, path: []const u8, length: u64) !void {
         const scheduled = self.takeScheduledFault(.truncate);
-        const failed = self.fail_truncate or scheduled != null;
+        const failed = self.fail_truncate or self.fail_truncate_after_effect or scheduled != null;
         const after_effect = self.fail_truncate_after_effect or (scheduled != null and scheduled.?);
         if (failed and !after_effect) return error.InjectedTruncateFailure;
         const target = self.files.getPtr(path) orelse return error.FileNotFound;
@@ -454,7 +454,7 @@ pub const MemoryFault = struct {
 
     pub fn remove(self: *MemoryFault, path: []const u8) !void {
         const scheduled = self.takeScheduledFault(.remove);
-        const failed = self.fail_remove or scheduled != null;
+        const failed = self.fail_remove or self.fail_remove_after_effect or scheduled != null;
         const after_effect = self.fail_remove_after_effect or (scheduled != null and scheduled.?);
         if (failed and !after_effect) return error.InjectedRemoveFailure;
         const live = self.files.fetchRemove(path) orelse return error.FileNotFound;
@@ -760,8 +760,10 @@ test "rename failure after effect keeps the old durable name until directory syn
     var found_temporary = false;
     var it = backend.files.keyIterator();
     while (it.next()) |path| {
-        const name = path.*[std.mem.lastIndexOfScalar(u8, path.*, '/') orelse 0 + 1 ..];
-        if (name.len == 16 and std.mem.startsWith(u8, name, "000000")) found_temporary = true;
+        if (std.mem.lastIndexOfScalar(u8, path.*, '/')) |slash| {
+            const name = path.*[slash + 1 ..];
+            if (name.len == 16 and std.mem.startsWith(u8, name, "000000")) found_temporary = true;
+        }
     }
     try std.testing.expect(found_temporary);
 }
