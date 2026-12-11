@@ -76,7 +76,7 @@ pub const Engine = struct {
     fn commitOperation(self: *Engine, payload: []const u8) !void {
         if (payload.len > max_state_bytes + 258) return error.StateTooLarge;
         const id = self.transactionId(payload);
-        try self.log.begin(id);
+        try self.log.beginReserved(id, payload.len);
         errdefer self.log.abort();
         try self.log.operation(payload);
         try self.log.commit();
