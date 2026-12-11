@@ -439,7 +439,7 @@ pub const Engine = struct {
         return checked;
     }
 
-    pub const IntegrityDiagnosticKind = enum { missing_object, corrupt_object, stale_temporary, unexpected_entry };
+    pub const IntegrityDiagnosticKind = enum { missing_object, corrupt_object, stale_temporary, invalid_checkpoint_slot, unexpected_entry };
 
     pub const IntegrityDiagnostic = struct {
         kind: IntegrityDiagnosticKind = .unexpected_entry,
@@ -454,6 +454,7 @@ pub const Engine = struct {
         physical_objects: usize = 0,
         orphan_objects: usize = 0,
         stale_temporary: usize = 0,
+        invalid_checkpoint_slots: u64 = 0,
         missing_objects: usize = 0,
         corrupt_objects: usize = 0,
         recovery_required: bool = false,
@@ -556,11 +557,15 @@ pub const Engine = struct {
 
         var report: IntegrityReport = .{
             .current_references = self.catalog.entries.count(),
+            .invalid_checkpoint_slots = self.log.invalid_checkpoint_slots,
             .recovery_required = self.log.needs_recovery,
             .incomplete_transactions = self.log.incomplete_transactions,
             .invalid_checkpoint_slots = @intCast(self.log.invalid_checkpoint_slots),
             .checkpoint_image_fallback = self.checkpoint_image_fallback,
         };
+        if ((self.log.invalid_checkpoint_slot_mask & 1) != 0) addIntegrityDiagnostic(&report, .invalid_checkpoint_slot, "state/checkpoint-0.bin");
+        if ((self.log.invalid_checkpoint_slot_mask & 2) != 0) addIntegrityDiagnostic(&report, .invalid_checkpoint_slot, "state/checkpoint-1.bin");
+
         var reachable = std.StringHashMap(void).init(self.allocator);
         defer {
             var keys = reachable.keyIterator();
@@ -995,6 +1000,40 @@ test "inventory reports missing and corrupt referenced objects" {
     }
     try std.testing.expect(saw_missing);
     try std.testing.expect(saw_corrupt);
+}
+
+test "inventory reports invalid checkpoint slots after WAL fallback" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/invalid-checkpoint-slots", .{tmp.sub_path});
+    defer a.free(root);
+
+    var writer = try Engine.open(a, std.testing.io, root);
+    const digest = try objects.put(a, std.testing.io, root, "checkpoint fallback payload");
+    try writer.transact(&.{.{ .put_reference = .{ .key = "sample", .digest = digest } }});
+    try writer.log.checkpoint();
+    try writer.log.checkpoint();
+    writer.deinit();
+
+    for (0..2) |slot| {
+        const checkpoint_path = try std.fmt.allocPrint(a, "{s}/state/checkpoint-{d}.bin", .{ root, slot });
+        defer a.free(checkpoint_path);
+        try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = checkpoint_path, .data = "invalid-checkpoint" });
+    }
+
+    var reader = try Engine.openReadOnly(a, std.testing.io, root);
+    defer reader.deinit();
+    try std.testing.expect(!reader.log.checkpoint_valid);
+    const report = try reader.verifyInventory();
+    try std.testing.expectEqual(@as(u64, 2), report.invalid_checkpoint_slots);
+    try std.testing.expect(!report.recovery_required);
+    var invalid_slots: usize = 0;
+    for (report.diagnostics[0..report.diagnostic_count]) |diagnostic| {
+        if (diagnostic.kind == .invalid_checkpoint_slot) invalid_slots += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 2), invalid_slots);
+    try std.testing.expectEqual(digest, reader.catalog.find("sample").?);
 }
 
 test "inventory rejects symlink object entries without following them" {
