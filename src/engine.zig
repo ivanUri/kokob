@@ -1385,7 +1385,11 @@ pub const Engine = struct {
     }
 
     pub fn clearContentCache(self: *Engine) void {
-        if (self.content) |*content| content.deinit();
+        // Never invalidate the backing store of an outstanding writer.
+        if (self.content) |*content| {
+            if (content.chunks.active_batch) return;
+            content.deinit();
+        }
         self.content = null;
     }
 
