@@ -85,3 +85,34 @@ pub fn freeInventory(a: std.mem.Allocator, keys: [][]const u8) void {
     for (keys) |key| a.free(key);
     a.free(keys);
 }
+
+pub fn captureQuiescent(a: std.mem.Allocator, io: std.Io, rt: *runtime.Runtime, name: []const u8, root: []const u8) !@import("kokob").ids.SnapshotId {
+    const keys = try inventory(a, io, root);
+    defer freeInventory(a, keys);
+    const entries = try a.alloc(@import("manifest.zig").Entry, keys.len);
+    defer a.free(entries);
+    const digests = try a.alloc([64]u8, keys.len);
+    defer a.free(digests);
+    const revisions = try a.alloc([32]u8, keys.len);
+    defer a.free(revisions);
+    for (keys, 0..) |key, i| {
+        const path = try std.fs.path.join(a, &.{ root, key });
+        defer a.free(path);
+        digests[i] = std.fmt.bytesToHex(try hashFile(io, path), .lower);
+        const id = try rt.capture(key, path);
+        revisions[i] = std.fmt.bytesToHex(id.bytes, .lower);
+        try rt.verifyRevision(a, key, &revisions[i], &digests[i]);
+        entries[i] = .{ .key = key, .revision = &revisions[i], .sha256 = &digests[i] };
+    }
+    const final = try inventory(a, io, root);
+    defer freeInventory(a, final);
+    if (final.len != keys.len) return error.SourceChanged;
+    for (final, keys, 0..) |key, original, i| {
+        if (!std.mem.eql(u8, key, original)) return error.SourceChanged;
+        const path = try std.fs.path.join(a, &.{ root, key });
+        defer a.free(path);
+        const hex = std.fmt.bytesToHex(try hashFile(io, path), .lower);
+        if (!std.mem.eql(u8, &hex, &digests[i])) return error.SourceChanged;
+    }
+    return @import("checkpoint.zig").publish(a, rt, name, .{ .entries = entries });
+}
