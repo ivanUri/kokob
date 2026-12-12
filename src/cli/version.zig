@@ -57,8 +57,12 @@ pub fn run(init: std.process.Init, args: anytype) !void {
     } else if (eq(command, "namespaces")) {
         if (args.len != 4) return error.InvalidArguments;
         var list: std.ArrayList(Named) = .empty; defer list.deinit(a);
-        var it = store.engine.versions.namespaces.valueIterator();
-        while (it.next()) |ns| try list.append(a, .{ .name = ns.name, .id = std.fmt.bytesToHex(ns.id.bytes, .lower) });
+        var req: sdk.query.Request = .{ .limit = sdk.query.max_page_size };
+        while (true) {
+            var page = try store.listNamespaces(req); defer page.deinit(a);
+            for (page.items) |ns| try list.append(a, .{ .name = try init.arena.allocator().dupe(u8, ns.name.slice()), .id = std.fmt.bytesToHex(ns.id.bytes, .lower) });
+            req.cursor = page.next orelse break;
+        }
         std.mem.sort(Named, list.items, {}, lessName);
         try printJson(init, list.items);
     } else if (eq(command, "put") or eq(command, "put-loose")) {
@@ -74,13 +78,14 @@ pub fn run(init: std.process.Init, args: anytype) !void {
     } else if (eq(command, "objects")) {
         if (args.len != 5) return error.InvalidArguments;
         const ns = Store.namespaceId(args[4]);
-        if (!store.engine.versions.namespaces.contains(ns.bytes)) return error.NamespaceNotFound;
         const Row = struct { name: []const u8, object: [32]u8, head: ?[32]u8, last: ?[32]u8 };
         var list: std.ArrayList(Row) = .empty; defer list.deinit(a);
-        var it = store.engine.versions.objects.valueIterator();
-        while (it.next()) |obj| if (eq(&obj.namespace.bytes, &ns.bytes)) {
-            try list.append(a, .{ .name = obj.name, .object = std.fmt.bytesToHex(obj.id.bytes, .lower), .head = hexOptional(obj.head), .last = hexOptional(obj.last) });
-        };
+        var req: sdk.query.Request = .{ .limit = sdk.query.max_page_size };
+        while (true) {
+            var page = try store.listObjects(ns, req); defer page.deinit(a);
+            for (page.items) |obj| try list.append(a, .{ .name = try init.arena.allocator().dupe(u8, obj.name.slice()), .object = std.fmt.bytesToHex(obj.id.bytes, .lower), .head = hexOptional(obj.head), .last = hexOptional(obj.last) });
+            req.cursor = page.next orelse break;
+        }
         const Sort = struct { fn less(_: void, x: Row, y: Row) bool { return std.mem.order(u8, x.name, y.name) == .lt; } };
         std.mem.sort(Row, list.items, {}, Sort.less);
         try printJson(init, list.items);
@@ -129,27 +134,37 @@ pub fn run(init: std.process.Init, args: anytype) !void {
     } else if (eq(command, "snapshots")) {
         if (args.len != 5) return error.InvalidArguments;
         const ns = Store.namespaceId(args[4]);
-        if (!store.engine.versions.namespaces.contains(ns.bytes)) return error.NamespaceNotFound;
         var list: std.ArrayList(Named) = .empty; defer list.deinit(a);
-        var it = store.engine.versions.snapshots.valueIterator();
-        while (it.next()) |snap| if (eq(&snap.namespace.bytes, &ns.bytes)) {
-            try list.append(a, .{ .name = snap.name, .id = std.fmt.bytesToHex(snap.id.bytes, .lower) });
-        };
+        var req: sdk.query.Request = .{ .limit = sdk.query.max_page_size };
+        while (true) {
+            var page = try store.listVersionSnapshots(ns, req); defer page.deinit(a);
+            for (page.items) |snap| try list.append(a, .{ .name = try init.arena.allocator().dupe(u8, snap.name.slice()), .id = std.fmt.bytesToHex(snap.id.bytes, .lower) });
+            req.cursor = page.next orelse break;
+        }
         std.mem.sort(Named, list.items, {}, lessName);
         try printJson(init, list.items);
     } else if (eq(command, "snapshot-info")) {
         if (args.len != 6) return error.InvalidArguments;
-        const snap = store.engine.versions.snapshots.get(Store.snapshotId(Store.namespaceId(args[4]), args[5]).bytes) orelse return error.SnapshotNotFound;
+        const snap = try store.getVersionSnapshot(Store.snapshotId(Store.namespaceId(args[4]), args[5]));
         const Row = struct { object: [32]u8, revision: [32]u8 };
-        const items = try a.alloc(Row, snap.count()); defer a.free(items);
-        for (items, 0..) |*row, i| {
-            const item = snap.item(i);
-            row.* = .{ .object = std.fmt.bytesToHex(item.object.bytes, .lower), .revision = std.fmt.bytesToHex(item.revision.bytes, .lower) };
+        const items = try a.alloc(Row, snap.count); defer a.free(items);
+        var offset: usize = 0;
+        var req: sdk.query.Request = .{ .limit = sdk.query.max_page_size };
+        while (true) {
+            var page = try store.snapshotMembers(snap.id, req); defer page.deinit(a);
+            for (page.items) |item| {
+                if (offset >= items.len) return error.InvalidSnapshotCount;
+                items[offset] = .{ .object = std.fmt.bytesToHex(item.object.bytes, .lower), .revision = std.fmt.bytesToHex(item.revision.bytes, .lower) };
+                offset += 1;
+            }
+            req.cursor = page.next orelse break;
         }
-        const meta = try a.alloc(u8, snap.metadata.len*2); defer a.free(meta);
+        if (offset != items.len) return error.InvalidSnapshotCount;
+        const metadata_bytes = try store.getSnapshotMetadata(snap.id); defer store.freeBytes(metadata_bytes);
+        const meta = try a.alloc(u8, metadata_bytes.len*2); defer a.free(meta);
         const alphabet = "0123456789abcdef";
-        for (snap.metadata, 0..) |byte, i| { meta[i*2] = alphabet[byte >> 4]; meta[i*2+1] = alphabet[byte & 15]; }
-        try printJson(init, .{ .snapshot = std.fmt.bytesToHex(snap.id.bytes, .lower), .name = snap.name, .full = snap.full, .ordinal = snap.ordinal, .metadata_hex = meta, .items = items });
+        for (metadata_bytes, 0..) |byte, i| { meta[i*2] = alphabet[byte >> 4]; meta[i*2+1] = alphabet[byte & 15]; }
+        try printJson(init, .{ .snapshot = std.fmt.bytesToHex(snap.id.bytes, .lower), .name = snap.name.slice(), .full = snap.full, .ordinal = snap.ordinal, .metadata_hex = meta, .items = items });
     } else if (eq(command, "restore")) {
         if (args.len != 6) return error.InvalidArguments;
         try store.restore(Store.snapshotId(Store.namespaceId(args[4]), args[5]));
@@ -164,14 +179,16 @@ pub fn run(init: std.process.Init, args: anytype) !void {
     } else if (eq(command, "tags")) {
         if (args.len != 5) return error.InvalidArguments;
         const ns = Store.namespaceId(args[4]);
-        if (!store.engine.versions.namespaces.contains(ns.bytes)) return error.NamespaceNotFound;
         const Row = struct { name: []const u8, kind: []const u8, target: [32]u8 };
         var rows: std.ArrayList(Row) = .empty; defer rows.deinit(a);
-        var it = store.engine.versions.tags.valueIterator();
-        while (it.next()) |tag| {
-            if (!eq(&tag.namespace.bytes, &ns.bytes)) continue;
-            const target = switch (tag.target) { .revision => |v| v.bytes, .snapshot => |v| v.bytes };
-            try rows.append(a, .{ .name = tag.name, .kind = @tagName(tag.target), .target = std.fmt.bytesToHex(target, .lower) });
+        var req: sdk.query.Request = .{ .limit = sdk.query.max_page_size };
+        while (true) {
+            var page = try store.listTags(ns, req); defer page.deinit(a);
+            for (page.items) |tag| {
+                const target = switch (tag.target) { .revision => |v| v.bytes, .snapshot => |v| v.bytes };
+                try rows.append(a, .{ .name = try init.arena.allocator().dupe(u8, tag.name.slice()), .kind = @tagName(tag.target), .target = std.fmt.bytesToHex(target, .lower) });
+            }
+            req.cursor = page.next orelse break;
         }
         const Sort = struct { fn less(_: void, x: Row, y: Row) bool { return std.mem.order(u8, x.name, y.name) == .lt; } };
         std.mem.sort(Row, rows.items, {}, Sort.less);
