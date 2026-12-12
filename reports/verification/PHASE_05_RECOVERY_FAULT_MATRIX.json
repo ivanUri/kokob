@@ -1,0 +1,15 @@
+{
+  "schema": "kokob.verification.v1",
+  "phase": "PHASE_05_RECOVERY_FAULT_MATRIX",
+  "status": "PARTIAL",
+  "checks": {
+    "core_fault_filter": "PASS",
+    "core_recovery_rollback_journal_filter": "PASS",
+    "bstate_native_build": "PASS",
+    "bstate_native_tests": "PASS",
+    "bstate_python_with_binary": {"status": "PASS", "tests": 11, "passed": 11},
+    "linux_process_kill": "BLOCKED",
+    "power_loss": "NOT_RUN"
+  },
+  "production_claim": "NO_POWER_LOSS_CERTIFICATION"
+}

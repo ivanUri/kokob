@@ -333,3 +333,14 @@ and its JSON report.
 This is local lifecycle evidence only. Native mount lifecycle, crash recovery,
 filesystem fidelity and Linux durability remain pending; no external side
 effect or power-loss claim is made.
+
+## BATCH 4 recovery fault matrix — 2026-12-13
+
+The deterministic Core fault filter and recovery/rollback/journal filters pass;
+BState native build/tests and Python lifecycle/recovery discovery pass 11/11.
+The native rollback prototype retains phase-journal ordering and rejects
+conflicting recovery evidence. This is simulated-fault evidence only: Linux
+process-kill, native rollback crash recovery and sudden power-loss durability
+remain BLOCKED/NOT_RUN on macOS. See
+[`PHASE_05_RECOVERY_FAULT_MATRIX.md`](../reports/verification/PHASE_05_RECOVERY_FAULT_MATRIX.md)
+and its JSON report.
