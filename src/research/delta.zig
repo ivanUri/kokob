@@ -71,10 +71,13 @@ pub fn choose(a: A, candidates: []const Candidate, target: []const u8, full_cost
 }
 test "candidate selection rejects dependent bases" {
     const a = std.testing.allocator;
-    const base = "a" ** 256;
-    const target = ("a" ** 255) ++ "b";
-    try std.testing.expect((try choose(a,&.{.{.bytes=base,.is_full=false}},target,256,16)) == null);
-    const d = (try choose(a,&.{.{.bytes=base,.is_full=true}},target,256,16)).?;
+    var base: [256]u8 = undefined;
+    @memset(&base, 'a');
+    var target: [256]u8 = undefined;
+    @memset(target[0..255], 'a');
+    target[255] = 'b';
+    try std.testing.expect((try choose(a,&.{.{.bytes=&base,.is_full=false}},&target,256,16)) == null);
+    const d = (try choose(a,&.{.{.bytes=&base,.is_full=true}},&target,256,16)).?;
     defer d.deinit(a);
     try std.testing.expect(d.encodedCost() < 256);
 }

@@ -95,12 +95,20 @@ pub fn decode(a: A, base: []const u8, wire: []const u8) ![]u8 {
 }
 test "multiple edits and insertion reconstruct with bounded wire" {
     const a = std.testing.allocator;
-    const base = ("a" ** 128) ++ ("b" ** 128) ++ ("c" ** 128);
-    const target = ("a" ** 128) ++ "insert" ++ ("b" ** 128) ++ "edit" ++ ("c" ** 128);
-    const wire = try encode(a,base,target); defer a.free(wire);
-    const out = try decode(a,base,wire); defer a.free(out);
-    try std.testing.expectEqualStrings(target,out);
+    var base: [384]u8 = undefined;
+    @memset(base[0..128], 'a');
+    @memset(base[128..256], 'b');
+    @memset(base[256..384], 'c');
+    var target: [394]u8 = undefined;
+    @memset(target[0..128], 'a');
+    @memcpy(target[128..134], "insert");
+    @memset(target[134..262], 'b');
+    @memcpy(target[262..266], "edit");
+    @memset(target[266..394], 'c');
+    const wire = try encode(a,&base,&target); defer a.free(wire);
+    const out = try decode(a,&base,wire); defer a.free(out);
+    try std.testing.expectEqualStrings(&target,out);
     try std.testing.expect(wire.len < target.len);
     try std.testing.expectError(error.InvalidBase,decode(a,"wrong",wire));
-    try std.testing.expectError(error.Truncated,decode(a,base,wire[0..header+1]));
+    try std.testing.expectError(error.Truncated,decode(a,&base,wire[0..header+1]));
 }

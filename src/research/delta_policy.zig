@@ -70,13 +70,16 @@ test "retention includes otherwise unreachable full base" {
 }
 test "adaptive policy respects compressed cost" {
     const a = std.testing.allocator;
-    const base = "a" ** 512;
-    const target = ("a" ** 511) ++ "b";
-    const candidates = [_]Candidate{.{.bytes=base,.full=true}};
-    const c = try choose(a,target,10,&candidates,8);
+    var base: [512]u8 = undefined;
+    @memset(&base, 'a');
+    var target: [512]u8 = undefined;
+    @memset(target[0..511], 'a');
+    target[511] = 'b';
+    const candidates = [_]Candidate{.{.bytes=&base,.full=true}};
+    const c = try choose(a,&target,10,&candidates,8);
     defer c.deinit(a);
     try std.testing.expect(c == .compressed);
-    const d = try choose(a,target,null,&candidates,8);
+    const d = try choose(a,&target,null,&candidates,8);
     defer d.deinit(a);
     try std.testing.expect(d == .delta_wire);
 }
