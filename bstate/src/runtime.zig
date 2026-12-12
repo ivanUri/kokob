@@ -30,6 +30,13 @@ pub const Runtime = struct {
         return self.store.putRevision(self.namespace, &object, staged, "", true);
     }
 
+    pub fn exportVerified(self: *Runtime, a: std.mem.Allocator, key: []const u8, revision: []const u8, digest: []const u8, output: []const u8) !void {
+        try self.verifyRevision(a, key, revision, digest);
+        var id: kokob.ids.RevisionId = undefined;
+        _ = try std.fmt.hexToBytes(&id.bytes, revision);
+        try self.store.exportRevision(id, output);
+    }
+
     pub fn verifyRevision(self: *Runtime, a: std.mem.Allocator, key: []const u8, revision: []const u8, digest: []const u8) !void {
         try validateKey(key);
         var id: kokob.ids.RevisionId = undefined;
