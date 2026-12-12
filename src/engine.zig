@@ -154,6 +154,9 @@ pub const Engine = struct {
                 self.checkpoint_image_fallback = true;
             }
         }
+        // Derived images are not authoritative: their checksum is not a proof
+        // that the catalog and registry are the WAL projection. Replay the WAL
+        // independently and reject a divergent image before exposing any state.
         if (restored_checkpoint and restored_registry) {
             _ = try self.log.replayAfterCheckpoint(&self, Engine.applyRecoveredOperation);
         } else if (restored_checkpoint) {
@@ -164,10 +167,22 @@ pub const Engine = struct {
             self.catalog = Catalog.init(allocator);
             _ = try self.log.replay(&self, Engine.applyRecoveredFull);
         }
-
-        // With a legacy checkpoint, P2 still requires full history. Without
-        // a checkpoint, the combined callback already rebuilt both projections.
-        if (restored_checkpoint) _ = try self.log.replay(&self.versions, recoverVersionOnly);
+        if (restored_checkpoint) {
+            _ = try self.log.replay(&self.versions, recoverVersionOnly);
+            self.verifyReplayEquivalence() catch |err| switch (err) {
+                error.CatalogReplayMismatch, error.SnapshotReplayMismatch, error.VersionReplayMismatch => {
+                    self.checkpoint_image_fallback = true;
+                    self.catalog.deinit();
+                    self.catalog = Catalog.init(allocator);
+                    self.registry.deinit();
+                    self.registry = SnapshotRegistry.init(allocator);
+                    self.versions.deinit();
+                    self.versions = version.State.init(allocator);
+                    _ = try self.log.replay(&self, Engine.applyRecoveredFull);
+                },
+                else => return err,
+            };
+        }
 
         // One-time migration: the old text manifest is read only when the WAL
         // contains no committed transactions. It is never written by new code.
