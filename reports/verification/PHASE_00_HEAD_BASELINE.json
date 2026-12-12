@@ -1,0 +1,42 @@
+{
+  "schema": "kokob.verification.v1",
+  "phase": "PHASE_00_HEAD_BASELINE",
+  "status": "PARTIAL",
+  "commit": "f899dd8ba2264934cacc672e9d3644de372a9d29",
+  "environment": {
+    "platform": "macOS 15.3 arm64",
+    "kernel": "Darwin 24.3.0",
+    "cpus": 8,
+    "ram_bytes": 17179869184,
+    "ram_free_approx_bytes": 1288490188,
+    "disk_free_approx_bytes": 2791728742,
+    "zig": "0.17.1",
+    "python": "3.15.2"
+  },
+  "commands": [
+    {"name":"architecture_guard","status":"PASS","exit_code":0},
+    {"name":"core_debug_build","status":"PASS","exit_code":0},
+    {"name":"core_release_build","status":"PASS","exit_code":0},
+    {"name":"core_unit_tests","status":"PASS","exit_code":0},
+    {"name":"zstd_build_tests","status":"PASS","exit_code":0},
+    {"name":"research_filters","status":"PASS","exit_code":0},
+    {"name":"c_abi_build_link_runtime","status":"PASS","exit_code":0},
+    {"name":"bstate_native_build_tests","status":"PASS","exit_code":0},
+    {"name":"bstate_python_without_bin","status":"PARTIAL","exit_code":0,"tests":8,"passed":7,"skipped":1},
+    {"name":"bstate_python_with_bin","status":"PASS","exit_code":0,"tests":8,"passed":8},
+    {"name":"cross_process_lock","status":"PASS","exit_code":0},
+    {"name":"process_crash","status":"PASS","exit_code":0},
+    {"name":"linux_crash_scripts","status":"BLOCKED","exit_code":77,"detail":"macOS host; Linux-only hooks"},
+    {"name":"a7_regression","status":"PASS","exit_code":0}
+  ],
+  "benchmarks": {
+    "native_unique": {"status":"PASS","logical_bytes":524288,"validations":64,"validation_reuses":0,"new_pack_bytes":527408,"store_bytes":547504},
+    "native_duplicate_90_percent": {"status":"PASS","logical_bytes":524288,"validations":7,"validation_reuses":57,"new_pack_bytes":57728,"store_bytes":71668},
+    "native_se_smoke": {"status":"PASS","all_reconstructed":true,"prefix_delta_bytes":1664,"wire_delta_bytes":1884},
+    "system": {"status":"PASS","files":32,"logical_bytes":299078,"restored":32,"verify_status":"healthy","store_bytes":301892,"child_peak_rss_bytes":30932992},
+    "a7": {"status":"PASS"}
+  },
+  "linux_verification": "BLOCKED",
+  "power_loss_verification": "NOT_RUN",
+  "production_readiness": "NOT_READY"
+}

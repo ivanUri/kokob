@@ -287,3 +287,17 @@ SHA-256 comparison passed, as did the 32-file/two-round native-helper benchmark
 
 Native session lifecycle, mount crash verification, filesystem fidelity and
 Linux durability remain pending; no claim of full BState completion is made.
+
+## BATCH 0 current HEAD baseline — 2026-12-13
+
+HEAD `f899dd8` was rerun after the previous batches. Core debug/ReleaseFast/unit,
+Zstd, research filters, stateless C ABI link/runtime, BState native/Python tests,
+native and system benchmarks, A7 regression, lock and process-crash checks passed
+within the macOS resource envelope. The default BState Python run remains 7/8
+with one intentional `KOKOB_BIN` skip; the binary-enabled run is 8/8.
+
+The result is **PARTIAL**: Linux persistence/crash scripts correctly returned
+exit 77 on macOS, and no power-loss or Windows exact-head evidence exists. See
+[`PHASE_00_HEAD_BASELINE.md`](../reports/verification/PHASE_00_HEAD_BASELINE.md)
+and its JSON report. Continue with independent BState P0 and metadata/recovery
+work; do not promote experimental formats or close durability gates.
