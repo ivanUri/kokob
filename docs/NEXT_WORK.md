@@ -171,3 +171,6 @@ The Linux-only P0–P4 persistence crash matrices remain unexecuted on this host
 - SE8 pending: cross-pack generation and dependency-safe retirement must precede integration.
 - SE10 optional actual Git gc/fsck corpus comparison; Restic/Borg and actual Core comparison pending.
 Run `zig test src/research/persistent_map.zig`, `zig test src/research/delta.zig`, `python3 scripts/benchmark-se.py --git`. All new code unverified; no build/tests/benchmark run. No production format or durability changes. Do not activate prototypes until measured and verified.
+
+### SE copy/insert follow-up
+Experimental KOD1 wire codec uses bounded 32-byte aligned base block index, verified matches, copy/insert instructions, SHA256 base/target and bounded output. Adaptive policy compares actual wire size with raw and caller-supplied compressed cost; at most eight full candidates. Retention closure validates canonical inventory uniqueness and reachable depth-one dependencies; no physical deletion. No persistent similarity index, production codec registration, durable dependency graph, pack retirement or recovery integration yet. Tests authored, unrun. Run zig test src/research/delta_wire.zig and zig test src/research/delta_policy.zig. KOD1 is experimental and not a supported store format.
