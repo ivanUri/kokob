@@ -1,0 +1,16 @@
+{
+  "schema": "kokob.verification.v1",
+  "phase": "PHASE_04_BSTATE_SESSION",
+  "status": "PARTIAL",
+  "commit": "66cc8bb",
+  "checks": {
+    "session_success": "PASS",
+    "session_positive_failure": "PASS",
+    "session_signal_interruption": "PASS",
+    "bstate_python_with_binary": {"status": "PASS", "tests": 11, "passed": 11},
+    "linux_durability": "BLOCKED",
+    "power_loss": "NOT_RUN",
+    "native_mount_crash": "NOT_RUN"
+  },
+  "production_claim": "BSTATE_SESSION_CLASSIFICATION_VERIFIED_LOCAL_ONLY"
+}

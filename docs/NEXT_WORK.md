@@ -319,3 +319,17 @@ exit 77 on macOS, and no power-loss or Windows exact-head evidence exists. See
 [`PHASE_00_HEAD_BASELINE.md`](../reports/verification/PHASE_00_HEAD_BASELINE.md)
 and its JSON report. Continue with independent BState P0 and metadata/recovery
 work; do not promote experimental formats or close durability gates.
+
+## BATCH 3 BState session lifecycle — 2026-12-13
+
+Commit `66cc8bb` classifies child command outcomes as `completed`,
+`command-failed` or `command-interrupted` and records the signal interruption
+in the session journal before the after-checkpoint publication. New public-CLI
+tests cover success, exit 7 failure and SIGTERM interruption; BState Python
+discovery passed 11/11 with `KOKOB_BIN`. See
+[`PHASE_04_BSTATE_SESSION.md`](../reports/verification/PHASE_04_BSTATE_SESSION.md)
+and its JSON report.
+
+This is local lifecycle evidence only. Native mount lifecycle, crash recovery,
+filesystem fidelity and Linux durability remain pending; no external side
+effect or power-loss claim is made.
