@@ -51,3 +51,11 @@ KOKOB_BIN=/absolute/path/to/zig-out/bin/kokob python3 -m unittest -v
 - BS8: session capture elapsed times only; full benchmark and storage metrics pending.
 
 All changes unverified: no build, tests, CI inspection or benchmark execution. Do not use in-place apply on valuable data until verification. No core storage format change.
+
+## Incremental batch update
+
+- Optional native ingestion: build with `zig build bstate`, pass `--native ./zig-out/bin/bstate-native` before the checkpoint subcommand. Changed files are staged and ingested in batches of 32. Manifest and snapshot publication still use CLI. Maximum 500 files; staging uses temporary disk.
+- Rollback apply now writes a plan sidecar and copies agent-created files to a quarantine before unlinking the originals. This supersedes the earlier manual-removal behavior. Backup checkpoint remains available. No automatic resume, directory fsync guarantee, or multi-file atomicity; do not apply on valuable data before verification.
+- `python3 bstate/benchmark.py --bin ./zig-out/bin/kokob --files 100 --rounds 3` measures incremental capture, revision reuse, store file bytes and restore time on a disposable synthetic workspace. Optional --native enables comparison. File bytes are not allocated disk blocks or write amplification. No results yet.
+
+All new code remains unverified.
