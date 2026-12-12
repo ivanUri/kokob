@@ -39,7 +39,7 @@ fn persistNext(a: std.mem.Allocator, io: std.Io, directory: []const u8, state: *
 
 /// Caller holds the same exclusive lock as execute and supplies a decision
 /// derived from the complete journal chain and verified filesystem evidence.
-pub fn resume(a: std.mem.Allocator, io: std.Io, directory: []const u8, record: tx.Record, decision: @import("rollback_reconcile.zig").Decision, backend: anytype) !void {
+pub fn resumeTransaction(a: std.mem.Allocator, io: std.Io, directory: []const u8, record: tx.Record, decision: @import("rollback_reconcile.zig").Decision, backend: anytype) !void {
     var state = record;
     try state.validate();
     if (decision == .conflict) return error.RecoveryConflict;
