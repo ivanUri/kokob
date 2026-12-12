@@ -1,5 +1,9 @@
 """BState: workspace checkpoints backed by KokoB's version CLI."""
 import argparse
+import fnmatch
+import contextlib
+import time
+import uuid
 import hashlib
 import json
 import os
@@ -59,7 +63,25 @@ class Store:
                 raise ValueError("invalid digest")
         return data["files"]
 
-def scan(root):
+@contextlib.contextmanager
+def locked(store, root=None):
+    lock = store.root.with_name(store.root.name + ".bstate-lock")
+    lock.mkdir()
+    try:
+        if root is not None:
+            identity = store.root.with_name(store.root.name + ".workspace")
+            value = str(root.resolve())
+            if identity.exists():
+                if identity.read_text(encoding="utf-8") != value:
+                    raise ValueError("store belongs to another workspace")
+            else:
+                with identity.open("x", encoding="utf-8") as f:
+                    f.write(value)
+        yield
+    finally:
+        lock.rmdir()
+
+def scan(root, ignore=()):
     def fail(err):
         raise err
     for directory, dirs, files in os.walk(root, followlinks=False, onerror=fail):
@@ -71,9 +93,11 @@ def scan(root):
                 continue
             if not p.is_file():
                 raise ValueError("unsupported file: " + str(p))
-            yield p.relative_to(root).as_posix(), p
+            path = p.relative_to(root).as_posix()
+            if not any(fnmatch.fnmatchcase(path, pattern) for pattern in ignore):
+                yield path, p
 
-def checkpoint(store, root, name, base):
+def checkpoint(store, root, name, base, ignore=(), max_files=500, max_bytes=1024**3):
     if not root.is_dir() or store.root == root or root in store.root.parents or store.root in root.parents:
         raise ValueError("workspace and store must be disjoint directories")
     store.ensure()
@@ -83,7 +107,13 @@ def checkpoint(store, root, name, base):
     rows = {}
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp) / "payload"
-        for path, source in scan(root):
+        total = 0
+        for path, source in scan(root, ignore):
+            if len(rows) >= max_files:
+                raise ValueError("file limit exceeded")
+            total += source.stat().st_size
+            if total > max_bytes:
+                raise ValueError("byte limit exceeded")
             safe_path(path)
             before = source.stat()
             shutil.copyfile(source, stage)
@@ -132,6 +162,9 @@ def main():
     c.add_argument("workspace", type=Path)
     c.add_argument("name")
     c.add_argument("--base")
+    c.add_argument("--ignore", action="append", default=[])
+    c.add_argument("--max-files", type=int, default=500)
+    c.add_argument("--max-bytes", type=int, default=1024**3)
     sub.add_parser("list")
     d = sub.add_parser("diff")
     d.add_argument("before")
@@ -142,7 +175,11 @@ def main():
     a = p.parse_args()
     s = Store(a.bin, a.store)
     if a.command == "checkpoint":
-        result = checkpoint(s, a.workspace.resolve(), a.name, a.base)
+        root = a.workspace.resolve()
+        if root == s.root or root in s.root.parents or s.root in root.parents:
+            raise ValueError("workspace and store must be disjoint")
+        with locked(s, root):
+            result = checkpoint(s, root, a.name, a.base, a.ignore, a.max_files, a.max_bytes)
     elif a.command == "list":
         result = s.snapshots()
     elif a.command == "diff":
