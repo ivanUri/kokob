@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from capture import capture_file, verify_inventory
 
 NS = "bstate"
 MANIFEST = "__bstate_manifest_v1"
@@ -112,22 +113,15 @@ def checkpoint(store, root, name, base, ignore=(), max_files=500, max_bytes=1024
         stage = Path(tmp) / "payload"
         pending = []
         total = 0
+        observed = {}
         for path, source in scan(root, ignore):
             if len(rows) >= max_files:
                 raise ValueError("file limit exceeded")
-            total += source.stat().st_size
-            if total > max_bytes:
-                raise ValueError("byte limit exceeded")
             safe_path(path)
-            before = source.stat()
             stage = Path(tmp) / ("payload-" + str(len(rows)))
-            shutil.copyfile(source, stage)
-            if stage.stat().st_size != before.st_size:
-                raise ValueError("file size changed during capture: " + path)
-            after = source.stat()
-            if (before.st_size, before.st_mtime_ns, before.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
-                raise ValueError("file changed during capture: " + path)
-            sha = digest(stage)
+            sha, size, stamp = capture_file(source, stage, max_bytes - total)
+            total += size
+            observed[path] = stamp
             if path in old and old[path]["sha256"] == sha:
                 rows[path] = old[path]
             else:
@@ -153,12 +147,13 @@ def checkpoint(store, root, name, base, ignore=(), max_files=500, max_bytes=1024
                 for (path, _, file), rev in zip(batch, ids):
                     rows[path]["revision"] = rev
                     file.unlink()
+        verify_inventory(root, scan, ignore, observed)
         stage = Path(tmp) / "manifest.json"
-        stage.write_text(json.dumps({"version": 1, "name": name, "files": rows}, sort_keys=True), encoding="utf-8")
+        stage.write_text(json.dumps({"version": 1, "name": name, "files": rows, "consistency": "quiescent-validated", "atomic": False}, sort_keys=True), encoding="utf-8")
         manifest = store.call("put", NS, MANIFEST, str(stage))["revision"]
         # Explicit membership prevents failed or older captures leaking into a checkpoint.
         store.call("snapshot-set", NS, name, manifest, *(r["revision"] for r in rows.values()))
-    return {"checkpoint": name, "files": len(rows)}
+    return {"checkpoint": name, "files": len(rows), "consistency": "quiescent-validated", "atomic": False}
 
 def diff(a, b):
     return {"added": sorted(b.keys() - a.keys()), "deleted": sorted(a.keys() - b.keys()),
