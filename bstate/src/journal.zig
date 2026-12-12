@@ -18,6 +18,7 @@ pub const Record = struct {
     revision: []const u8,
     before_sha256: []const u8,
     phase: dispatcher.Phase,
+    after_sha256: ?[]const u8 = null,
 };
 
 /// Publish a complete record via exclusive staging, file fsync, rename and
@@ -72,6 +73,7 @@ pub fn validateCompleted(a: std.mem.Allocator, name: []const u8, bytes: []const 
     if (r.version != 1 or r.phase != .completed or !hexValid(r.id, 32) or
         !std.mem.eql(u8, r.id, name[0..32]) or !hexValid(r.before_sha256, 64) or
         !hexValid(r.revision, 32)) return error.InvalidRecord;
+    if (r.after_sha256) |digest| if (!hexValid(digest, 64)) return error.InvalidRecord;
     try @import("runtime.zig").validateKey(r.path);
 }
 
