@@ -1,6 +1,7 @@
 const std = @import("std");
 const runtime = @import("runtime.zig");
 const bridge = @import("mount_runtime.zig");
+extern fn bstate_validate_layout(backing: [*:0]const u8, mountpoint: [*:0]const u8, store: ?[*:0]const u8, journal: ?[*:0]const u8) c_int;
 extern fn bstate_mount_ro(backing: [*:0]const u8, mountpoint: [*:0]const u8) c_int;
 extern fn bstate_mount_experimental(backing: [*:0]const u8, mountpoint: [*:0]const u8, journal: [*:0]const u8, ctx: *bridge.Context) c_int;
 extern fn bstate_open_journal(path: [*:0]const u8) c_int;
@@ -14,10 +15,13 @@ pub fn main(init: std.process.Init) !void {
     const mountpoint = try a.dupeZ(u8, args[2]);
     if (std.mem.eql(u8, backing, mountpoint)) return error.InvalidArguments;
     if (args.len == 3) {
+        if (bstate_validate_layout(backing.ptr, mountpoint.ptr, null, null) != 0) return error.InvalidLayout;
         if (bstate_mount_ro(backing.ptr, mountpoint.ptr) != 0) return error.MountFailed;
         return;
     }
     const journal = try a.dupeZ(u8, args[4]);
+    const store = try a.dupeZ(u8, args[3]);
+    if (bstate_validate_layout(backing.ptr, mountpoint.ptr, store.ptr, journal.ptr) != 0) return error.InvalidLayout;
     const fd = bstate_open_journal(journal.ptr);
     if (fd < 0) return error.JournalOpenFailed;
     defer _ = close(fd);
