@@ -197,7 +197,7 @@ pub fn readRangeVerified(allocator: Allocator, io: std.Io, root: []const u8, dig
         if (try file.readPositionalAll(io, buffer[0..n], offset) != n) return error.IntegrityCheckFailed;
         h.update(buffer[0..n]);
         const next = offset+n;
-        if (offset < end and next > start) {
+        if (len != 0 and offset < end and next > start) {
             const from = @max(start, offset);
             const to = @min(end, next);
             const count: usize = @intCast(to-from);

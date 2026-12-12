@@ -286,7 +286,7 @@ pub const Engine = struct {
         for (operations) |payload| {
             if (payload.len > @import("core/format.zig").max_record_payload - 16) return error.PayloadTooLarge;
             total_bytes = std.math.add(usize, total_bytes, payload.len) catch return error.TransactionTooLarge;
-            if (total_bytes > max_state_bytes) return error.TransactionTooLarge;
+            if (total_bytes > Log.max_batch_payload_bytes) return error.TransactionTooLarge;
         }
 
         var staged_registry: ?SnapshotRegistry = null;
@@ -301,7 +301,7 @@ pub const Engine = struct {
             if (payload.len == 0) return error.InvalidOperation;
             if (payload[0] == version.wal_operation or payload[0] == version.wal_import) {
                 if (staged_versions == null) {
-                    staged_versions = try self.versions.clone();
+                    staged_versions = try self.versions.stage();
                     self.stats.version_clones +|= 1;
                 }
                 if (staged_versions) |*state| try state.applyWal(payload);
@@ -377,9 +377,8 @@ pub const Engine = struct {
             self.registry = registry;
             staged_registry = null;
         }
-        if (staged_versions) |state| {
-            self.versions.deinit();
-            self.versions = state;
+        if (staged_versions) |*state| {
+            state.adopt(&self.versions);
             staged_versions = null;
         }
 
@@ -417,6 +416,7 @@ pub const Engine = struct {
         errdefer self.stats.checkpoint_failures +|= 1;
         try self.writeDerivedCheckpoint();
         self.checkpoint_image_pending = false;
+        self.checkpoint_image_fallback = false;
         self.stats.checkpoint_successes +|= 1;
     }
 
