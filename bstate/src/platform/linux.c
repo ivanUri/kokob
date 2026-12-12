@@ -94,8 +94,8 @@ int bstate_mount_ro(const char *backing, const char *mountpoint) {
 #include <stdio.h>
 #include <sys/random.h>
 #include <sys/file.h>
-extern int bstate_validate_completed(const char *, const unsigned char *, size_t);
-static int completed_record(int dir, const char *name) {
+extern int bstate_validate_completed(void *, const char *, const unsigned char *, size_t);
+static int completed_record(void *ctx, int dir, const char *name) {
     int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return -1;
     struct stat st;
@@ -110,7 +110,7 @@ static int completed_record(int dir, const char *name) {
         if (!n) break;
         used += (size_t)n;
     }
-    if (used == (size_t)st.st_size) rc = bstate_validate_completed(name, buf, used);
+    if (used == (size_t)st.st_size) rc = bstate_validate_completed(ctx, name, buf, used);
 done:
     close(fd);
     return rc;
@@ -126,20 +126,24 @@ int bstate_open_journal(const char *path) {
     struct stat st;
     if (fstat(fd, &st) || st.st_uid != geteuid() || (st.st_mode & 077)) { close(fd); return -EPERM; }
     if (flock(fd, LOCK_EX | LOCK_NB)) { close(fd); return -EBUSY; }
-    /* Only validated completed records permit restart. */
-    DIR *d = fdopendir(dup(fd));
-    if (!d) { close(fd); return -EIO; }
+    return fd;
+}
+int bstate_verify_journal(void *ctx, int fd) {
+    /* Reopen directory to avoid sharing the original descriptor offset. */
+    int scan = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (scan < 0) return -errno;
+    DIR *d = fdopendir(scan);
+    if (!d) { close(scan); return -EIO; }
     struct dirent *e;
     int dirty = 0;
     for (;;) {
         errno = 0;
         e = readdir(d);
         if (!e) { if (errno) dirty = 1; break; }
-        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..") && completed_record(fd, e->d_name)) { dirty = 1; break; }
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..") && completed_record(ctx, fd, e->d_name)) { dirty = 1; break; }
     }
     closedir(d);
-    if (dirty) { close(fd); return -EBUSY; }
-    return fd;
+    return dirty ? -EBUSY : 0;
 }
 static int mutate(const char *path, int fd, const char *data, size_t len, off_t offset, int trunc) {
     unsigned char random[16];
