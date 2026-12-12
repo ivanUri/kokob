@@ -34,6 +34,22 @@ pub const Mutation = union(enum) {
     snapshot: struct { name: []const u8, state: []const u8 },
 };
 
+pub const Options = struct {
+    /// 1 preserves the legacy behavior; 0 checkpoints only on explicit request.
+    /// WAL commit durability is identical in every mode.
+    checkpoint_every_transactions: u64 = 1,
+    checkpoint_every_operations: u64 = 0,
+    read_cache_bytes: usize = 0,
+};
+
+pub const RuntimeStats = struct {
+    commits: u64 = 0, operations: u64 = 0, payload_bytes: u64 = 0,
+    checkpoint_attempts: u64 = 0, checkpoint_successes: u64 = 0, checkpoint_failures: u64 = 0,
+    catalog_clones: u64 = 0, registry_clones: u64 = 0, version_clones: u64 = 0,
+    content_validations: u64 = 0, validation_reuses: u64 = 0,
+};
+
+pub const BatchFile = struct { key: []const u8, path: []const u8 };
 pub const Engine = struct {
     allocator: Allocator,
     io: std.Io,
@@ -45,18 +61,28 @@ pub const Engine = struct {
     read_only: bool = false,
     content: ?ContentStore = null,
     checkpoint_image_fallback: bool = false,
+    options: Options = .{},
+    stats: RuntimeStats = .{},
+    checkpoint_image_pending: bool = false,
 
     pub fn open(allocator: Allocator, io: std.Io, root: []const u8) !Engine {
-        return openMode(allocator, io, root, false);
+        return openWithOptions(allocator, io, root, .{});
     }
 
     /// Opens a stable read-only view. Multiple readers may coexist; a writer
     /// cannot acquire the store lock until every reader closes.
     pub fn openReadOnly(allocator: Allocator, io: std.Io, root: []const u8) !Engine {
-        return openMode(allocator, io, root, true);
+        return openReadOnlyWithOptions(allocator, io, root, .{});
     }
 
-    fn openMode(allocator: Allocator, io: std.Io, root: []const u8, read_only: bool) !Engine {
+    pub fn openWithOptions(allocator: Allocator, io: std.Io, root: []const u8, options: Options) !Engine {
+        return openMode(allocator, io, root, false, options);
+    }
+    pub fn openReadOnlyWithOptions(allocator: Allocator, io: std.Io, root: []const u8, options: Options) !Engine {
+        return openMode(allocator, io, root, true, options);
+    }
+    fn openMode(allocator: Allocator, io: std.Io, root: []const u8, read_only: bool, options: Options) !Engine {
+        if (options.read_cache_bytes > 64 * 1024 * 1024) return error.CacheBudgetTooLarge;
         if (!read_only) try layout.ensure(allocator, io, root);
         const log = if (read_only)
             try Log.initReadOnly(allocator, .{ .allocator = allocator, .io = io }, root)
@@ -76,6 +102,7 @@ pub const Engine = struct {
             .registry = SnapshotRegistry.init(allocator),
             .versions = version.State.init(allocator),
             .read_only = read_only,
+            .options = options,
         };
         log_owned = false;
         errdefer self.deinit();
@@ -129,12 +156,12 @@ pub const Engine = struct {
         } else {
             self.catalog.deinit();
             self.catalog = Catalog.init(allocator);
-            _ = try self.log.replay(&self, Engine.applyRecoveredOperation);
+            _ = try self.log.replay(&self, Engine.applyRecoveredFull);
         }
 
-        // Legacy catalog checkpoints deliberately exclude P2 state. Replay
-        // committed version events from the authoritative WAL on every open.
-        _ = try self.log.replay(&self.versions, recoverVersionOnly);
+        // With a legacy checkpoint, P2 still requires full history. Without
+        // a checkpoint, the combined callback already rebuilt both projections.
+        if (restored_checkpoint) _ = try self.log.replay(&self.versions, recoverVersionOnly);
 
         // One-time migration: the old text manifest is read only when the WAL
         // contains no committed transactions. It is never written by new code.
@@ -224,6 +251,7 @@ pub const Engine = struct {
             try ContentStore.open(self.allocator, self.io, self.root)
         else
             try ContentStore.openReadOnly(self.allocator, self.io, self.root);
+        if (self.read_only) self.content.?.chunks.setCacheBudget(self.options.read_cache_bytes);
         return &self.content.?;
     }
 
@@ -259,18 +287,21 @@ pub const Engine = struct {
             if (total_bytes > max_state_bytes) return error.TransactionTooLarge;
         }
 
-        var staged_registry = try self.registry.clone();
-        var registry_owned = true;
-        errdefer if (registry_owned) staged_registry.deinit();
-        var staged_state = try self.catalog.clone();
-        var staged_state_owned = true;
-        errdefer if (staged_state_owned) staged_state.deinit();
+        var staged_registry: ?SnapshotRegistry = null;
+        defer if (staged_registry) |*registry| registry.deinit();
+        var staged_state: ?Catalog = null;
+        defer if (staged_state) |*state| state.deinit();
+        var validated = std.AutoHashMap([64]u8, void).init(self.allocator);
+        defer validated.deinit();
         var staged_versions: ?version.State = null;
         defer if (staged_versions) |*state| state.deinit();
         for (operations) |payload| {
             if (payload.len == 0) return error.InvalidOperation;
             if (payload[0] == version.wal_operation or payload[0] == version.wal_import) {
-                if (staged_versions == null) staged_versions = try self.versions.clone();
+                if (staged_versions == null) {
+                    staged_versions = try self.versions.clone();
+                    self.stats.version_clones +|= 1;
+                }
                 if (staged_versions) |*state| try state.applyWal(payload);
             }
             if (payload[0] == state_operation) try self.validateReferences(payload[1..], true);
@@ -280,8 +311,27 @@ pub const Engine = struct {
                 if (payload.len < 3 + @as(usize, name_len)) return error.InvalidOperation;
                 try self.validateReferences(payload[3 + @as(usize, name_len)..], true);
             }
-            try applyCatalogMutation(&staged_state, payload);
-            if (payload[0] == snapshot_operation) try staged_registry.apply(payload);
+            switch (payload[0]) {
+                state_operation, put_operation => {
+                    if (staged_state == null) {
+                        staged_state = if (payload[0] == state_operation) Catalog.init(self.allocator) else try self.catalog.clone();
+                        if (payload[0] == put_operation) self.stats.catalog_clones +|= 1;
+                    }
+                    if (staged_state) |*state| try applyCatalogMutation(state, payload);
+                    if (payload[0] == put_operation) try self.validateOnce(&validated, payload[payload.len-64..][0..64].*);
+                },
+                snapshot_operation => {
+                    // Validate operation framing without cloning the catalog.
+                    try applyCatalogMutation(&self.catalog, payload);
+                    if (staged_registry == null) {
+                        staged_registry = try self.registry.clone();
+                        self.stats.registry_clones +|= 1;
+                    }
+                    if (staged_registry) |*registry| try registry.apply(payload);
+                },
+                version.wal_operation, version.wal_import => {},
+                else => return error.UnknownOperation,
+            }
         }
 
         if (staged_versions) |*state| {
@@ -291,7 +341,7 @@ pub const Engine = struct {
                 const rev = state.revisions.get(revision_id.bytes).?;
                 if (rev.blob) |blob| {
                     const hex = std.fmt.bytesToHex(blob.sha256, .lower);
-                    try self.verifyBlob(&hex, true);
+                    try self.validateOnce(&validated, hex);
                 }
             }
         }
@@ -300,7 +350,7 @@ pub const Engine = struct {
             while (pins.next()) |digest| {
                 if (self.versions.pins.contains(digest.*)) continue;
                 const hex = std.fmt.bytesToHex(digest.*, .lower);
-                try self.verifyBlob(&hex, true);
+                try self.validateOnce(&validated, hex);
             }
         }
         const id = self.transactionIdForOperations(operations);
@@ -315,12 +365,16 @@ pub const Engine = struct {
         };
 
         @import("storage/crash_hook.zig").hit("wal-committed");
-        self.catalog.deinit();
-        self.catalog = staged_state;
-        staged_state_owned = false;
-        self.registry.deinit();
-        self.registry = staged_registry;
-        registry_owned = false;
+        if (staged_state) |state| {
+            self.catalog.deinit();
+            self.catalog = state;
+            staged_state = null;
+        }
+        if (staged_registry) |registry| {
+            self.registry.deinit();
+            self.registry = registry;
+            staged_registry = null;
+        }
         if (staged_versions) |state| {
             self.versions.deinit();
             self.versions = state;
@@ -328,9 +382,40 @@ pub const Engine = struct {
         }
 
         @import("storage/crash_hook.zig").hit("catalog-published");
-        self.writeDerivedCheckpoint() catch |err| {
+        self.stats.commits +|= 1;
+        self.stats.operations +|= operations.len;
+        self.stats.payload_bytes +|= total_bytes;
+        if (self.checkpointDue()) self.checkpointNow() catch |err| {
             std.debug.print("kokob: checkpoint/image deferred: {s}\n", .{@errorName(err)});
         };
+    }
+
+    fn validateOnce(self: *Engine, validated: *std.AutoHashMap([64]u8, void), digest: [64]u8) !void {
+        if (validated.contains(digest)) { self.stats.validation_reuses +|= 1; return; }
+        try self.verifyBlob(&digest, true);
+        try validated.put(digest, {});
+        self.stats.content_validations +|= 1;
+    }
+
+    pub fn checkpointDue(self: *const Engine) bool {
+        if (self.checkpoint_image_pending) return true;
+        const tx = self.options.checkpoint_every_transactions;
+        const ops = self.options.checkpoint_every_operations;
+        return (tx != 0 and self.log.committed_transactions -| self.log.checkpoint_transactions >= tx) or
+            (ops != 0 and self.log.committed_operations -| self.log.checkpoint_operations >= ops);
+    }
+
+    /// Failure affects derived checkpoint availability only, never an already
+    /// committed transaction. No implicit checkpoint on deinit.
+    pub fn checkpointNow(self: *Engine) !void {
+        try self.requireVersionWriter();
+        if (self.log.active_transaction) return error.TransactionAlreadyActive;
+        self.stats.checkpoint_attempts +|= 1;
+        self.checkpoint_image_pending = true;
+        errdefer self.stats.checkpoint_failures +|= 1;
+        try self.writeDerivedCheckpoint();
+        self.checkpoint_image_pending = false;
+        self.stats.checkpoint_successes +|= 1;
     }
 
     fn writeDerivedCheckpoint(self: *Engine) !void {
@@ -429,7 +514,6 @@ pub const Engine = struct {
                 },
                 .put_reference => |put| blk: {
                     if (!key.isSafeName(put.key) or put.key.len > 180) return error.InvalidKey;
-                    try self.verifyBlob(&put.digest, true);
                     const payload = try self.allocator.alloc(u8, 3 + put.key.len + 64);
                     payload[0] = put_operation;
                     std.mem.writeInt(u16, payload[1..3], @intCast(put.key.len), .little);
@@ -480,6 +564,11 @@ pub const Engine = struct {
         try self.recoverCatalogOnly(id, payload);
     }
 
+    fn applyRecoveredFull(self: *Engine, id: [16]u8, payload: []const u8) !void {
+        try self.applyRecoveredOperation(id, payload);
+        try recoverVersionOnly(&self.versions, id, payload);
+    }
+
     pub fn putFile(self: *Engine, logical_key: []const u8, input_path: []const u8) !void {
         if (self.read_only) return error.ReadOnly;
         if (!key.isSafeName(logical_key)) return error.InvalidKey;
@@ -499,6 +588,34 @@ pub const Engine = struct {
         const digest = try store.putFileId(input_path, config, policy);
         const hex = std.fmt.bytesToHex(digest.sha256, .lower);
         try self.transact(&.{.{ .put_reference = .{ .key = logical_key, .digest = hex } }});
+    }
+
+    /// One durable WAL transaction for multiple files. Content publication
+    /// precedes commit; a failed batch may leave only unreferenced blobs.
+    pub fn putFiles(self: *Engine, files: []const BatchFile, packed: bool) !void {
+        try self.requireVersionWriter();
+        if (files.len == 0 or files.len > Log.max_batch_operations) return error.InvalidBatchOperationCount;
+        var budget: usize = 0;
+        var names = std.StringHashMap(void).init(self.allocator);
+        defer names.deinit();
+        for (files) |entry| {
+            if (!key.isSafeName(entry.key)) return error.InvalidKey;
+            if (names.contains(entry.key)) return error.DuplicateCatalogKey;
+            try names.put(entry.key, {});
+            budget += 67 + entry.key.len;
+            if (budget > Log.max_batch_payload_bytes) return error.TransactionTooLarge;
+        }
+        const mutations = try self.allocator.alloc(Mutation, files.len);
+        defer self.allocator.free(mutations);
+        for (files, 0..) |entry, i| {
+            const digest = if (packed) blk: {
+                const store = try self.contentStore(true);
+                const id = try store.putFileId(entry.path, .{}, null);
+                break :blk std.fmt.bytesToHex(id.sha256, .lower);
+            } else (try objects.putFile(self.allocator, self.io, self.root, entry.path)).digest;
+            mutations[i] = .{ .put_reference = .{ .key = entry.key, .digest = digest } };
+        }
+        try self.transact(mutations);
     }
 
     pub fn getFile(self: *Engine, logical_key: []const u8, output_path: []const u8) !void {
