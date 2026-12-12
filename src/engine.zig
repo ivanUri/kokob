@@ -877,22 +877,7 @@ pub const Engine = struct {
         try version_event.validName(name);
         try version_event.validMetadata(metadata);
         if (!self.versions.namespaces.contains(ns.bytes)) return error.NamespaceNotFound;
-        const blob = if (packed) blk: {
-            const store=try self.contentStore(true);
-            const before=store.ingested_logical_bytes;
-        const before_pack=store.chunks.published_pack_bytes;
-        const before_manifest=store.published_manifest_bytes;
-            const id=try store.putFileId(input_path,.{},null);
-            self.stats.packed_ingested_logical_bytes +|= store.ingested_logical_bytes -| before;
-        self.stats.packed_new_pack_bytes +|= store.chunks.published_pack_bytes -| before_pack;
-        self.stats.packed_new_manifest_bytes +|= store.published_manifest_bytes -| before_manifest;
-            break :blk id;
-        } else blk: {
-            const result = try objects.putFile(self.allocator, self.io, self.root, input_path);
-            self.stats.loose_ingested_bytes +|= result.size;
-        if(result.published_new)self.stats.loose_new_payload_bytes +|= result.size;
-            break :blk try ids.BlobId.fromHex(&result.digest);
-        };
+        const blob = try @import("storage/revision_ingest.zig").ingestRevision(self, input_path, packed);
         return self.appendRevision(ns, name, blob, metadata);
     }
 
