@@ -31,3 +31,24 @@ test "empty states compare without changes" {
     defer a.free(rows);
     try std.testing.expectEqual(@as(usize, 0), rows.len);
 }
+
+test "diff classifies all content changes" {
+    const a = std.testing.allocator;
+    const id = "00000000000000000000000000000000";
+    const zero = "0000000000000000000000000000000000000000000000000000000000000000";
+    const one = "1000000000000000000000000000000000000000000000000000000000000000";
+    const before = [_]manifest.Entry{
+        .{ .key = "a", .revision = id, .sha256 = zero },
+        .{ .key = "b", .revision = id, .sha256 = zero },
+    };
+    const after = [_]manifest.Entry{
+        .{ .key = "b", .revision = id, .sha256 = one },
+        .{ .key = "c", .revision = id, .sha256 = zero },
+    };
+    const rows = try compare(a, .{ .entries = &before }, .{ .entries = &after });
+    defer a.free(rows);
+    try std.testing.expectEqual(@as(usize, 3), rows.len);
+    try std.testing.expectEqual(Kind.removed, rows[0].kind);
+    try std.testing.expectEqual(Kind.modified, rows[1].kind);
+    try std.testing.expectEqual(Kind.added, rows[2].kind);
+}
