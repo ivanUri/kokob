@@ -12,6 +12,7 @@ pub const Store = struct {
     io: std.Io,
     root: []const u8,
     chunks: ChunkStore,
+    ingested_logical_bytes:u64=0,
 
     pub fn open(a: std.mem.Allocator, io: std.Io, root: []const u8) !Store {
         var chunks = try ChunkStore.open(a, io, root);
@@ -93,6 +94,7 @@ pub const Store = struct {
             };
             try self.batch.finish();
             try self.store.publishManifest(manifest);
+            self.store.ingested_logical_bytes +|= self.size;
             return digest;
         }
     };

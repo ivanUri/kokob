@@ -684,17 +684,11 @@ pub const Engine = struct {
         if (!key.isSafeName(logical_key) or logical_key.len > 180) return error.InvalidKey;
         if (self.log.poisoned) return error.WriterPoisoned;
         const store = try self.contentStore(true);
+        const before=store.ingested_logical_bytes;
         const digest = try store.putFileId(input_path, config, policy);
-        self.notePackedIngest(store,digest);
+        self.stats.packed_ingested_logical_bytes +|= store.ingested_logical_bytes -| before;
         const hex = std.fmt.bytesToHex(digest.sha256, .lower);
         try self.transact(&.{.{ .put_reference = .{ .key = logical_key, .digest = hex } }});
-    }
-
-    // Optional accounting must not change publication/commit outcomes.
-    fn notePackedIngest(self:*Engine,store:*ContentStore,id:ids.BlobId)void{
-        const data=store.readManifest(id.sha256) catch return;
-        defer self.allocator.free(data.entries);
-        self.stats.packed_ingested_logical_bytes +|= data.size;
     }
 
     /// One durable WAL transaction for multiple files. Content publication
@@ -717,8 +711,9 @@ pub const Engine = struct {
         for (files, 0..) |entry, i| {
             const digest = if (packed) blk: {
                 const store = try self.contentStore(true);
+                const before=store.ingested_logical_bytes;
                 const id = try store.putFileId(entry.path, .{}, null);
-                self.notePackedIngest(store,id);
+                self.stats.packed_ingested_logical_bytes +|= store.ingested_logical_bytes -| before;
                 break :blk std.fmt.bytesToHex(id.sha256, .lower);
             } else blk: {
                 const result=try objects.putFile(self.allocator,self.io,self.root,entry.path);
@@ -841,10 +836,15 @@ pub const Engine = struct {
         try version_event.validName(name);
         try version_event.validMetadata(metadata);
         if (!self.versions.namespaces.contains(ns.bytes)) return error.NamespaceNotFound;
-        const blob = if (packed)
-            try (try self.contentStore(true)).putFileId(input_path, .{}, null)
-        else blk: {
+        const blob = if (packed) blk: {
+            const store=try self.contentStore(true);
+            const before=store.ingested_logical_bytes;
+            const id=try store.putFileId(input_path,.{},null);
+            self.stats.packed_ingested_logical_bytes +|= store.ingested_logical_bytes -| before;
+            break :blk id;
+        } else blk: {
             const result = try objects.putFile(self.allocator, self.io, self.root, input_path);
+            self.stats.loose_ingested_bytes +|= result.size;
             break :blk try ids.BlobId.fromHex(&result.digest);
         };
         return self.appendRevision(ns, name, blob, metadata);

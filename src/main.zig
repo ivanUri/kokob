@@ -110,6 +110,7 @@ fn usage() void {
         \\  kokob perf <store> ingest <checkpoint-every> <batch-size> <loose|packed> <reuse-wal:0|1> <key> <file> ...
         \\  kokob perf <store> read <cache-MiB> <key> <offset> <length> <repeats> <full|chunks>
         \\  kokob format capabilities | inspect <file> | bundle <directory>
+        \\  kokob perf <store> replay
         \\  kokob perf <store> checkpoint
         \\  kokob perf <store> version-checkpoint-create --apply
         \\  kokob perf <store> version-checkpoint-inspect
@@ -266,6 +267,9 @@ test {
     _ = @import("storage/maintenance.zig");
     _ = @import("storage/read_cache.zig");
     _ = @import("kokob.zig");
+    _ = @import("sdk/query.zig");
+    _ = @import("sdk/changes.zig");
+    _ = @import("sdk/tree_manifest.zig");
     _ = @import("c_api.zig");
     _ = @import("storage/snapshot_registry.zig");
     _ = @import("storage/segment.zig");
