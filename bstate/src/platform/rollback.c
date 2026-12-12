@@ -29,3 +29,15 @@ int bstate_rb_lock(const char *path) {
     return fd;
 }
 void bstate_rb_unlock(int fd) { close(fd); }
+
+int bstate_rb_sync_file(const char *path) {
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return -errno;
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1) {
+        close(fd); return -EINVAL;
+    }
+    int rc = fsync(fd) ? -errno : 0;
+    close(fd);
+    return rc;
+}
