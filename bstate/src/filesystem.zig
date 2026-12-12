@@ -93,6 +93,7 @@ fn stageFile(io: std.Io, source: []const u8, destination: []const u8, budget: u6
     const size = (try input.stat(io)).size;
     if (size > budget) return error.CaptureTooLarge;
     const output = try cwd.createFile(io, destination, .{ .exclusive = true });
+    errdefer cwd.deleteFile(io, destination) catch {};
     defer output.close(io);
     var buf: [65536]u8 = undefined;
     var offset: u64 = 0;
@@ -123,8 +124,8 @@ pub fn captureQuiescent(a: std.mem.Allocator, io: std.Io, rt: *runtime.Runtime, 
         digests[i] = std.fmt.bytesToHex(try hashFile(io, path), .lower);
         const staged = try std.fmt.allocPrint(a, "{s}/{d}.stage", .{ staging, i });
         defer a.free(staged);
-        defer std.Io.Dir.cwd().deleteFile(io, staged) catch {};
         budget -= try stageFile(io, path, staged, budget);
+        defer std.Io.Dir.cwd().deleteFile(io, staged) catch {};
         const staged_hex = std.fmt.bytesToHex(try hashFile(io, staged), .lower);
         if (!std.mem.eql(u8, &staged_hex, &digests[i])) return error.SourceChanged;
         const id = try rt.capture(key, staged);
