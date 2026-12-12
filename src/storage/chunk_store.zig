@@ -94,6 +94,7 @@ pub const Store = struct {
 
     pub const Batch = struct {
         store: *Store,
+        allocator: std.mem.Allocator,
         bytes: std.ArrayList(u8) = .empty,
         pending: Index,
         policy: ?compression.Policy,
@@ -105,7 +106,7 @@ pub const Store = struct {
         }
         pub fn deinit(self: *Batch) void {
             self.cancel();
-            self.bytes.deinit(self.store.allocator);
+            self.bytes.deinit(self.allocator);
             self.pending.deinit();
         }
         pub fn put(self: *Batch, data: []const u8) ![32]u8 {
@@ -180,7 +181,7 @@ pub const Store = struct {
         if (self.poisoned) return error.WriterPoisoned;
         if (self.active_batch) return error.WriterBusy;
         self.active_batch = true;
-        return .{ .store = self, .pending = Index.init(self.allocator), .policy = policy };
+        return .{ .store = self, .allocator = self.allocator, .pending = Index.init(self.allocator), .policy = policy };
     }
 
     pub fn put(self: *Store, data: []const u8) ![32]u8 {
