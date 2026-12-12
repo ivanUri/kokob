@@ -455,3 +455,25 @@ python3 scripts/benchmark-p4.py --objects 128 --object-kib 64 --rounds 3 --reade
 C link command shown for POSIX; platform paths/link flags may differ. Optional Zstd requires compatible system libzstd. Run P0 platform lock tests, prior P1 benchmark and P2/P3 outstanding gates too. P4 crash script tests atomic two-key batch with manual checkpoint and handle reuse at five WAL publication boundaries. Benchmark timings include process startup and report per-session latencies (not per-operation tail latency); uncontrolled OS cache; no measured results yet. Add separate per-operation latency, amplification, index/layout comparisons before declaring P4 complete. Cross-platform CI/build and C linkage are unverified. P4 remains OPEN, no merges requested.
 
 Next (superseded by NEXT_WORK.md): finish remaining P4 items and/or concentrated verification on user's request. Do not certify P1–P4 without evidence.
+
+
+## A1 — Version checkpoint shadow candidate (2026-12-12)
+**Implemented on main; UNVERIFIED.** Production source head `4fbbf04df2a3bb8c013580367b72542c0f7c3077`. No build, test, CI inspection or benchmark run at user request.
+- `891218a`: bounded KOVC v1 envelope, exact generation/sequence/transaction/operation/digest anchor, length/count checks and SHA-256 footer over canonical KOVJ journal.
+- `4886f80`: explicit Engine/SDK create and inspect APIs; independent WAL prefix/suffix shadow replay; recognized sidecar file; CLI.
+- `4fbbf04`: regression tests for missing/stale/truncated/valid-but-divergent image, empty anchor, suffix replay, revision/tombstone/snapshot/tag/pin state and legacy KOCI v1 decode; Linux publication crash script.
+
+**Recovery contract:** normal open continues to rebuild P2 from authoritative WAL. Normal checkpoint does not create or consume KOVC. Explicit create verifies WAL and projection, publishes a fresh legacy checkpoint anchor, then atomically writes/syncs `state/version-shadow.bin` under exclusive lock. Creation requires supported directory sync. It can advance the legacy checkpoint even if shadow publication fails. Inspect compares the candidate against the independently reconstructed prefix before replaying committed suffix; it also compares the final reference projection to live state. It never replaces live state or changes log counters. Missing/no anchor, stale, invalid, prefix mismatch, suffix mismatch and matched are explicit statuses. Operational I/O and authoritative WAL errors propagate. Inspect is read-only when opened through CLI; no auto-repair. A newer legacy checkpoint makes a prior sidecar stale even if older anchor is still present. Candidate file is recognized by current inventory, but normal verify does not certify it; use explicit inspect. Older binaries may flag this sidecar as unexpected. No WAL truncation or history pruning.
+
+This is a **journal checkpoint candidate**, not a serialized persistent map. It still replays KOVJ events to reconstruct the projection; shadow performs additional independent WAL work deliberately. No startup speedup is claimed, and no recovery acceleration has been enabled. Maximum envelope is 32 MiB journal + 164 bytes; memory also includes live and shadow projections plus WAL segment scans. Future activation requires exact-head build/tests, verified compatibility, prefix/anchor checks, independent equivalence, fault/crash evidence and measured replay costs.
+
+Commands:
+```sh
+kokob perf .kokob version-checkpoint-create --apply
+kokob perf .kokob version-checkpoint-inspect
+# Later, when user requests verification:
+zig build test
+zig build -Dcrash-hooks=true
+bash scripts/test-version-checkpoint-crash.sh
+```
+Inspect emits JSON; non-matched status exits nonzero. Creation is explicit only; no production use recommendation before validation. Tests are authored, not executed. Next code-first group: A2 read-only SDK completeness.

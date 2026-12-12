@@ -129,7 +129,8 @@ The roadmap is use-case neutral. It prioritizes correctness and a stable general
 - [x] Version event-prefix sharing and optional WAL handle reuse.
 - [x] Comparative benchmark and Linux process-kill script.
 - [ ] Run build, tests, crash matrix, benchmark and profile resource/latency/amplification.
-- [ ] P2 checkpointing, persistent map/structural-sharing evaluation.
+- [x] P2 shadow journal checkpoint codec and explicit comparison (A1; UNVERIFIED).
+- [ ] Enable P2 checkpoint recovery only after verification; persistent map/structural-sharing evaluation.
 - [ ] Benchmark single-file vs segmented packs and sorted/hash/LSM indexes.
 - [ ] Cross-transaction group commit only after measuring existing atomic batches.
 
@@ -158,4 +159,6 @@ The roadmap is use-case neutral. It prioritizes correctness and a stable general
 - Mandatory delta encoding.
 
 ## Active post-merge queue
-See [NEXT_WORK.md](NEXT_WORK.md). First: derived version checkpoint codec and opt-in integration design (no default recovery change), read-only SDK completeness, portable format validation, instrumentation, domain-neutral adapters and benchmark harnesses. Defer production activation of new formats and destructive maintenance until verification. Defer index architecture selection, group commit and concurrency redesign until measured evidence.
+See [NEXT_WORK.md](NEXT_WORK.md). A1 derived version checkpoint shadow candidate is implemented (UNVERIFIED); next: read-only SDK completeness, portable format validation, instrumentation, domain-neutral adapters and benchmark harnesses. Defer production activation of new formats and destructive maintenance until verification. Defer index architecture selection, group commit and concurrency redesign until measured evidence.
+
+A1 implementation details: [NEXT_WORK.md](NEXT_WORK.md). Normal WAL recovery is unchanged. A2 is the next code-first task.

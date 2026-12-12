@@ -463,3 +463,10 @@ The read-only verifier emits one of five statuses:
 - At user request merge PR #5–#8 with merge commits, retaining ancestry. Integrated source tree matches P4 head exactly. No CI review/build/tests in this merge session.
 - Merging is not certification. Keep prior P0 evidence tied to its tested SHA; all P1–P4 gates OPEN. Do not use destructive maintenance on production or publish compatibility/performance claims before verification.
 - Code-first follow-ups may add bounded derived codecs, read-only interfaces, validation, counters, adapters and test harnesses; default persistence/recovery behavior and durability must remain unchanged until validated. See [NEXT_WORK.md](NEXT_WORK.md).
+
+## ADR-045 — Isolate version checkpoint experiments from live recovery
+**Status:** Implemented; verification pending.
+- Explicit KOVC v1 sidecar at state/version-shadow.bin, bounded journal and exact selected checkpoint anchor. Keep existing KOCI v1/v2 unchanged.
+- Compare independently replayed prefix to candidate before applying suffix; compare final authoritative state with live projection. A valid checksum does not establish WAL equivalence.
+- Never use candidate in default recovery or GC. Missing, invalid or stale candidate cannot alter committed state. Explicit creation may advance legacy anchor before sidecar write. New legacy anchor invalidates prior candidate. Directory sync required for creation.
+- Journal checkpoint still reconstructs maps. No speedup claim or new persistent authority; verify crash/compatibility and measure before enabling recovery acceleration.

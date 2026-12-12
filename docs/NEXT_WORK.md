@@ -21,7 +21,7 @@ These tasks can be authored using current source and contracts. Not a guarantee 
 
 | Order | Task | Source and acceptance criteria |
 |---|---|---|
-| A1 | P2 derived checkpoint candidate | `checkpoint_image.zig` currently KOCI v2 stores catalog/registry only; `version_state.zig` provides KOVJ journal encode/decode; `engine.zig` replays P2 WAL. Write bounded, versioned codec for derived version projection, exact generation/sequence/digest anchor and corruption rejection. Shadow/opt-in only; do not trust image for default recovery until verified. Add v1/v2 compatibility, truncated image, divergent projection, suffix replay and missing image tests. Journal-only image saves WAL traversal at best, not reconstruction cost; do not claim O(1) startup. |
+| A1 | P2 derived checkpoint candidate — implemented / UNVERIFIED | `checkpoint_image.zig` currently KOCI v2 stores catalog/registry only; `version_state.zig` provides KOVJ journal encode/decode; `engine.zig` replays P2 WAL. Write bounded, versioned codec for derived version projection, exact generation/sequence/digest anchor and corruption rejection. Shadow/opt-in only; do not trust image for default recovery until verified. Add v1/v2 compatibility, truncated image, divergent projection, suffix replay and missing image tests. Journal-only image saves WAL traversal at best, not reconstruction cost; do not claim O(1) startup. |
 | A2 | Read-only Zig SDK completeness | `src/kokob.zig` lacks public owned revision metadata/head records, snapshot member listing, namespace/object/tag enumeration, lookup of tags and bounded pagination. Provide deterministic order, explicit cursor/buffer lifetime, limits and error contract; no extra database. |
 | A3 | Detailed comparison & restore previews | Add snapshot diff item lists and read-only restore plan for full/selected snapshot, including affected object IDs and old/new heads. No state change; preserve existing restore semantics. |
 | A4 | Format validation and compatibility documentation | Add standalone format capability inspector, bounded header validation, supported-version matrix, malformed bundle cases, short-read and allocation-limit tests. Unknown format fail closed in new tooling. Do not claim new marker can retroactively block old executables that ignore it. Design actual writer compatibility barrier separately. |
@@ -30,7 +30,7 @@ These tasks can be authored using current source and contracts. Not a guarantee 
 | A7 | Benchmarks and fault coverage | Extend scripts to compare sorted/hash index prototypes and single-file vs segmented synthetic layouts outside production path; add operation latency samples, replay scaling, peak RSS, import interruption and P3 maintenance failure tests. Test-only prototypes cannot select production architecture until measured. |
 | A8 | Binding design and non-I/O C helpers | Add documented error/status ABI, ownership/version negotiation, opaque handle API design and identity golden vectors. Full runtime/store handle implementation is gated by verified Zig Io and lifecycle contract. |
 
-Next implementation: A1 in isolation, then A2/A3 in parallelizable commits. Do not reimplement existing SDK/cache/batch/WAL features. Keep no-test code-first tasks clearly UNVERIFIED.
+Next implementation: A2 read-only SDK completeness, then A3. A1 shadow candidate is implemented and unverified; default recovery activation remains gated. Do not reimplement existing SDK/cache/batch/WAL features. Keep no-test code-first tasks clearly UNVERIFIED.
 
 ## B. Requires verification before enabling or choosing implementation
 | Task | Reason / prerequisite |
@@ -52,3 +52,25 @@ Next implementation: A1 in isolation, then A2/A3 in parallelizable commits. Do n
 
 ## Resume rule
 Read latest main and current docs first. Code-first means write tests with implementation, not skip correctness or invent success. No checking CI until user requests it. Never force push. No automatic deletion, relaxed fsync/checksum, silent format changes or new application-specific features in core. Historical status sections are audit records, not current instructions.
+
+
+## A1 — Version checkpoint shadow candidate (2026-12-12)
+**Implemented on main; UNVERIFIED.** Production source head `4fbbf04df2a3bb8c013580367b72542c0f7c3077`. No build, test, CI inspection or benchmark run at user request.
+- `891218a`: bounded KOVC v1 envelope, exact generation/sequence/transaction/operation/digest anchor, length/count checks and SHA-256 footer over canonical KOVJ journal.
+- `4886f80`: explicit Engine/SDK create and inspect APIs; independent WAL prefix/suffix shadow replay; recognized sidecar file; CLI.
+- `4fbbf04`: regression tests for missing/stale/truncated/valid-but-divergent image, empty anchor, suffix replay, revision/tombstone/snapshot/tag/pin state and legacy KOCI v1 decode; Linux publication crash script.
+
+**Recovery contract:** normal open continues to rebuild P2 from authoritative WAL. Normal checkpoint does not create or consume KOVC. Explicit create verifies WAL and projection, publishes a fresh legacy checkpoint anchor, then atomically writes/syncs `state/version-shadow.bin` under exclusive lock. Creation requires supported directory sync. It can advance the legacy checkpoint even if shadow publication fails. Inspect compares the candidate against the independently reconstructed prefix before replaying committed suffix; it also compares the final reference projection to live state. It never replaces live state or changes log counters. Missing/no anchor, stale, invalid, prefix mismatch, suffix mismatch and matched are explicit statuses. Operational I/O and authoritative WAL errors propagate. Inspect is read-only when opened through CLI; no auto-repair. A newer legacy checkpoint makes a prior sidecar stale even if older anchor is still present. Candidate file is recognized by current inventory, but normal verify does not certify it; use explicit inspect. Older binaries may flag this sidecar as unexpected. No WAL truncation or history pruning.
+
+This is a **journal checkpoint candidate**, not a serialized persistent map. It still replays KOVJ events to reconstruct the projection; shadow performs additional independent WAL work deliberately. No startup speedup is claimed, and no recovery acceleration has been enabled. Maximum envelope is 32 MiB journal + 164 bytes; memory also includes live and shadow projections plus WAL segment scans. Future activation requires exact-head build/tests, verified compatibility, prefix/anchor checks, independent equivalence, fault/crash evidence and measured replay costs.
+
+Commands:
+```sh
+kokob perf .kokob version-checkpoint-create --apply
+kokob perf .kokob version-checkpoint-inspect
+# Later, when user requests verification:
+zig build test
+zig build -Dcrash-hooks=true
+bash scripts/test-version-checkpoint-crash.sh
+```
+Inspect emits JSON; non-matched status exits nonzero. Creation is explicit only; no production use recommendation before validation. Tests are authored, not executed. Next code-first group: A2 read-only SDK completeness.

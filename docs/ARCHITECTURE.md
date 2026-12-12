@@ -403,3 +403,6 @@ Directory-entry durability and power-loss guarantees still require platform-spec
 
 ### Post-merge architecture boundary
 Integrated source baseline `721e915f292239c613f94d1a97407a1e20f8b227`. No new format or durability guarantees from merging. Derived P2 checkpoint work should first land as bounded codec and shadow validation, with WAL remaining authoritative and default recovery unchanged until fault testing. New adapters must use the public SDK and not introduce domain-specific storage into core. See [NEXT_WORK.md](NEXT_WORK.md).
+
+### A1 derived version checkpoint shadow
+KOVC v1 is a bounded sidecar containing an exact selected legacy checkpoint anchor and canonical KOVJ journal, authenticated by SHA-256. Explicit publication follows verified WAL, legacy checkpoint, file sync, atomic replace and directory sync. Shadow reconstructs prefix independently before suffix replay and compares final projection; live recovery remains full WAL. Normal checkpoint never writes it. Not a persistent map or measured performance optimization. See NEXT_WORK.md. Implemented, unverified.

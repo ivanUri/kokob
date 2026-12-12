@@ -514,3 +514,10 @@ zig build -Dc-abi=true
 The Zig module `kokob` provides candidate `Store` API (see `src/kokob.zig` and `examples/basic.zig`). Caller owns allocator and Io; each handle is single-threaded, independent shared-lock readers coexist, no writer overlap. Close once; free owned buffers before close. Default checkpoints per commit, cache and handle reuse disabled. Strict full range verifies all bytes; touched-chunk mode is weaker for packed data. WAL durability unchanged. The optional C identity helper library/header is **not** a full storage C ABI.
 
 See `scripts/benchmark-p4.py` and `scripts/test-p4-crash.sh`. No build/tests/benchmark/CI inspection was performed for P4. P1–P4 exit gates OPEN. Remaining P4: full P2 checkpoint optimization, deeper index/layout benchmarking, full storage C ABI, measured validation and API stability.
+
+## Experimental version checkpoint (A1, unverified)
+```sh
+kokob perf .kokob version-checkpoint-create --apply
+kokob perf .kokob version-checkpoint-inspect
+``
+Explicit creation writes a derived KOVC journal sidecar at the selected WAL checkpoint; inspect compares it against independent WAL prefix and suffix replay. Normal recovery remains WAL-only; no default checkpoint change or speedup claim. Requires directory-sync support for creation. Missing, corrupt, stale or divergent candidate cannot change live state. See [NEXT_WORK.md](docs/NEXT_WORK.md) and `scripts/test-version-checkpoint-crash.sh`. No tests run.
