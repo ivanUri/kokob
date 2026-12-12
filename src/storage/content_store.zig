@@ -42,6 +42,7 @@ pub const Store = struct {
     /// publish a manifest; already durable chunks are retained as potential orphans.
     pub const Writer = struct {
         store: *Store,
+        allocator: std.mem.Allocator,
         cutter: chunker.Chunker,
         batch: ChunkStore.Batch,
         buffer: []u8,
@@ -53,8 +54,8 @@ pub const Store = struct {
 
         pub fn deinit(self: *Writer) void {
             self.batch.deinit();
-            self.entries.deinit(self.store.allocator);
-            self.store.allocator.free(self.buffer);
+            self.entries.deinit(self.allocator);
+            self.allocator.free(self.buffer);
             self.* = undefined;
         }
 
@@ -112,7 +113,7 @@ pub const Store = struct {
         const buffer = try self.allocator.alloc(u8, config.max);
         errdefer self.allocator.free(buffer);
         const batch = try self.chunks.beginBatch(policy);
-        return .{ .store = self, .cutter = cutter, .buffer = buffer, .batch = batch };
+        return .{ .store = self, .allocator = self.allocator, .cutter = cutter, .buffer = buffer, .batch = batch };
     }
 
     pub fn put(self: *Store, data: []const u8, config: chunker.Config) ![32]u8 {
@@ -456,4 +457,31 @@ test "same blob identity survives changed chunk layout" {
     const second = try store.put("abcdefghijkl", .{ .algorithm = .fixed_v1, .min = 2, .avg = 8, .max = 8 });
     try std.testing.expectEqual(first, second);
     try store.verify(first);
+}
+
+
+test "finished writer cleanup does not require live store" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer a.free(root);
+    var store = try Store.open(a, std.testing.io, root);
+    var writer = store.beginWrite(.{}) catch |err| {
+        store.deinit();
+        return err;
+    };
+    writer.write("finished") catch |err| {
+        writer.deinit();
+        store.deinit();
+        return err;
+    };
+    _ = writer.finish() catch |err| {
+        writer.deinit();
+        store.deinit();
+        return err;
+    };
+    store.deinit();
+    store = undefined;
+    writer.deinit();
 }
