@@ -413,3 +413,10 @@ Run P0–P4 regression and crash scripts, optional codec and C linkage, platform
 - `77007e5d`: regression tests for truncated and concatenated zstd frames.
 - `6fc86015`: regression test for checkpoint rename after effect and retry.
 - All implemented/unverified. No build or CI evaluation performed. Remaining: pack publication fault matrix, full recovery compatibility, active handle shutdown contract and exit-gate verification. P0/P1 remain open.
+
+
+## P0/P1 logic audit batch 5
+- `3285ad08`: include pack seal prefix in capacity checks; sync store root before publishing in-memory chunk index, preserving poison-on-uncertain-publication behavior.
+- `b4167ccc`: additive Engine.close() rejects active streaming batches without releasing engine lock; existing deinit requires all active handles closed.
+- `e8be99ca`: regression test for checked shutdown, cache clearing and writer completion.
+- Static implementation only; no build/test/CI executed. Remaining: persistence fault matrix and recovery compatibility verification; checked shutdown adoption in SDK callers. Exit gates remain open.
