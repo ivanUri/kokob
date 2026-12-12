@@ -29,6 +29,14 @@ def safe_path(name):
         raise ValueError("unsafe path: " + name)
     return Path(*parts)
 
+def unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate manifest key")
+        result[key] = value
+    return result
+
 class Store:
     def __init__(self, binary, root, native=None):
         self.binary = binary
@@ -49,20 +57,32 @@ class Store:
         snap = self.call("snapshot-info", NS, name)
         # Locate manifest by its stable object ID, not by the current head.
         obj = next(x["object"] for x in self.call("objects", NS) if x["name"] == MANIFEST)
-        members = {x["revision"] for x in snap["items"]}
+        members = {x["revision"]: x["object"] for x in snap["items"]}
+        objects = {x["name"]: x["object"] for x in self.call("objects", NS)}
         rev = next(x["revision"] for x in snap["items"] if x["object"] == obj)
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "manifest.json"
             self.call("get-revision", rev, str(p))
-            data = json.loads(p.read_bytes())
+            if p.stat().st_size > 16 * 1024**2:
+                raise ValueError("manifest too large")
+            data = json.loads(p.read_bytes(), object_pairs_hook=unique_pairs)
         if data["version"] != 1 or data["name"] != name:
             raise ValueError("invalid manifest")
+        if not isinstance(data["files"], dict) or len(data["files"]) > 500:
+            raise ValueError("invalid manifest entries")
+        used = {rev}
         for path, row in data["files"].items():
             safe_path(path)
             if not HEX.fullmatch(row["revision"]) or row["revision"] not in members:
                 raise ValueError("manifest references nonmember revision")
+            key = "file-" + hashlib.sha256(path.encode()).hexdigest()
+            if row["revision"] in used or members[row["revision"]] != objects.get(key):
+                raise ValueError("manifest object mismatch")
+            used.add(row["revision"])
             if not re.fullmatch(r"[0-9a-f]{64}", row["sha256"]):
                 raise ValueError("invalid digest")
+        if used != set(members):
+            raise ValueError("unexpected snapshot members")
         return data["files"]
 
 @contextlib.contextmanager
