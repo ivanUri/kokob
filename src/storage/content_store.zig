@@ -13,6 +13,7 @@ pub const Store = struct {
     root: []const u8,
     chunks: ChunkStore,
     ingested_logical_bytes:u64=0,
+    published_manifest_bytes:u64=0,
 
     pub fn open(a: std.mem.Allocator, io: std.Io, root: []const u8) !Store {
         var chunks = try ChunkStore.open(a, io, root);
@@ -173,8 +174,10 @@ pub const Store = struct {
         try atomic.file.writePositionalAll(self.io, encoded, 0);
         try atomic.file.sync(self.io);
         crash.hit("content_manifest_synced");
+        var published_new=true;
         atomic.link(self.io) catch |err| switch (err) {
             error.PathAlreadyExists => {
+                published_new=false;
                 const old = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .allow_directory = false, .follow_symlinks = false });
                 defer old.close(self.io);
                 // First published layout wins. Different chunking policies must not
@@ -189,6 +192,7 @@ pub const Store = struct {
         crash.hit("content_manifest_linked");
         durability.syncParentDirectory(self.allocator, path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
         crash.hit("content_manifest_directory_synced");
+        if(published_new)self.published_manifest_bytes +|= encoded.len;
     }
 
     pub fn readManifest(self: *Store, digest: [32]u8) !manifest_mod.Manifest {

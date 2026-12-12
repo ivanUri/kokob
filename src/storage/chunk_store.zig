@@ -19,6 +19,7 @@ pub const Store = struct {
     active_batch: bool = false,
     read_only: bool = false,
     physical_bytes: u64 = 0,
+    published_pack_bytes:u64=0,
     cache: read_cache.Cache = .{},
 
     pub fn path(self: *const Store, id: ids.PackId) ![]u8 {
@@ -162,6 +163,7 @@ pub const Store = struct {
                 store.index.physical_stored_bytes += entry.value_ptr.stored_length;
             }
             store.physical_bytes += self.bytes.items.len + footer.len;
+            store.published_pack_bytes +|= self.bytes.items.len + footer.len;
             store.next_id += 1;
             self.pending.entries.clearRetainingCapacity();
             self.bytes.clearRetainingCapacity();

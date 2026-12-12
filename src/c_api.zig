@@ -11,7 +11,7 @@ export fn kokob_abi_version() u32 { return 1; }
 /// No storage I/O capabilities are advertised.
 export fn kokob_abi_features() u64 { return 3; }
 export fn kokob_abi_compatible(major:u32,required:u64)c_int{
-    return if(major==1 and required & ~@as(u64,3)==0) ok else 3;
+    return if(major==1 and (required & ~@as(u64,3))==0) ok else 3;
 }
 export fn kokob_status_name(status:c_int)[*:0]const u8{
     return switch(status){0=>"OK",1=>"INVALID_ARGUMENT",2=>"INVALID_ID",3=>"UNSUPPORTED_ABI",else=>"UNKNOWN_STATUS"};

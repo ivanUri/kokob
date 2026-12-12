@@ -34,10 +34,15 @@ pub fn Page(comptime T: type) type {
 fn scope(state: *const v.State, domain: []const u8, filter: []const u8) ![32]u8 {
     // Fingerprint full immutable event prefix, including restore and tag edits.
     // Cursor is bound to a query and state; no persisted cursor or hidden index.
-    const bytes = try state.encode(); defer state.allocator.free(bytes);
     var h = std.crypto.hash.sha2.Sha256.init(.{});
     h.update("KokoB/query/v1/");
-    h.update(domain); h.update(filter); h.update(bytes[bytes.len-32..]);
+    var len:[8]u8=undefined;
+    for ([_][]const u8{domain,filter}) |part| {
+        std.mem.writeInt(u64,&len,part.len,.little);h.update(&len);h.update(part);
+    }
+    for(state.events.items)|event|{
+        std.mem.writeInt(u64,&len,event.len,.little);h.update(&len);h.update(event);
+    }
     var digest: [32]u8 = undefined; h.final(&digest); return digest;
 }
 fn validate(req: Request, fingerprint: [32]u8) !void {
@@ -134,4 +139,38 @@ test "bounded pagination and cursor scope" {
     try std.testing.expectError(error.InvalidPageLimit,namespaces(&state,a,.{.limit=0}));
     const event=try ev.namespaceEvent(a,"d"); defer a.free(event); try state.apply(event);
     try std.testing.expectError(error.StaleCursor,namespaces(&state,a,.{.cursor=first.next}));
+}
+
+pub const HistoryCursor=struct{scope:[32]u8,after_ordinal:u64};
+pub const HistoryRequest=struct{limit:usize=100,cursor:?HistoryCursor=null};
+pub const HistoryRow=struct{id:ids.RevisionId,object:ids.ObjectId,parent:?ids.RevisionId,blob:?ids.BlobId,ordinal:u64};
+pub const HistoryPage=struct{
+    items:[]HistoryRow,next:?HistoryCursor,
+    pub fn deinit(self:*HistoryPage,a:A)void{a.free(self.items);self.*=undefined;}
+};
+/// Chronological committed revision history. Metadata is fetched separately.
+pub fn history(state:*const v.State,a:A,object:ids.ObjectId,req:HistoryRequest)!HistoryPage{
+    if(!state.objects.contains(object.bytes))return error.ObjectNotFound;
+    if(req.limit==0 or req.limit>max_page_size)return error.InvalidPageLimit;
+    const fingerprint=try scope(state,"history",&object.bytes);
+    if(req.cursor)|cursor|if(!std.mem.eql(u8,&cursor.scope,&fingerprint))return error.StaleCursor;
+    var rows:std.ArrayList(HistoryRow)=.empty;defer rows.deinit(a);
+    var more=false;
+    for(state.revision_order.items)|id|{
+        const rev=state.revisions.get(id.bytes) orelse return error.InvalidVersionJournal;
+        if(!std.meta.eql(rev.object,object))continue;
+        if(req.cursor)|cursor|if(rev.ordinal<=cursor.after_ordinal)continue;
+        if(rows.items.len==req.limit){more=true;break;}
+        try rows.append(a,.{.id=rev.id,.object=rev.object,.parent=rev.parent,.blob=rev.blob,.ordinal=rev.ordinal});
+    }
+    const next:?HistoryCursor=if(more).{.scope=fingerprint,.after_ordinal=rows.items[rows.items.len-1].ordinal} else null;
+    return .{.items=try rows.toOwnedSlice(a),.next=next};
+}
+pub fn getObject(state:*const v.State,id:ids.ObjectId)!Object{
+    const row=state.objects.get(id.bytes) orelse return error.ObjectNotFound;
+    return .{.id=row.id,.namespace=row.namespace,.name=Name.init(row.name),.head=row.head,.last=row.last};
+}
+pub fn getSnapshot(state:*const v.State,id:ids.SnapshotId)!Snapshot{
+    const row=state.snapshots.get(id.bytes) orelse return error.SnapshotNotFound;
+    return .{.id=row.id,.namespace=row.namespace,.name=Name.init(row.name),.full=row.full,.count=row.count(),.ordinal=row.ordinal};
 }

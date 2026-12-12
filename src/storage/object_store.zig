@@ -16,7 +16,7 @@ pub fn objectPath(allocator: Allocator, root: []const u8, digest: []const u8) ![
 
 /// Store immutable full objects. Exact duplicate payloads share one object.
 pub const stream_buffer_bytes = 64 * 1024;
-pub const FileResult = struct { digest: [64]u8, size: u64 };
+pub const FileResult = struct { digest: [64]u8, size: u64, published_new: bool = false };
 
 const Source = union(enum) {
     memory: []const u8,
@@ -92,8 +92,10 @@ fn putSource(allocator: Allocator, io: std.Io, root: []const u8, source: Source)
     @import("crash_hook.zig").hit("blob-written");
     try atomic.file.sync(io);
     @import("crash_hook.zig").hit("blob-synced");
+    var published_new = true;
     atomic.link(io) catch |err| switch (err) {
         error.PathAlreadyExists => {
+            published_new = false;
             const existing = try cwd.openFile(io, target, .{ .mode = .read_write, .allow_directory = false, .follow_symlinks = false });
             defer existing.close(io);
             try verifyFile(io, existing, &digest);
@@ -104,7 +106,7 @@ fn putSource(allocator: Allocator, io: std.Io, root: []const u8, source: Source)
     @import("crash_hook.zig").hit("blob-linked");
     durability.syncParentDirectory(allocator, target) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
     @import("crash_hook.zig").hit("blob-directory-synced");
-    return .{ .digest = digest, .size = size };
+    return .{ .digest = digest, .size = size, .published_new = published_new };
 }
 
 pub fn exportFile(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u8, output_path: []const u8) !void {

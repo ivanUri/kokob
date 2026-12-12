@@ -52,6 +52,7 @@ pub const RuntimeStats = struct {
     content_validations: u64 = 0, validation_reuses: u64 = 0,
     version_stage_event_bytes_borrowed:u64=0, catalog_stage_serialized_bytes:u64=0,
     loose_ingested_bytes:u64=0, packed_ingested_logical_bytes:u64=0,
+    loose_new_payload_bytes:u64=0, packed_new_pack_bytes:u64=0, packed_new_manifest_bytes:u64=0,
 };
 
 pub const BatchFile = struct { key: []const u8, path: []const u8 };
@@ -673,6 +674,7 @@ pub const Engine = struct {
         if (self.log.poisoned) return error.WriterPoisoned;
         const result = try objects.putFile(self.allocator, self.io, self.root, input_path);
         self.stats.loose_ingested_bytes +|= result.size;
+        if(result.published_new)self.stats.loose_new_payload_bytes +|= result.size;
         try self.transact(&.{.{ .put_reference = .{ .key = logical_key, .digest = result.digest } }});
         std.debug.print("stored {s} ({d} bytes, sha256:{s})\n", .{ logical_key, result.size, &result.digest });
     }
@@ -685,8 +687,12 @@ pub const Engine = struct {
         if (self.log.poisoned) return error.WriterPoisoned;
         const store = try self.contentStore(true);
         const before=store.ingested_logical_bytes;
+        const before_pack=store.chunks.published_pack_bytes;
+        const before_manifest=store.published_manifest_bytes;
         const digest = try store.putFileId(input_path, config, policy);
         self.stats.packed_ingested_logical_bytes +|= store.ingested_logical_bytes -| before;
+        self.stats.packed_new_pack_bytes +|= store.chunks.published_pack_bytes -| before_pack;
+        self.stats.packed_new_manifest_bytes +|= store.published_manifest_bytes -| before_manifest;
         const hex = std.fmt.bytesToHex(digest.sha256, .lower);
         try self.transact(&.{.{ .put_reference = .{ .key = logical_key, .digest = hex } }});
     }
@@ -712,12 +718,17 @@ pub const Engine = struct {
             const digest = if (packed) blk: {
                 const store = try self.contentStore(true);
                 const before=store.ingested_logical_bytes;
+        const before_pack=store.chunks.published_pack_bytes;
+        const before_manifest=store.published_manifest_bytes;
                 const id = try store.putFileId(entry.path, .{}, null);
                 self.stats.packed_ingested_logical_bytes +|= store.ingested_logical_bytes -| before;
+        self.stats.packed_new_pack_bytes +|= store.chunks.published_pack_bytes -| before_pack;
+        self.stats.packed_new_manifest_bytes +|= store.published_manifest_bytes -| before_manifest;
                 break :blk std.fmt.bytesToHex(id.sha256, .lower);
             } else blk: {
                 const result=try objects.putFile(self.allocator,self.io,self.root,entry.path);
                 self.stats.loose_ingested_bytes +|= result.size;
+        if(result.published_new)self.stats.loose_new_payload_bytes +|= result.size;
                 break :blk result.digest;
             };
             mutations[i] = .{ .put_reference = .{ .key = entry.key, .digest = digest } };
@@ -839,12 +850,17 @@ pub const Engine = struct {
         const blob = if (packed) blk: {
             const store=try self.contentStore(true);
             const before=store.ingested_logical_bytes;
+        const before_pack=store.chunks.published_pack_bytes;
+        const before_manifest=store.published_manifest_bytes;
             const id=try store.putFileId(input_path,.{},null);
             self.stats.packed_ingested_logical_bytes +|= store.ingested_logical_bytes -| before;
+        self.stats.packed_new_pack_bytes +|= store.chunks.published_pack_bytes -| before_pack;
+        self.stats.packed_new_manifest_bytes +|= store.published_manifest_bytes -| before_manifest;
             break :blk id;
         } else blk: {
             const result = try objects.putFile(self.allocator, self.io, self.root, input_path);
             self.stats.loose_ingested_bytes +|= result.size;
+        if(result.published_new)self.stats.loose_new_payload_bytes +|= result.size;
             break :blk try ids.BlobId.fromHex(&result.digest);
         };
         return self.appendRevision(ns, name, blob, metadata);

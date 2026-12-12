@@ -105,6 +105,9 @@ pub const Store = struct {
     pub fn listVersionSnapshots(self:*const Store,ns:ids.NamespaceId,req:query.Request)!query.Page(query.Snapshot){try self.queryReady();return query.snapshots(&self.engine.versions,self.engine.allocator,ns,req);}
     pub fn listTags(self:*const Store,ns:ids.NamespaceId,req:query.Request)!query.Page(query.Tag){try self.queryReady();return query.tags(&self.engine.versions,self.engine.allocator,ns,req);}
     pub fn snapshotMembers(self:*const Store,id:ids.SnapshotId,req:query.Request)!query.Page(Item){try self.queryReady();return query.members(&self.engine.versions,self.engine.allocator,id,req);}
+    pub fn historyPage(self:*const Store,id:ids.ObjectId,req:query.HistoryRequest)!query.HistoryPage{try self.queryReady();return query.history(&self.engine.versions,self.engine.allocator,id,req);}
+    pub fn getObject(self:*const Store,id:ids.ObjectId)!query.Object{try self.queryReady();return query.getObject(&self.engine.versions,id);}
+    pub fn getVersionSnapshot(self:*const Store,id:ids.SnapshotId)!query.Snapshot{try self.queryReady();return query.getSnapshot(&self.engine.versions,id);}
     pub fn getRevision(self:*const Store,id:ids.RevisionId)!query.Revision{try self.queryReady();return query.revision(&self.engine.versions,self.engine.allocator,id);}
     pub fn getHead(self:*const Store,ns:ids.NamespaceId,name:[]const u8)!query.Revision{try self.queryReady();return query.head(&self.engine.versions,self.engine.allocator,ns,name);}
     pub fn getSnapshotMetadata(self:*const Store,id:ids.SnapshotId)![]u8{try self.queryReady();return query.snapshotMetadata(&self.engine.versions,self.engine.allocator,id);}
