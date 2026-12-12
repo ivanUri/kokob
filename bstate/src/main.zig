@@ -13,9 +13,37 @@ pub fn main(init: std.process.Init) !void {
     const checkpoint = args.len == 6 and std.mem.eql(u8, args[1], "checkpoint-staged");
     const list = args.len == 3 and std.mem.eql(u8, args[1], "list");
     const inspect = args.len == 4 and std.mem.eql(u8, args[1], "inspect");
-    if (!inspect and !capture and !verify and !export_revision and !history and !head and !diff and !checkpoint and !list) return error.InvalidArguments;
-    var rt = if (capture or checkpoint) try runtime.Runtime.open(init.gpa, init.io, args[2]) else try runtime.Runtime.openReadOnly(init.gpa, init.io, args[2]);
+    const refs = args.len == 3 and std.mem.eql(u8, args[1], "refs");
+    const ref_set = args.len == 6 and std.mem.eql(u8, args[1], "ref-set");
+    if (!refs and !ref_set and !inspect and !capture and !verify and !export_revision and !history and !head and !diff and !checkpoint and !list) return error.InvalidArguments;
+    var rt = if (capture or checkpoint or ref_set) try runtime.Runtime.open(init.gpa, init.io, args[2]) else try runtime.Runtime.openReadOnly(init.gpa, init.io, args[2]);
     defer rt.close();
+    if (ref_set) {
+        var expected: ?@import("kokob").ids.SnapshotId = null;
+        if (!std.mem.eql(u8, args[5], "--create")) {
+            if (args[5].len != 32) return error.InvalidIdentity;
+            var id: @import("kokob").ids.SnapshotId = undefined;
+            _ = try std.fmt.hexToBytes(&id.bytes, args[5]);
+            expected = id;
+        }
+        return @import("refs.zig").set(init.gpa, &rt, args[3], args[4], expected);
+    }
+    if (refs) {
+        var req: @import("kokob").query.Request = .{};
+        while (true) {
+            var page = try rt.store.listTags(rt.namespace, req);
+            defer page.deinit(init.gpa);
+            for (page.items) |item| {
+                const id = switch (item.target) { .snapshot => |id| id, else => continue };
+                const json = try std.json.Stringify.valueAlloc(init.gpa, .{ .name = item.name.slice(), .snapshot = std.fmt.bytesToHex(id.bytes, .lower) }, .{});
+                defer init.gpa.free(json);
+                try std.Io.File.stdout().writeStreamingAll(init.io, json);
+                try std.Io.File.stdout().writeStreamingAll(init.io, "\n");
+            }
+            req.cursor = page.next orelse break;
+        }
+        return;
+    }
     if (checkpoint) {
         // JSON input is explicit and bounded; staging is owned by the caller.
         const source = @import("state_capture.zig");
