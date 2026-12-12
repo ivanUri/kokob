@@ -74,3 +74,9 @@ No implementation or tests performed for this architecture document. Keep Core u
 - P0 before-image: managed.py cooperative replacement prototype checkpoints the workspace before replacing one existing file. Not wired into CLI; not an OS interceptor, not incremental, not safe against external concurrent writers. No directory durability guarantee.
 - P1 session/reference work and P2 integrations/UI remain pending. Existing session wrapper unchanged.
 - Capture unit tests authored; no execution/build/CI performed. No Core changes.
+
+## Rollback durability follow-up
+
+Added durable.py: atomic JSON replacement with file and parent directory fsync, durable directory creation, verified staged file replacement. Existing rollback now syncs intent before mutations, quarantine before unlink, parent directories after mutation, and verifies final expected file bytes before publishing completion. Recovery diagnostics compare backup manifest hashes and quarantine payload hashes. Added test_durable.py; not executed.
+
+Limitations: POSIX-oriented directory fsync; unsupported platforms fail rather than claim durability. No automatic resume, stale-lock recovery, adversarial path-race protection, permission fidelity, or multi-file atomicity. Backup comparison is manifest-level, not a full payload verification. Full fault matrix and native capture remain P0. P1/P2 unchanged. No Core changes.
