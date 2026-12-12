@@ -145,3 +145,27 @@ pub fn captureQuiescent(a: std.mem.Allocator, io: std.Io, rt: *runtime.Runtime, 
     }
     return @import("checkpoint.zig").publish(a, rt, name, .{ .entries = entries });
 }
+
+fn containsPath(parent: []const u8, child: []const u8) bool {
+    if (std.mem.eql(u8, parent, child)) return true;
+    if (std.mem.eql(u8, parent, "/")) return true;
+    return child.len > parent.len and std.mem.startsWith(u8, child, parent) and child[parent.len] == '/';
+}
+
+/// Lexical guard for trusted canonical absolute POSIX paths. The caller
+/// must resolve aliases and exclude symlink ancestors before invocation.
+pub fn validateLayout(store: []const u8, source: []const u8, stage: []const u8) !void {
+    const paths = [_][]const u8{ store, source, stage };
+    for (paths, 0..) |path, i| {
+        if (path.len < 2 or path[0] != '/') return error.InvalidRoot;
+        try runtime.validateKey(path[1..]);
+        for (paths[0..i]) |other| {
+            if (containsPath(path, other) or containsPath(other, path)) return error.OverlappingRoots;
+        }
+    }
+}
+
+test "layout rejects nested roots but accepts siblings" {
+    try validateLayout("/store", "/source", "/stage");
+    try std.testing.expectError(error.OverlappingRoots, validateLayout("/source/store", "/source", "/stage"));
+}
