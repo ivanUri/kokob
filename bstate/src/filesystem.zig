@@ -86,7 +86,28 @@ pub fn freeInventory(a: std.mem.Allocator, keys: [][]const u8) void {
     a.free(keys);
 }
 
-pub fn captureQuiescent(a: std.mem.Allocator, io: std.Io, rt: *runtime.Runtime, name: []const u8, root: []const u8) !@import("kokob").ids.SnapshotId {
+fn stageFile(io: std.Io, source: []const u8, destination: []const u8, budget: u64) !u64 {
+    const cwd = std.Io.Dir.cwd();
+    const input = try cwd.openFile(io, source, .{ .allow_directory = false, .follow_symlinks = false });
+    defer input.close(io);
+    const size = (try input.stat(io)).size;
+    if (size > budget) return error.CaptureTooLarge;
+    const output = try cwd.createFile(io, destination, .{ .exclusive = true });
+    defer output.close(io);
+    var buf: [65536]u8 = undefined;
+    var offset: u64 = 0;
+    while (offset < size) {
+        const count: usize = @intCast(@min(size - offset, buf.len));
+        if (try input.readPositionalAll(io, buf[0..count], offset) != count) return error.SourceChanged;
+        try output.writePositionalAll(io, buf[0..count], offset);
+        offset += count;
+    }
+    if ((try input.stat(io)).size != size) return error.SourceChanged;
+    try output.sync(io);
+    return size;
+}
+
+pub fn captureQuiescent(a: std.mem.Allocator, io: std.Io, rt: *runtime.Runtime, name: []const u8, root: []const u8, staging: []const u8) !@import("kokob").ids.SnapshotId {
     const keys = try inventory(a, io, root);
     defer freeInventory(a, keys);
     const entries = try a.alloc(@import("manifest.zig").Entry, keys.len);
@@ -95,11 +116,18 @@ pub fn captureQuiescent(a: std.mem.Allocator, io: std.Io, rt: *runtime.Runtime, 
     defer a.free(digests);
     const revisions = try a.alloc([32]u8, keys.len);
     defer a.free(revisions);
+    var budget = max_bytes;
     for (keys, 0..) |key, i| {
         const path = try std.fs.path.join(a, &.{ root, key });
         defer a.free(path);
         digests[i] = std.fmt.bytesToHex(try hashFile(io, path), .lower);
-        const id = try rt.capture(key, path);
+        const staged = try std.fmt.allocPrint(a, "{s}/{d}.stage", .{ staging, i });
+        defer a.free(staged);
+        defer std.Io.Dir.cwd().deleteFile(io, staged) catch {};
+        budget -= try stageFile(io, path, staged, budget);
+        const staged_hex = std.fmt.bytesToHex(try hashFile(io, staged), .lower);
+        if (!std.mem.eql(u8, &staged_hex, &digests[i])) return error.SourceChanged;
+        const id = try rt.capture(key, staged);
         revisions[i] = std.fmt.bytesToHex(id.bytes, .lower);
         try rt.verifyRevision(a, key, &revisions[i], &digests[i]);
         entries[i] = .{ .key = key, .revision = &revisions[i], .sha256 = &digests[i] };
