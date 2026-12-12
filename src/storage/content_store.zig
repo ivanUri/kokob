@@ -169,6 +169,87 @@ pub const Store = struct {
         return writer.finish();
     }
 
+    /// Multiple blobs share a sealed chunk batch. No manifest is published
+    /// until every referenced chunk is durable. Failed calls may leave orphans.
+    pub fn putFilesShared(self: *Store, paths: []const []const u8, config: chunker.Config, policy: ?compression.Policy) ![]ids.BlobId {
+        if (paths.len == 0 or paths.len > 4096) return error.InvalidBatchOperationCount;
+        try config.validate();
+        const a = self.allocator;
+        var batch = try self.chunks.beginBatch(policy);
+        defer batch.deinit();
+        const manifests = try a.alloc(manifest_mod.Manifest, paths.len);
+        defer a.free(manifests);
+        var prepared: usize = 0;
+        defer for (manifests[0..prepared]) |m| a.free(m.entries);
+        const result = try a.alloc(ids.BlobId, paths.len);
+        errdefer a.free(result);
+        var total_entries: usize = 0;
+        for (paths, 0..) |path, i| {
+            const m = try self.prepareShared(&batch, path, config, 262144 - total_entries);
+            manifests[i] = m;
+            prepared += 1;
+            total_entries += m.entries.len;
+            result[i] = .{ .sha256 = m.digest };
+        }
+        try batch.finish();
+        for (manifests) |m| {
+            try self.publishManifest(m);
+            self.ingested_logical_bytes +|= m.size;
+        }
+        try self.syncPublicationDirectories();
+        crash.hit("content_root_synced");
+        return result;
+    }
+
+    fn prepareShared(self: *Store, batch: *ChunkStore.Batch, path: []const u8, config: chunker.Config, remaining_entries: usize) !manifest_mod.Manifest {
+        const a = self.allocator;
+        const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .allow_directory = false });
+        defer file.close(self.io);
+        const size = (try file.stat(self.io)).size;
+        if (size > manifest_mod.max_blob_bytes) return error.ManifestLimit;
+        var cutter = try chunker.Chunker.init(config);
+        const chunk = try a.alloc(u8, config.max); defer a.free(chunk);
+        var entries: std.ArrayList(manifest_mod.Entry) = .empty;
+        defer entries.deinit(a);
+        var hash = std.crypto.hash.sha2.Sha256.init(.{});
+        var buffer: [64 * 1024]u8 = undefined;
+        var offset: u64 = 0;
+        var used: usize = 0;
+        while (offset < size) {
+            const n: usize = @intCast(@min(size-offset, buffer.len));
+            if (try file.readPositionalAll(self.io, buffer[0..n], offset) != n) return error.SourceChanged;
+            hash.update(buffer[0..n]);
+            for (buffer[0..n]) |byte| {
+                chunk[used] = byte;
+                used += 1;
+                if (cutter.push(byte) != null) {
+                    if (entries.items.len >= @min(remaining_entries, manifest_mod.max_entries)) return error.ManifestLimit;
+                    try entries.append(a, .{ .digest = try batch.put(chunk[0..used]), .length = @intCast(used) });
+                    used = 0;
+                }
+            }
+            offset += n;
+        }
+        if (used != 0) {
+            if (entries.items.len >= @min(remaining_entries, manifest_mod.max_entries)) return error.ManifestLimit;
+            try entries.append(a, .{ .digest = try batch.put(chunk[0..used]), .length = @intCast(used) });
+        }
+        var digest: [32]u8 = undefined;
+        hash.final(&digest);
+        var check = std.crypto.hash.sha2.Sha256.init(.{});
+        offset = 0;
+        while (offset < size) {
+            const n: usize = @intCast(@min(size-offset, buffer.len));
+            if (try file.readPositionalAll(self.io, buffer[0..n], offset) != n) return error.SourceChanged;
+            check.update(buffer[0..n]);
+            offset += n;
+        }
+        var actual: [32]u8 = undefined;
+        check.final(&actual);
+        if ((try file.stat(self.io)).size != size or !std.mem.eql(u8, &digest, &actual)) return error.SourceChanged;
+        return .{ .digest = digest, .size = size, .algorithm = config.algorithm, .config = config, .entries = try entries.toOwnedSlice(a) };
+    }
+
     pub fn putFileId(self: *Store, input_path: []const u8, config: chunker.Config, policy: ?compression.Policy) !ids.BlobId {
         return .{ .sha256 = try self.putFileWithCompression(input_path, config, policy) };
     }
