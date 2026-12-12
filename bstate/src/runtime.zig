@@ -102,3 +102,10 @@ test "relative path contract" {
         try std.testing.expectError(error.InvalidPath, validateKey(key));
     }
 }
+
+test {
+    _ = @import("rollback_transaction.zig");
+    _ = @import("rollback_reconcile.zig");
+    _ = @import("rollback_journal.zig");
+    _ = @import("rollback_executor.zig");
+}
