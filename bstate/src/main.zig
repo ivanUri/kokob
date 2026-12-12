@@ -15,9 +15,11 @@ pub fn main(init: std.process.Init) !void {
     const inspect = args.len == 4 and std.mem.eql(u8, args[1], "inspect");
     const refs = args.len == 3 and std.mem.eql(u8, args[1], "refs");
     const ref_set = args.len == 6 and std.mem.eql(u8, args[1], "ref-set");
-    if (!refs and !ref_set and !inspect and !capture and !verify and !export_revision and !history and !head and !diff and !checkpoint and !list) return error.InvalidArguments;
+    const restore = args.len == 5 and std.mem.eql(u8, args[1], "restore");
+    if (!restore and !refs and !ref_set and !inspect and !capture and !verify and !export_revision and !history and !head and !diff and !checkpoint and !list) return error.InvalidArguments;
     var rt = if (capture or checkpoint or ref_set) try runtime.Runtime.open(init.gpa, init.io, args[2]) else try runtime.Runtime.openReadOnly(init.gpa, init.io, args[2]);
     defer rt.close();
+    if (restore) return @import("filesystem.zig").restoreFresh(init.gpa, init.io, &rt, args[3], args[4]);
     if (ref_set) {
         var expected: ?@import("kokob").ids.SnapshotId = null;
         if (!std.mem.eql(u8, args[5], "--create")) {
