@@ -2,6 +2,7 @@ const std = @import("std");
 const pack = @import("pack.zig");
 const ids = @import("../core/ids.zig");
 const Index = @import("content_index.zig").Index;
+const read_cache = @import("read_cache.zig");
 const compression = @import("compression.zig");
 const crash = @import("crash_hook.zig");
 const durability = @import("durability.zig");
@@ -18,6 +19,7 @@ pub const Store = struct {
     active_batch: bool = false,
     read_only: bool = false,
     physical_bytes: u64 = 0,
+    cache: read_cache.Cache = .{},
 
     pub fn path(self: *const Store, id: ids.PackId) ![]u8 {
         return std.fmt.allocPrint(self.allocator, "{s}/packs/pack-{d:0>8}.bin", .{self.root, id.number});
@@ -69,7 +71,7 @@ pub const Store = struct {
         return self;
     }
 
-    pub fn deinit(self: *Store) void { self.index.deinit(); }
+    pub fn deinit(self: *Store) void { self.cache.clear(self.allocator); self.index.deinit(); }
 
     fn openPack(self: *Store, p: []const u8) !std.Io.File {
         const slash = std.mem.lastIndexOfScalar(u8, p, '/') orelse return error.InvalidPackInventory;
@@ -187,6 +189,19 @@ pub const Store = struct {
         return id;
     }
 
+    pub fn setCacheBudget(self: *Store, bytes: usize) void {
+        self.cache.setBudget(self.allocator, if (self.read_only) bytes else 0);
+    }
+
+    pub fn getCached(self: *Store, digest: [32]u8) ![]u8 {
+        if (!self.read_only or self.cache.budget == 0) return self.get(digest);
+        if (try self.cache.get(self.allocator, digest)) |bytes| return bytes;
+        const bytes = try self.get(digest);
+        self.cache.remember(self.allocator, digest, bytes);
+        return bytes;
+    }
+
+    /// Direct disk authentication; never read the cache for verify or writes.
     pub fn get(self: *Store, digest: [32]u8) ![]u8 {
         const locator = self.index.findChunk(.{ .sha256 = digest }) orelse return error.MissingChunk;
         const p = try self.path(locator.packId());

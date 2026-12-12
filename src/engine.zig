@@ -624,6 +624,33 @@ pub const Engine = struct {
         try self.exportBlob(digest, output_path);
     }
 
+    pub const RangeIntegrity = enum { full_blob, touched_chunks };
+    /// Returned bytes belong to the Engine allocator. Loose objects always
+    /// authenticate the entire blob. Packed range mode is explicitly weaker.
+    pub fn readBlobRange(self: *Engine, blob: ids.BlobId, start: u64, len: usize, integrity: RangeIntegrity) ![]u8 {
+        if (self.log.poisoned) return error.WriterPoisoned;
+        const hex = std.fmt.bytesToHex(blob.sha256, .lower);
+        return objects.readRangeVerified(self.allocator, self.io, self.root, &hex, start, len) catch |err| switch (err) {
+            error.FileNotFound => blk: {
+                const store = try self.contentStore(false);
+                break :blk if (integrity == .full_blob)
+                    try store.readRangeVerified(blob.sha256, start, len)
+                else try store.readRange(blob.sha256, start, len);
+            },
+            else => return err,
+        };
+    }
+
+    pub fn readKeyRange(self: *Engine, logical_key: []const u8, start: u64, len: usize, integrity: RangeIntegrity) ![]u8 {
+        const digest = self.catalog.find(logical_key) orelse return error.KeyNotFound;
+        return self.readBlobRange(try ids.BlobId.fromHex(&digest), start, len, integrity);
+    }
+
+    pub fn cacheStats(self: *const Engine) @import("storage/read_cache.zig").Stats {
+        if (self.content) |*store| return store.chunks.cache.stats;
+        return .{};
+    }
+
     pub fn exportBlob(self: *Engine, digest: [64]u8, output_path: []const u8) !void {
         if (self.log.poisoned) return error.WriterPoisoned;
         objects.exportFile(self.allocator, self.io, self.root, &digest, output_path) catch |err| switch (err) {
