@@ -30,6 +30,22 @@ pub const Runtime = struct {
         return self.store.putRevision(self.namespace, &object, staged, "", true);
     }
 
+    pub fn history(self: *Runtime, key: []const u8) ![]kokob.ids.RevisionId {
+        try validateKey(key);
+        const object = objectKey(key);
+        return self.store.revisionHistory(self.namespace, &object);
+    }
+
+    pub fn freeHistory(self: *Runtime, revisions: []kokob.ids.RevisionId) void {
+        self.store.freeHistory(revisions);
+    }
+
+    pub fn head(self: *Runtime, key: []const u8) !kokob.query.Revision {
+        try validateKey(key);
+        const object = objectKey(key);
+        return self.store.getHead(self.namespace, &object);
+    }
+
     pub fn exportVerified(self: *Runtime, a: std.mem.Allocator, key: []const u8, revision: []const u8, digest: []const u8, output: []const u8) !void {
         try self.verifyRevision(a, key, revision, digest);
         var id: kokob.ids.RevisionId = undefined;
