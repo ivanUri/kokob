@@ -1,0 +1,42 @@
+const std = @import("std");
+const runtime = @import("runtime.zig");
+const loader = @import("state_load.zig");
+
+pub const max_bytes: u64 = 1024 * 1024 * 1024;
+
+pub fn hashFile(io: std.Io, path: []const u8) ![32]u8 {
+    const file = try std.Io.Dir.cwd().openFile(io, path, .{ .allow_directory = false, .follow_symlinks = false });
+    defer file.close(io);
+    const size = (try file.stat(io)).size;
+    if (size > max_bytes) return error.CaptureTooLarge;
+    var hash = std.crypto.hash.sha2.Sha256.init(.{});
+    var buf: [65536]u8 = undefined;
+    var offset: u64 = 0;
+    while (offset < size) {
+        const count: usize = @intCast(@min(size - offset, buf.len));
+        const n = try file.readPositionalAll(io, buf[0..count], offset);
+        if (n != count) return error.SourceChanged;
+        hash.update(buf[0..n]);
+        offset += n;
+    }
+    if ((try file.stat(io)).size != size) return error.SourceChanged;
+    return hash.finalResult();
+}
+
+/// Trusted local destination only. Root must not exist. On error the
+/// incomplete directory is retained for inspection, never reported complete.
+pub fn restoreFresh(a: std.mem.Allocator, io: std.Io, rt: *runtime.Runtime, name: []const u8, destination: []const u8) !void {
+    const parsed = try loader.load(a, rt, name);
+    defer parsed.deinit();
+    const cwd = std.Io.Dir.cwd();
+    try cwd.createDir(io, destination, .default_dir);
+    for (parsed.value.entries) |entry| {
+        const output = try std.fs.path.join(a, &.{ destination, entry.key });
+        defer a.free(output);
+        if (std.fs.path.dirname(output)) |parent| try cwd.createDirPath(io, parent);
+        try rt.exportVerified(a, entry.key, entry.revision, entry.sha256, output);
+        const digest = try hashFile(io, output);
+        const hex = std.fmt.bytesToHex(digest, .lower);
+        if (!std.ascii.eqlIgnoreCase(&hex, entry.sha256)) return error.RestoreDigestMismatch;
+    }
+}
