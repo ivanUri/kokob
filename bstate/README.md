@@ -18,6 +18,9 @@ bstate verify-revision STORE KEY REVISION SHA256
 bstate export-revision STORE KEY REVISION SHA256 OUTPUT
 bstate history STORE KEY
 bstate head STORE KEY
+bstate refs STORE
+bstate ref-set STORE NAME SNAPSHOT --create
+bstate ref-set STORE NAME SNAPSHOT EXPECTED_ID
 bstate list STORE
 bstate inspect STORE SNAPSHOT
 bstate diff STORE BEFORE AFTER
@@ -33,7 +36,8 @@ must be caller-controlled; exclusive publication is not yet guaranteed.
 
 - Native automatic filesystem enumeration and consistent staging: pending.
 - Concrete confined restore sink and durable rollback/recovery: pending.
-- Native references, sessions, benchmark and test parity: pending.
+- Native snapshot references use SDK tags with expected-target guards. Legacy sidecar history is not migrated; native reference history is pending.
+- Native sessions, benchmark and test parity: pending.
 - Experimental Linux mount: not production-ready; direct backing mutations
   unsupported; namespace mutations and crash reconciliation incomplete.
 - Legacy Python CLI and helpers remain transitional until replacement or
