@@ -87,3 +87,9 @@ Limitations: POSIX-oriented directory fsync; unsupported platforms fail rather t
 - Added synthetic partial rollback and conflict test (not executed).
 - Session wrapper now holds application lock across command execution and persists phase/exit status via durable JSON. Sessions command lists records. Hard process kill leaves last phase and potentially stale lock; manual lock inspection still required. No automatic rollback on command failure.
 - POSIX-oriented, trusted quiescent workspace only; no adversarial path race or power-loss proof. Resume covers manifest paths only. Native capture, incremental before-image, filesystem fidelity, references, P2 adapters/UI and fault testing remain pending. No Core changes.
+
+## Native ingestion and named references
+
+Native helper now uses public putRevisionBatch rather than per-file transactions. Python still orchestrates capture and publication; native end-to-end capture remains open.
+
+refs.py provides application-local named checkpoint heads, expected-head compare-and-set under application lock, bounded history and durable JSON publication. CLI: refs; ref-set NAME CHECKPOINT --create; ref-set NAME CHECKPOINT --expected OLD. This is a local reference registry, not branch checkout/merge or immutable tags. Sidecar must be preserved with store; no automatic pruning. Added test_refs.py, not executed. No Core changes.
