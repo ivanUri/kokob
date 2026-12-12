@@ -1,6 +1,6 @@
 # BState
 
-Experimental workspace checkpoint application using KokoB. No new core format or database. Python 3.11+ CLI adapter, not a runtime binding.
+Experimental general-purpose state versioning system built on KokoB. The filesystem workspace adapter is the first implementation, not the product boundary. No dependency on Git, Codex or any agent. No new core format or database. Python 3.11+ CLI adapter, not a runtime binding.
 
 Build KokoB from repository root with the pinned Zig toolchain, then use a dedicated store outside the workspace:
 
@@ -59,3 +59,23 @@ All changes unverified: no build, tests, CI inspection or benchmark execution. D
 - `python3 bstate/benchmark.py --bin ./zig-out/bin/kokob --files 100 --rounds 3` measures incremental capture, revision reuse, store file bytes and restore time on a disposable synthetic workspace. Optional --native enables comparison. File bytes are not allocated disk blocks or write amplification. No results yet.
 
 All new code remains unverified.
+
+
+## Product direction (supersedes agent-specific roadmap)
+
+BState manages named states of arbitrary application data. KokoB owns durable content and revision storage; BState owns state identity, lifecycle, references, comparison and restore orchestration. Adapters own source enumeration, capture consistency, metadata and restore semantics. Filesystem is the first adapter. Agent command wrapping is optional integration, not a core dependency.
+
+### Proposed contracts (not implemented)
+- State source: enumerate stable logical keys, read bounded payloads and opaque metadata, declare consistency capabilities.
+- State manifest: versioned canonical mapping of logical keys to retained KokoB revisions; explicit membership and schema version.
+- State sink: validate restore plan, stage payloads, verify integrity, publish with declared atomicity and recovery capabilities.
+- References: named checkpoints, tags, branch heads and reference history; no mutable reference updates without explicit expected-head semantics.
+- Comparison: generic added/deleted/modified entries; optional adapter-specific semantic diff and merge. Unknown merge conflicts fail closed.
+- Sessions: generic before/after operation boundaries; command runner, application SDK and event integrations optional.
+
+### Revised priorities
+P0: generic adapter contracts, manifest validation, capture/restore recovery, native SDK publication, fault tests.
+P1: filesystem fidelity, reference history, branch/tag semantics, generic diff and conflict handling, portable export/import.
+P2: application/data adapters, optional command/agent integrations, workload benchmarks. Merge only with explicit adapter semantics and verified reference consistency.
+
+Do not assume filesystem-wide atomic capture or restore, arbitrary binary merge, or database consistency without source-specific guarantees. Existing workspace implementation remains experimental and unverified.
