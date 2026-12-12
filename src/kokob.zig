@@ -179,3 +179,36 @@ test "SDK checked close preserves outstanding writer" {
     try store.tryClose();
     opened = false;
 }
+
+test "independent application semantics share content without sharing identity" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}/store", .{tmp.sub_path}); defer a.free(root);
+    const input = try a.print(".zig-cache/tmp/{s}/input", .{tmp.sub_path}); defer a.free(input);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = input, .data = "common payload" });
+    const domains = [_][]const u8{"cad", "dataset", "backup"};
+    const metadata = [_][]const u8{"approved", "epoch=120", "\x00\xff"};
+    var revisions: [3]ids.RevisionId = undefined;
+    {
+        var store = try Store.open(a, std.testing.io, root, .{});
+        defer store.close();
+        for (domains, metadata, 0..) |domain, meta, i| {
+            const ns = try store.namespace(domain);
+            revisions[i] = try store.putRevision(ns, "item", input, meta, true);
+            _ = try store.snapshot(ns, "baseline", null, meta);
+        }
+    }
+    var store = try Store.openReadOnly(a, std.testing.io, root, .{});
+    defer store.close();
+    var first = try store.getRevision(revisions[0]); defer first.deinit(a);
+    for (domains, metadata, revisions) |domain, meta, rid| {
+        var rev = try store.getRevision(rid); defer rev.deinit(a);
+        try std.testing.expectEqualSlices(u8, meta, rev.metadata);
+        try std.testing.expectEqual(first.blob, rev.blob);
+        try std.testing.expectEqual(Store.objectId(Store.namespaceId(domain), "item"), rev.object);
+        const snap_meta = try store.getSnapshotMetadata(Store.snapshotId(Store.namespaceId(domain), "baseline"));
+        defer store.freeBytes(snap_meta);
+        try std.testing.expectEqualSlices(u8, meta, snap_meta);
+    }
+    try std.testing.expect(!std.meta.eql(revisions[0], revisions[1]));
+}
