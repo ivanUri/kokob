@@ -6,6 +6,8 @@ import subprocess
 import sys
 import time
 import uuid
+from durable import mkdir_durable, publish_json
+from bstate import Store, locked, checkpoint, diff
 
 def main():
     p = argparse.ArgumentParser()
@@ -16,21 +18,40 @@ def main():
     a = p.parse_args()
     command = a.command[1:] if a.command[:1] == ["--"] else a.command
     if not command:
-        p.error("agent command required")
-    prefix = [sys.executable, str(Path(__file__).with_name("bstate.py")),
-              "--bin", a.bin, "--store", a.store]
+        p.error("command required")
+    store = Store(a.bin, Path(a.store))
+    root = a.workspace.resolve()
+    if root == store.root or root in store.root.parents or store.root in root.parents:
+        raise ValueError("workspace and store must be disjoint")
     session = uuid.uuid4().hex
     before, after = session + "-before", session + "-after"
-    def capture(name, *extra):
-        start = time.perf_counter()
-        subprocess.run(prefix + ["checkpoint", str(a.workspace), name, *extra], check=True)
-        return time.perf_counter() - start
-    first = capture(before)
-    status = subprocess.run(command, cwd=a.workspace).returncode
-    second = capture(after, "--base", before)
-    print(json.dumps({"before": before, "after": after, "agent_exit": status,
-                      "capture_before_seconds": first, "capture_after_seconds": second}))
-    subprocess.run(prefix + ["diff", before, after], check=True)
+    directory = store.root.with_name(store.root.name + ".sessions")
+    with locked(store, root):
+        mkdir_durable(directory)
+        journal = directory / (session + ".json")
+        record = {"id": session, "before": before, "after": after,
+                  "workspace": str(root), "status": "capturing-before"}
+        publish_json(journal, record)
+        try:
+            start = time.perf_counter()
+            checkpoint(store, root, before, None)
+            record["capture_before_seconds"] = time.perf_counter() - start
+            record["status"] = "running"
+            publish_json(journal, record)
+            status = subprocess.run(command, cwd=root).returncode
+            record.update(status="capturing-after", exit_code=status)
+            publish_json(journal, record)
+            start = time.perf_counter()
+            checkpoint(store, root, after, before)
+            record["capture_after_seconds"] = time.perf_counter() - start
+            record["status"] = "completed" if status == 0 else "command-failed"
+            publish_json(journal, record)
+        except BaseException:
+            record["interrupted_phase"] = record["status"]
+            record["status"] = "interrupted"
+            publish_json(journal, record)
+            raise
+        print(json.dumps({**record, "diff": diff(store.manifest(before), store.manifest(after))}))
     return status
 
 if __name__ == "__main__":
