@@ -1,0 +1,40 @@
+# BState
+
+Experimental workspace checkpoint application using KokoB. No new core format or database. Python 3.11+ CLI adapter, not a runtime binding.
+
+Build KokoB from repository root with the pinned Zig toolchain, then use a dedicated store outside the workspace:
+
+```sh
+zig build
+python3 bstate/bstate.py --bin ./zig-out/bin/kokob --store /tmp/bstate-demo checkpoint /path/to/workspace before
+# Edit workspace while no capture is running.
+python3 bstate/bstate.py --bin ./zig-out/bin/kokob --store /tmp/bstate-demo checkpoint /path/to/workspace after --base before
+python3 bstate/bstate.py --bin ./zig-out/bin/kokob --store /tmp/bstate-demo diff before after
+python3 bstate/bstate.py --bin ./zig-out/bin/kokob --store /tmp/bstate-demo list
+python3 bstate/bstate.py --bin ./zig-out/bin/kokob --store /tmp/bstate-demo restore before /tmp/restored-before
+```
+
+Each checkpoint uses explicit snapshot membership including its manifest revision and every file revision. Unchanged files reuse revision IDs when --base is supplied. Deleted files are absent from the new manifest; old snapshots retain their revisions. Failed captures can leave committed revisions but do not publish a completed checkpoint unless snapshot creation succeeds. No automatic GC or in-place rollback.
+
+## Limits and safety
+
+- Dedicated store per workspace; only one BState process at a time. Capture only a trusted, quiescent workspace. No filesystem-wide atomic snapshot or adversarial symlink race protection.
+- Regular file bytes only; excludes common caches, .git and .env patterns; not a complete secret filter or gitignore implementation. Empty directories, permissions, symlinks and timestamps are not preserved.
+- Restore requires a fresh output directory and verifies SHA-256. Failed restore may leave partial output. Do not use as the sole backup.
+- Per-file subprocess and WAL replay overhead; snapshot-set command-line size and engine limits bound workspace size. No scalability claims.
+- Source implementation and integration tests authored, not executed. Integrated engine verification remains pending.
+
+## Verification
+
+```sh
+cd bstate
+KOKOB_BIN=/absolute/path/to/zig-out/bin/kokob python3 -m unittest -v
+```
+
+## Next
+
+1. Verify real CLI roundtrip, empty tree, interrupted capture and corruption handling.
+2. Add capture limits, explicit include/exclude rules, workspace identity and application lock.
+3. Move capture to a single Zig SDK process, avoiding per-file CLI startup and argument limits.
+4. Measure real workspace latency, storage reuse, memory and recovery.
+5. Add guarded in-place rollback only after restore and conflict safety are verified; then agent hooks.
