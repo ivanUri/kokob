@@ -30,7 +30,7 @@ pub fn decode(a: A, base: []const u8, d: Delta) ![]u8 {
     if (base.len > max_bytes or d.middle.len > max_bytes) return error.DeltaLimit;
     if (!std.mem.eql(u8,&digest(base),&d.base)) return error.InvalidBase;
     if (d.prefix > base.len or d.suffix > base.len-d.prefix) return error.InvalidDelta;
-    if (d.middle.len > max_bytes-d.prefix-d.suffix) return error.DeltaLimit;
+    if (d.prefix + d.suffix > max_bytes or d.middle.len > max_bytes-d.prefix-d.suffix) return error.DeltaLimit;
     const out = try std.mem.concat(a,u8,&.{base[0..d.prefix],d.middle,base[base.len-d.suffix..]});
     errdefer a.free(out);
     if (!std.mem.eql(u8,&digest(out),&d.target)) return error.InvalidTarget;
@@ -51,4 +51,30 @@ test "delta authenticates base and target and bounds ranges" {
     try std.testing.expectError(error.InvalidDelta,decode(a,"abcXYZdef",bad));
     bad = d; bad.target = @splat(0);
     try std.testing.expectError(error.InvalidTarget,decode(a,"abcXYZdef",bad));
+}
+
+pub const Candidate = struct { bytes: []const u8, is_full: bool };
+/// Bounded search; only independent full bases are admissible.
+pub fn choose(a: A, candidates: []const Candidate, target: []const u8, full_cost: usize, savings: usize) !?Delta {
+    if (candidates.len > 8) return error.CandidateLimit;
+    var best: ?Delta = null;
+    errdefer if (best) |d| d.deinit(a);
+    for (candidates) |c| {
+        if (!c.is_full) continue;
+        const d = try encode(a,c.bytes,target);
+        if (worthwhile(d,full_cost,savings) and (best == null or d.encodedCost() < best.?.encodedCost())) {
+            if (best) |old| old.deinit(a);
+            best = d;
+        } else d.deinit(a);
+    }
+    return best;
+}
+test "candidate selection rejects dependent bases" {
+    const a = std.testing.allocator;
+    const base = "a" ** 256;
+    const target = ("a" ** 255) ++ "b";
+    try std.testing.expect((try choose(a,&.{.{.bytes=base,.is_full=false}},target,256,16)) == null);
+    const d = (try choose(a,&.{.{.bytes=base,.is_full=true}},target,256,16)).?;
+    defer d.deinit(a);
+    try std.testing.expect(d.encodedCost() < 256);
 }
