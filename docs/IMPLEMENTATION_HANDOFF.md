@@ -4,7 +4,7 @@ Date: 2026-12-12
 Baseline merge: 923b6de7dfaa537f09a76969762fcb3707662515
 Repository: https://github.com/ivanUri/kokob
 Toolchain: Zig 0.17.1 (verify build.zig.zon and CI before work).
-Status: P0 PASS and merged; P1/P2/P3 code pushed; exit gates OPEN (UNVERIFIED).
+Status: P0 PASS and merged; P1/P2/P3 code pushed, P4 core pushed; all P1–P4 exit gates OPEN (UNVERIFIED).
 
 ## 1. Resume instructions for Codex or any engineering agent
 Act as Principal Systems Engineer. Implement production code, behavior tests, documentation, commit and push. Do not stop at interfaces or plans. Read this file, IMPLEMENTATION_STATUS.md, ARCHITECTURE.md, ADRS.md, ROADMAP.md, README, build files and all relevant source/tests. Discover research files if present; do not assume they exist. Verify actual implementation against this handoff; source and reproducible tests take precedence over historical claims.
@@ -393,3 +393,63 @@ bash scripts/test-p2-crash.sh
 bash scripts/test-p3-crash.sh
 ```
 Run platform lock tests, P1 benchmarks, malformed-bundle/format compatibility tests, and maintenance large-store resource/space amplification benchmarks. P3 tests added for stale plan rejection, pins, tombstone history retention, orphan manifest removal before chunk compaction, canonical record retention, repeat compaction, corrupt source rejection, loose migration/retire, temp cleanup, derived checkpoint repair. Crash matrix covers before/after unlink, pack replace/sync, migration, external repair and checkpoint/image publication. No CI or tests inspected/run. Do not certify P3 exit gate without evidence. P4 can proceed as unverified code-first work if requested; cross-pack consolidation, old-reader barrier, retention pruning policy, and forensic repair remain separate follow-ups.
+
+
+## P4 Performance & Developer Experience — implementation batch 2026-12-12
+
+**Status: CORE IMPLEMENTED / UNVERIFIED; P4 is partial and exit gate OPEN. P1/P2/P3 exit gates also OPEN.** No build, tests, CI inspection, or benchmark execution at the user's code-first request. No measured speedup or memory reduction is claimed.
+
+Branch: `feature/p4-performance-sdk`, stacked on P3 head `49123cfafee7dd3e3cb425d94444e3735c9b3c89` (PR #7), P2 PR #6, P1 PR #5. Only P0 is verified and merged.
+
+| Work item | Implemented | Remaining work |
+|---|---|---|
+| P4.1 Batch commit | Atomic multi-file batch, preflight names/budget, one WAL commit, per-transaction digest validation reuse; selective catalog/registry staging | Group commit across independent transactions, benchmark |
+| P4.2 Checkpoint scheduling | Transaction/operation thresholds, explicit checkpoint, deferred mode, retry after derived image error | P2 checkpoint image, time/byte-based scheduling, replay optimization with checkpoints |
+| P4.3 Read concurrency | Existing shared-lock independent readers; optional nonblocking lock acquisition; SDK independent sessions; parallel reader benchmark | No reader/writer overlap, no shared-handle concurrency, cross-platform evidence |
+| P4.4 Bounded cache | Opt-in per-reader authenticated chunk LRU, max 64 MiB payload / 256 entries, owned copies; counters, verify bypass | Profile memory incl. overhead and cache hit rate; manifest/index cache deferred |
+| P4.5 Memory/syscall optimization | Immutable event-prefix borrowing with copied version maps; allocation-free ownership adoption after WAL commit; pre-reserve catalog clone; optional WAL handle reuse within transaction | Persistent maps, frame coalescing, I/O and allocation profiling |
+| P4.6 Performance benchmarks | Seeded comparative CLI benchmark, batch/checkpoint/handle/cache modes, parallel readers, throughput, latency, Linux RSS, exact range SHA-256 and verify checks | Run measured benchmarks; index alternatives, single-file vs segmented layout comparison, amplification instrumentation |
+| P4.7 Zig API | Versioned SDK facade candidate with typed IDs, store sessions, legacy/versioning, maintenance, checkpoint and range APIs; Zig package module/example | API/error/ownership stability review and compile evidence |
+| P4.8 Integration | JSON perf CLI, Zig example, optional static C identity helper ABI/header/example | Full C store handle/I/O ABI, Rust/Node bindings deferred; compile/link tests |
+
+### Code commits
+- `5eb1c01`: checkpoint options, selective staging and multi-file batch.
+- `ad96aaf`: bounded authenticated chunk LRU.
+- `7032148`: read cache integration and full-blob/touched-chunk range APIs.
+- `f8091f3`: nonblocking lock option, WAL handle reuse, catalog capacity reservation.
+- `8c15736`: public Zig SDK facade and session tests.
+- `b24651f`: session performance CLI.
+- `91183b0`: package, examples, optional C identity ABI, CLI wiring, close WAL handle on sync.
+- `e65fc72`: borrowed immutable journal staging and ownership adoption.
+- `d9ce4317e9889acb5505621b9ba04b29aadc8e28`: maintenance SDK, regression tests, comparative benchmark and Linux crash matrix.
+
+### Safety and performance contract
+- Default checkpoint every transaction, cache off, WAL handle reuse off, blocking locks. Options are per handle, not persisted. Zero transaction/operation thresholds means explicit checkpoint only (except retry of a previously failed checkpoint image). Every successful WAL commit still fsyncs; no asynchronous acknowledgment or relaxed durability. Checkpoint failures do not roll back committed data. No implicit checkpoint on close.
+- Batch file API is atomic for references within one transaction; source blobs are published first and may become orphans on failure. CLI ingest with several batches may commit a prefix if a later batch fails. Reject duplicate keys within a batch. Validation reuse is per transaction, never a cross-transaction durability shortcut. Catalog and registry are staged only if their operation types change; version stage copies projection maps but shares immutable existing event allocations, transfers ownership only after WAL commit. On failure only newly allocated events are freed. No allocation is required for adoption.
+- Read-only handles coexist under shared store lock, writer exclusive. Nonblocking acquisition can return lock error; handles are single caller/thread, not thread safe. Reuse WAL handle only while exclusive Engine lock exists, closes on sync/rotation/release; preserves original write/fsync ordering and crash hooks.
+- Cache is opt-in and per read-only Engine handle. Budget measures cached payload bytes (not allocator/map/returned-copy overhead). No cached mutable references escape. All verification and writes bypass cache, and full-range strict reads bypass cache. Cached get/export still verify full logical content digest from returned bytes, but not necessarily current physical disk; supported store-lock contract prohibits external edits. Strict full range reads whole content from disk and returns only requested interval. Packed touched-chunks reads authenticate only touched chunks + manifest framing; no full-blob SHA-256 proof. Loose reads always authenticate entire blob.
+- No on-disk format change introduced by P4. P2 full version replay remains required; when no checkpoint is restored, combined replay avoids redundant full traversal. Version staging still O(history map size); no persistent index or compacted WAL. No claims of performance improvement without measurements.
+- SDK is candidate `0.1.0` API, module `kokob` with `Store` facade and typed IDs. Caller owns allocator and std.Io, closes handle exactly once, frees returned buffers via matching methods before close; no concurrent method calls on one handle. Maintenance plans own memory and require deinit. C ABI v1 is **identity/hash only**, caller-owned fixed buffers and status codes; no store lifecycle or I/O runtime exposed, not a full C SDK. Build with `-Dc-abi=true`. No language binding release yet.
+
+### Verification — deferred
+```sh
+zig build
+zig build test
+zig build -Dzstd=true
+zig build test -Dzstd=true
+zig build -Dc-abi=true
+zig cc -Izig-out/include examples/identity.c zig-out/lib/libkokob_identity.a -o /tmp/kokob-identity
+/tmp/kokob-identity
+zig build example -- /tmp/kokob-example input.bin output.bin
+zig build -Dcrash-hooks=true
+bash scripts/test-crash-boundaries.sh
+bash scripts/test-p1-crash.sh
+bash scripts/test-p2-crash.sh
+bash scripts/test-p3-crash.sh
+bash scripts/test-p4-crash.sh
+zig build -Doptimize=ReleaseFast
+python3 scripts/benchmark-p4.py --objects 128 --object-kib 64 --rounds 3 --readers 4 --build-mode ReleaseFast --filesystem <filesystem>
+```
+C link command shown for POSIX; platform paths/link flags may differ. Optional Zstd requires compatible system libzstd. Run P0 platform lock tests, prior P1 benchmark and P2/P3 outstanding gates too. P4 crash script tests atomic two-key batch with manual checkpoint and handle reuse at five WAL publication boundaries. Benchmark timings include process startup and report per-session latencies (not per-operation tail latency); uncontrolled OS cache; no measured results yet. Add separate per-operation latency, amplification, index/layout comparisons before declaring P4 complete. Cross-platform CI/build and C linkage are unverified. P4 remains OPEN, no merges requested.
+
+Next: finish remaining P4 items and/or concentrated verification on user's request. Do not certify P1–P4 without evidence.

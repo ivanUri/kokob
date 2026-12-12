@@ -119,19 +119,25 @@ The roadmap is use-case neutral. It prioritizes correctness and a stable general
 - [ ] Cross-pack consolidation / empty pack-file retirement (requires layout generation or equivalent safety design).
 - [ ] History pruning / retention policy beyond preserve-all and explicit pins; forensic repair of damaged authoritative storage; old-reader compatibility barrier.
 
-### P4 performance and scale (next)
-- [ ] Cache and index optimization.
-- [ ] Read concurrency.
-- [ ] Benchmark suite and regression tracking.
-- [ ] Benchmark single-file container versus segmented packs.
-- [ ] Benchmark sorted index, hash index and LSM alternatives before choosing.
+### P4 performance and scale (core implemented, UNVERIFIED)
+- [x] Atomic multi-file ingestion, selective staging, per-transaction verification reuse.
+- [x] Configurable transaction/operation checkpoint scheduling and explicit checkpoint.
+- [x] Independent shared-lock readers, optional nonblocking lock.
+- [x] Bounded opt-in per-reader chunk cache and strict/partial range API.
+- [x] Version event-prefix sharing and optional WAL handle reuse.
+- [x] Comparative benchmark and Linux process-kill script.
+- [ ] Run build, tests, crash matrix, benchmark and profile resource/latency/amplification.
+- [ ] P2 checkpointing, persistent map/structural-sharing evaluation.
+- [ ] Benchmark single-file vs segmented packs and sorted/hash/LSM indexes.
+- [ ] Cross-transaction group commit only after measuring existing atomic batches.
 
-## Phase 5 — Stable developer experience
-- [ ] Stable Zig API.
-- [ ] CLI and machine-readable output.
-- [ ] C ABI.
-- [ ] Documentation and examples.
-- [ ] Import/export and format migration support.
+## Phase 5 — Stable developer experience (P4)
+- [x] Zig SDK candidate facade, package and example.
+- [x] Session CLI with JSON statistics and maintenance/version APIs.
+- [x] Optional C ABI identity utilities, header and C example.
+- [ ] Full store lifecycle C ABI, error and ownership contract review.
+- [ ] Verify API compilation, C linking and runtime compatibility before stable release.
+- [ ] Complete import/export and migration verification.
 
 ## Phase 6 — Optional integrations
 - [ ] Filesystem tree adapter.

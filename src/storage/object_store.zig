@@ -178,6 +178,40 @@ pub fn get(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u
     return bytes;
 }
 
+/// Copy only a requested range while authenticating the entire loose object
+/// from the same handle. No full-object allocation.
+pub fn readRangeVerified(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u8, start: u64, len: usize) ![]u8 {
+    const path = try objectPath(allocator, root, digest); defer allocator.free(path);
+    const file = try std.Io.Dir.cwd().openFile(io, path, .{ .allow_directory = false, .follow_symlinks = false });
+    defer file.close(io);
+    const size = (try file.stat(io)).size;
+    if (size > max_object_bytes) return error.ObjectTooLarge;
+    if (start > size or len > size-start) return error.InvalidRange;
+    const out = try allocator.alloc(u8, len); errdefer allocator.free(out);
+    const end = start + len;
+    var offset: u64 = 0;
+    var h = std.crypto.hash.sha2.Sha256.init(.{});
+    var buffer: [stream_buffer_bytes]u8 = undefined;
+    while (offset < size) {
+        const n: usize = @intCast(@min(size-offset, buffer.len));
+        if (try file.readPositionalAll(io, buffer[0..n], offset) != n) return error.IntegrityCheckFailed;
+        h.update(buffer[0..n]);
+        const next = offset+n;
+        if (len != 0 and offset < end and next > start) {
+            const from = @max(start, offset);
+            const to = @min(end, next);
+            const count: usize = @intCast(to-from);
+            @memcpy(out[@as(usize, @intCast(from-start))..][0..count], buffer[@as(usize, @intCast(from-offset))..][0..count]);
+        }
+        offset = next;
+    }
+    if ((try file.stat(io)).size != size) return error.IntegrityCheckFailed;
+    var raw: [32]u8 = undefined; h.final(&raw);
+    const actual = std.fmt.bytesToHex(raw, .lower);
+    if (!std.mem.eql(u8, &actual, digest)) return error.IntegrityCheckFailed;
+    return out;
+}
+
 pub fn verifyFile(io: std.Io, file: std.Io.File, digest: []const u8) !void {
     const size = (try file.stat(io)).size;
     if (size > max_object_bytes) return error.ObjectTooLarge;

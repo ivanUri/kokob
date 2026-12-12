@@ -137,3 +137,9 @@ Large ingest/read operations must support streaming.
 - The retained set is current legacy catalog, named legacy snapshots, all immutable non-tombstone P2 revision blobs and current pins. Tags and snapshots point into retained revision history. Superseded legacy WAL-only references are not roots.
 - Physical representations and pack offsets are not stable logical identifiers. A verified GC can remove unrooted loose objects/manifests. Atomic per-pack compaction may change offsets without changing BlobId or ChunkId; pack ordinals remain contiguous.
 - No implicit time/count retention or history pruning. No automatic GC. External callers must not hold uncommitted standalone writer state outside Engine locking.
+
+
+## 12. P4 runtime ownership
+- Logical identity, retention and on-disk formats unchanged. Per-handle options and runtime counters are not persisted.
+- Version projection staging borrows the immutable old event prefix, owns appended events, copies maps, and adopts ownership only after durable commit. No pruning or persistent map introduced.
+- Cached chunks are authenticated logical bytes private to one read-only session, not authority for integrity verification. Range mode explicitly selects full blob or touched-chunk authentication.

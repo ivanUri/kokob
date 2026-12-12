@@ -215,11 +215,11 @@ pub const Store = struct {
 
     const Destination = union(enum) { memory: []u8, file: std.Io.File, discard };
 
-    fn reconstruct(self: *Store, manifest: manifest_mod.Manifest, destination: Destination) !void {
+    fn reconstruct(self: *Store, manifest: manifest_mod.Manifest, destination: Destination, cached: bool) !void {
         var offset: u64 = 0;
         var hasher = std.crypto.hash.sha2.Sha256.init(.{});
         for (manifest.entries) |entry| {
-            const bytes = try self.chunks.get(entry.digest);
+            const bytes = if (cached) try self.chunks.getCached(entry.digest) else try self.chunks.get(entry.digest);
             defer self.allocator.free(bytes);
             if (bytes.len != entry.length or offset > manifest.size or bytes.len > manifest.size - offset) return error.InvalidManifest;
             hasher.update(bytes);
@@ -241,18 +241,18 @@ pub const Store = struct {
         defer self.allocator.free(manifest.entries);
         const output = try self.allocator.alloc(u8, @intCast(manifest.size));
         errdefer self.allocator.free(output);
-        try self.reconstruct(manifest, .{ .memory = output });
+        try self.reconstruct(manifest, .{ .memory = output }, true);
         return output;
     }
 
     pub fn verifyManifest(self: *Store, manifest: manifest_mod.Manifest) !void {
-        try self.reconstruct(manifest, .discard);
+        try self.reconstruct(manifest, .discard, false);
     }
 
     pub fn verify(self: *Store, digest: [32]u8) !void {
         const manifest = try self.readManifest(digest);
         defer self.allocator.free(manifest.entries);
-        try self.reconstruct(manifest, .discard);
+        try self.reconstruct(manifest, .discard, false);
     }
 
     /// Partial reads verify every touched chunk and the manifest framing, not
@@ -283,13 +283,43 @@ pub const Store = struct {
         return out;
     }
 
+    /// Strict range: authenticate the exact complete logical bytes in one
+    /// pass, copy only the requested interval, bypass cache for verification.
+    pub fn readRangeVerified(self: *Store, digest: [32]u8, start: u64, len: usize) ![]u8 {
+        const manifest = try self.readManifest(digest);
+        defer self.allocator.free(manifest.entries);
+        if (start > manifest.size or len > manifest.size - start) return error.InvalidRange;
+        const out = try self.allocator.alloc(u8, len);
+        errdefer self.allocator.free(out);
+        const end = start + len;
+        var offset: u64 = 0;
+        var h = std.crypto.hash.sha2.Sha256.init(.{});
+        for (manifest.entries) |entry| {
+            const bytes = try self.chunks.get(entry.digest);
+            defer self.allocator.free(bytes);
+            if (bytes.len != entry.length or offset > manifest.size or bytes.len > manifest.size-offset) return error.InvalidManifest;
+            const next = offset + bytes.len;
+            h.update(bytes);
+            if (len != 0 and offset < end and next > start) {
+                const from = @max(start, offset);
+                const to = @min(end, next);
+                const n: usize = @intCast(to-from);
+                @memcpy(out[@as(usize, @intCast(from-start))..][0..n], bytes[@as(usize, @intCast(from-offset))..][0..n]);
+            }
+            offset = next;
+        }
+        var actual: [32]u8 = undefined; h.final(&actual);
+        if (offset != manifest.size or !std.mem.eql(u8, &actual, &digest)) return error.ContentIntegrityFailed;
+        return out;
+    }
+
     /// Output is published only after complete reconstruction and digest verification.
     pub fn exportFile(self: *Store, digest: [32]u8, output_path: []const u8) !void {
         const manifest = try self.readManifest(digest);
         defer self.allocator.free(manifest.entries);
         var atomic = try std.Io.Dir.cwd().createFileAtomic(self.io, output_path, .{ .replace = true });
         defer atomic.deinit(self.io);
-        try self.reconstruct(manifest, .{ .file = atomic.file });
+        try self.reconstruct(manifest, .{ .file = atomic.file }, true);
         try atomic.file.sync(self.io);
         try atomic.replace(self.io);
         durability.syncParentDirectory(self.allocator, output_path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };

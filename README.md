@@ -494,3 +494,19 @@ kokob maintenance .kokob migrate-blob <sha256> --apply --retire-loose
 ```
 
 GC preserves all P2 historical revisions, current legacy state/snapshots and pins. Compaction marks every surviving manifest, rewrites individual packs atomically and preserves ordinals, including empty packs. It does not consolidate pack files across ordinals. Repair does not salvage corrupted authoritative WAL/packs/manifests. Destructive commands require supported directory sync; Windows can plan but not apply. A failed or interrupted operation can require re-open and a fresh plan. No automatic GC, no retention pruning. See `scripts/test-p3-crash.sh` and implementation handoff. No P3 tests, benchmarks, or CI checks were run in this batch.
+
+
+## Performance and Zig SDK (P4 core, unverified)
+```sh
+# Each group of 16 keys is a single durable transaction.
+# Arguments: checkpoint interval, batch size, layout, WAL handle reuse.
+kokob perf .kokob ingest 16 16 packed 1 key1 input.bin key2 other.bin
+# cache MiB, key, offset, length, repetitions, integrity mode
+kokob perf .kokob read 8 key1 0 4096 100 chunks
+kokob perf .kokob checkpoint
+zig build example -- /tmp/kokob-example input.bin output.bin
+zig build -Dc-abi=true
+```
+The Zig module `kokob` provides candidate `Store` API (see `src/kokob.zig` and `examples/basic.zig`). Caller owns allocator and Io; each handle is single-threaded, independent shared-lock readers coexist, no writer overlap. Close once; free owned buffers before close. Default checkpoints per commit, cache and handle reuse disabled. Strict full range verifies all bytes; touched-chunk mode is weaker for packed data. WAL durability unchanged. The optional C identity helper library/header is **not** a full storage C ABI.
+
+See `scripts/benchmark-p4.py` and `scripts/test-p4-crash.sh`. No build/tests/benchmark/CI inspection was performed for P4. P1–P4 exit gates OPEN. Remaining P4: full P2 checkpoint optimization, deeper index/layout benchmarking, full storage C ABI, measured validation and API stability.

@@ -28,6 +28,8 @@ pub const State = struct {
     allocator: A,
     events: std.ArrayList([]u8) = .empty,
     journal_bytes: usize = 0,
+    // Only a staged projection borrows the old immutable event prefix.
+    borrowed_prefix: usize = 0,
     namespaces: std.AutoHashMap(Id, Namespace),
     objects: std.AutoHashMap(Id, Object),
     revisions: std.AutoHashMap(Id, Revision),
@@ -44,7 +46,7 @@ pub const State = struct {
     pub fn deinit(self: *State) void {
         self.namespaces.deinit(); self.objects.deinit(); self.revisions.deinit();
         self.revision_order.deinit(self.allocator); self.snapshots.deinit(); self.tags.deinit(); self.pins.deinit();
-        for (self.events.items) |event| self.allocator.free(event);
+        for (self.events.items[self.borrowed_prefix..]) |event| self.allocator.free(event);
         self.events.deinit(self.allocator);
     }
     pub fn clone(self: *const State) !State {
@@ -52,6 +54,36 @@ pub const State = struct {
         for (self.events.items) |event| try next.apply(event);
         return next;
     }
+    /// Stage the projection without reparsing or duplicating immutable event
+    /// bytes. Maps are still copied; the old state must outlive this stage.
+    pub fn stage(self: *const State) !State {
+        if (self.borrowed_prefix != 0) return error.NestedVersionStage;
+        var next = init(self.allocator); errdefer next.deinit();
+        try next.events.appendSlice(self.allocator, self.events.items);
+        next.borrowed_prefix = self.events.items.len;
+        next.journal_bytes = self.journal_bytes;
+        next.namespaces = try self.namespaces.clone();
+        next.objects = try self.objects.clone();
+        next.revisions = try self.revisions.clone();
+        next.snapshots = try self.snapshots.clone();
+        next.tags = try self.tags.clone();
+        next.pins = try self.pins.clone();
+        try next.revision_order.appendSlice(self.allocator, self.revision_order.items);
+        return next;
+    }
+
+    /// No allocation after durable WAL commit. Move ownership of the event
+    /// prefix into the new projection, then discard the old maps.
+    pub fn adopt(self: *State, old: *State) void {
+        std.debug.assert(old.borrowed_prefix == 0);
+        std.debug.assert(self.borrowed_prefix == old.events.items.len);
+        old.events.items.len = 0;
+        self.borrowed_prefix = 0;
+        old.deinit();
+        old.* = self.*;
+        self.* = undefined;
+    }
+
     pub fn apply(self: *State, event: []const u8) !void {
         if (event.len == 0 or self.events.items.len >= max_events or event.len > (max_journal_bytes - self.journal_bytes) -| 4) return error.VersionJournalLimit;
         try self.events.ensureUnusedCapacity(self.allocator, 1);
@@ -384,4 +416,29 @@ test "namespace isolation, explicit snapshot overlays, tags and stable journal" 
     try std.testing.expect((try reopened.diff(history_ids[0], history_ids[1])).content_changed);
     encoded[12] ^= 1;
     try std.testing.expectError(error.InvalidVersionJournal, State.decode(a, encoded));
+}
+
+test "version staging borrows event prefix and adopts ownership only on commit" {
+    const a = std.testing.allocator;
+    var state = State.init(a); defer state.deinit();
+    const event = try ev.namespaceEvent(a, "base"); defer a.free(event);
+    try state.apply(event);
+    const next_event = try ev.namespaceEvent(a, "next"); defer a.free(next_event);
+    {
+        var staged = try state.stage(); defer staged.deinit();
+        try std.testing.expect(staged.events.items[0].ptr == state.events.items[0].ptr);
+        try staged.apply(next_event);
+        try std.testing.expectEqual(@as(usize, 1), state.namespaces.count());
+    }
+    {
+        var staged = try state.stage();
+        errdefer staged.deinit();
+        try staged.apply(next_event);
+        staged.adopt(&state);
+    }
+    try std.testing.expectEqual(@as(usize, 2), state.namespaces.count());
+    try std.testing.expectEqual(@as(usize, 0), state.borrowed_prefix);
+    const encoded = try state.encode(); defer a.free(encoded);
+    var replayed = try State.decode(a, encoded); defer replayed.deinit();
+    try std.testing.expect(state.equivalent(&replayed));
 }

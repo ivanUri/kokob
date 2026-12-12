@@ -1,0 +1,124 @@
+//! KokoB Zig SDK v0.1 candidate. One handle belongs to one caller/thread.
+const std = @import("std");
+const core = @import("engine.zig");
+pub const ids = @import("core/ids.zig");
+pub const Options = core.Options;
+pub const RuntimeStats = core.RuntimeStats;
+pub const BatchFile = core.BatchFile;
+pub const RangeIntegrity = core.Engine.RangeIntegrity;
+pub const IntegrityReport = core.Engine.IntegrityReport;
+pub const Item = core.version_event.Item;
+pub const Target = core.version_event.Target;
+pub const Revision = core.version.Revision;
+pub const SnapshotDiff = core.version.SnapshotDiff;
+pub const Diff = core.version.Diff;
+pub const MaintenanceMode = @import("storage/maintenance.zig").Mode;
+pub const MaintenancePlan = @import("storage/maintenance.zig").Plan;
+pub const MaintenanceResult = @import("storage/maintenance.zig").Result;
+pub const sdk_version = "0.1.0";
+
+/// Owns Engine and its lock. Close before moving to another owner; methods
+/// must not be invoked concurrently on one handle. Independent readers can
+/// coexist. Returned owned slices are freed via freeBytes/freeHistory.
+pub const Store = struct {
+    engine: core.Engine,
+    pub fn open(a: std.mem.Allocator, io: std.Io, root: []const u8, options: Options) !Store {
+        return .{ .engine = try core.Engine.openWithOptions(a, io, root, options) };
+    }
+    pub fn openReadOnly(a: std.mem.Allocator, io: std.Io, root: []const u8, options: Options) !Store {
+        return .{ .engine = try core.Engine.openReadOnlyWithOptions(a, io, root, options) };
+    }
+    pub fn close(self: *Store) void { self.engine.deinit(); self.* = undefined; }
+    pub fn put(self: *Store, key: []const u8, path: []const u8, packed: bool) !void {
+        if (packed) return self.engine.putChunkedFile(key, path, .{}, null);
+        return self.engine.putFile(key, path);
+    }
+    pub fn putBatch(self: *Store, files: []const BatchFile, packed: bool) !void {
+        try self.engine.putFiles(files, packed);
+    }
+    pub fn get(self: *Store, key: []const u8, output: []const u8) !void { try self.engine.getFile(key, output); }
+    pub fn readRange(self: *Store, key: []const u8, offset: u64, len: usize, integrity: RangeIntegrity) ![]u8 {
+        return self.engine.readKeyRange(key, offset, len, integrity);
+    }
+    pub fn readBlobRange(self: *Store, id: ids.BlobId, offset: u64, len: usize, integrity: RangeIntegrity) ![]u8 {
+        return self.engine.readBlobRange(id, offset, len, integrity);
+    }
+    pub fn freeBytes(self: *Store, bytes: []u8) void { self.engine.allocator.free(bytes); }
+    pub fn checkpoint(self: *Store) !void { try self.engine.checkpointNow(); }
+    pub fn stats(self: *const Store) RuntimeStats { return self.engine.stats; }
+    pub fn cacheStats(self: *const Store) @import("storage/read_cache.zig").Stats { return self.engine.cacheStats(); }
+    pub fn walIoStats(self: *const Store) core.Engine.WalIoStats { return self.engine.walIoStats(); }
+    pub fn verify(self: *Store) !IntegrityReport { return self.engine.verifyInventory(); }
+    pub fn namespace(self: *Store, name: []const u8) !ids.NamespaceId { return self.engine.createNamespace(name); }
+    pub fn namespaceId(name: []const u8) ids.NamespaceId { return core.version_event.namespaceId(name); }
+    pub fn putRevision(self: *Store, ns: ids.NamespaceId, key: []const u8, path: []const u8, metadata: []const u8, packed: bool) !ids.RevisionId {
+        return self.engine.putRevisionFile(ns, key, path, metadata, packed);
+    }
+    pub fn deleteRevision(self: *Store, ns: ids.NamespaceId, key: []const u8, metadata: []const u8) !ids.RevisionId {
+        return self.engine.deleteVersionObject(ns, key, metadata);
+    }
+    pub fn revisionHistory(self: *Store, ns: ids.NamespaceId, key: []const u8) ![]ids.RevisionId {
+        return self.engine.versions.history(self.engine.allocator, core.version_event.objectId(ns, key));
+    }
+    pub fn freeHistory(self: *Store, values: []ids.RevisionId) void { self.engine.allocator.free(values); }
+    pub fn exportRevision(self: *Store, id: ids.RevisionId, output: []const u8) !void { try self.engine.exportRevision(id, output); }
+    pub fn exportHead(self: *Store, ns: ids.NamespaceId, key: []const u8, output: []const u8) !void { try self.engine.exportVersionHead(ns, key, output); }
+    pub fn restoreRevision(self: *Store, ns: ids.NamespaceId, key: []const u8, id: ids.RevisionId) !ids.RevisionId {
+        return self.engine.restoreRevision(ns, key, id);
+    }
+    pub fn snapshot(self: *Store, ns: ids.NamespaceId, name: []const u8, items: ?[]const Item, metadata: []const u8) !ids.SnapshotId {
+        return self.engine.createVersionSnapshot(ns, name, items, metadata);
+    }
+    pub fn restore(self: *Store, id: ids.SnapshotId) !void { try self.engine.restoreVersionSnapshot(id); }
+    pub fn tag(self: *Store, ns: ids.NamespaceId, name: []const u8, target: ?Target) !void {
+        try self.engine.setVersionTag(ns, name, target);
+    }
+    pub fn diff(self: *const Store, before: ids.RevisionId, after: ids.RevisionId) !Diff { return self.engine.versions.diff(before, after); }
+    pub fn diffSnapshots(self: *const Store, before: ids.SnapshotId, after: ids.SnapshotId) !SnapshotDiff { return self.engine.versions.diffSnapshots(before, after); }
+    pub fn pin(self: *Store, id: ids.BlobId, retain: bool) !void { try self.engine.setBlobPin(id, retain); }
+    pub fn planMaintenance(self: *Store, mode: MaintenanceMode) !MaintenancePlan {
+        return @import("storage/maintenance.zig").plan(&self.engine, mode);
+    }
+    pub fn applyMaintenance(self: *Store, mode: MaintenanceMode, token: []const u8) !MaintenanceResult {
+        return @import("storage/maintenance.zig").apply(&self.engine, mode, token);
+    }
+    pub fn repairCheckpoints(self: *Store) !void {
+        try @import("storage/maintenance.zig").repairCheckpoints(&self.engine);
+    }
+    pub fn repairBlob(self: *Store, id: ids.BlobId, source: []const u8) !void {
+        try @import("storage/maintenance.zig").repairBlob(&self.engine, id, source);
+    }
+    pub fn migrateBlob(self: *Store, id: ids.BlobId, retire: bool) !void {
+        try @import("storage/maintenance.zig").migrateLoose(&self.engine, id, retire);
+    }
+    pub fn exportBundle(self: *Store, path: []const u8) !void { try self.engine.exportVersionBundle(path); }
+    pub fn importBundle(self: *Store, path: []const u8) !void { try self.engine.importVersionBundle(path); }
+};
+
+test "SDK batch writes, explicit checkpoint and independent readers" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}/store", .{tmp.sub_path}); defer a.free(root);
+    const input = try a.print(".zig-cache/tmp/{s}/input", .{tmp.sub_path}); defer a.free(input);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = input, .data = "sdk bytes" });
+    {
+        var store = try Store.open(a, std.testing.io, root, .{ .checkpoint_every_transactions = 0, .reuse_wal_handle = true });
+        defer store.close();
+        try store.putBatch(&.{ .{ .key = "a", .path = input }, .{ .key = "b", .path = input } }, true);
+        try std.testing.expectEqual(@as(u64, 1), store.stats().commits);
+        try std.testing.expectEqual(@as(u64, 1), store.stats().validation_reuses);
+        try std.testing.expectEqual(@as(u64, 0), store.stats().checkpoint_attempts);
+        try store.checkpoint();
+        try std.testing.expectEqual(@as(u64, 1), store.stats().checkpoint_successes);
+    }
+    var first = try Store.openReadOnly(a, std.testing.io, root, .{ .read_cache_bytes = 4096 }); defer first.close();
+    var second = try Store.openReadOnly(a, std.testing.io, root, .{ .nonblocking_lock = true }); defer second.close();
+    const x = try first.readRange("a", 0, 3, .touched_chunks); defer first.freeBytes(x);
+    const y = try first.readRange("a", 0, 3, .touched_chunks); defer first.freeBytes(y);
+    const z = try second.readRange("b", 0, 3, .full_blob); defer second.freeBytes(z);
+    try std.testing.expectEqualStrings("sdk", x);
+    try std.testing.expectEqualSlices(u8, x, y);
+    try std.testing.expectEqualSlices(u8, x, z);
+    try std.testing.expect(first.cacheStats().hits > 0);
+    try std.testing.expectError(error.ReadOnly, first.checkpoint());
+}

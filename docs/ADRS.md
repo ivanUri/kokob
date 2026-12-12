@@ -435,3 +435,25 @@ The read-only verifier emits one of five statuses:
 - Derived checkpoint/image repair replays verified WAL and regenerates both slots, never alters authoritative bytes. Supported final-tail recovery remains existing writable-open semantics.
 - Loose repair requires caller-supplied bytes matching expected SHA-256 before and during atomic publication; no guessing or salvage of corrupt packs/manifests/WAL.
 - Loose-to-packed migration is explicit and copy-only by default. Optional retire-loose only after destination verification, file and directory durability. Logical identity and WAL references unchanged. Backups and compatible binaries required; no automatic downgrade/migration.
+
+
+## ADR-040 — Schedulable derived checkpoints and atomic batch
+**Status:** Implemented; verification pending.
+- Default checkpoint per transaction; configurable transaction/operation thresholds and explicit checkpoint. Always sync WAL before acknowledgment. Failed checkpoint does not undo commit; retry derived image. No implicit close checkpoint.
+- One batch is one atomic WAL transaction. Preflight keys/size, publish immutable content first, reuse digest verification only within transaction. Avoid cloning unchanged projections. No independent-transaction group commit.
+
+## ADR-041 — Borrowed immutable event staging and scoped WAL handles
+**Status:** Implemented; verification pending.
+- Stage version maps and event pointer list; borrow old immutable prefix, own new suffix. Failed stage frees suffix only. Durable commit adopts prefix ownership without allocations. Map copy remains O(history size). Full P2 WAL replay remains required.
+- Optional WAL write-handle reuse while exclusive Engine lock held, closes on commit sync/rotation/release. Preserve sync and crash boundaries; off by default. No syscall or allocation benchmark claim.
+
+## ADR-042 — Reader cache and explicit range integrity
+**Status:** Implemented; verification pending.
+- Separate shared-lock read-only handles; nonblocking lock option; single-thread ownership per handle. Cache opt-in, per reader, <=64 MiB payload / 256 entries, copy results, no write/verify caching.
+- Full strict range authenticates all logical bytes and returns requested interval, cache bypass. Touched-chunk range weaker for packed blobs; loose always full. External disk edits while a reader is open unsupported.
+- Cache and WAL reuse defaults unchanged until benchmarks and platform tests.
+
+## ADR-043 — SDK candidate and small C ABI
+**Status:** Implemented partially; verification pending.
+- Public Zig module `kokob`, candidate v0.1 facade, explicit allocator/Io/session/owned-buffer contracts. CLI perf JSON and examples.
+- Optional C ABI v1 covers stateless SHA-256 and ID parsing/derivation, caller-owned buffers; no implicit runtime initialization or full store handle ABI. Full C/Rust/Node integration deferred pending stable core and verified SDK.

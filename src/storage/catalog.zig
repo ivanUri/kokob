@@ -45,6 +45,7 @@ pub const Catalog = struct {
     pub fn clone(self: *const Catalog) !Catalog {
         var result = init(self.allocator);
         errdefer result.deinit();
+        try result.entries.ensureTotalCapacity(self.entries.count());
         var it = self.entries.iterator();
         while (it.next()) |entry| try result.put(entry.key_ptr.*, entry.value_ptr);
         return result;
