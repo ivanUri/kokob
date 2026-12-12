@@ -18,6 +18,7 @@ const backend_mod = @import("storage/backend.zig");
 const durability = @import("storage/durability.zig");
 const log_mod = @import("storage/log_store.zig");
 const checkpoint_image = @import("storage/checkpoint_image.zig");
+pub const version_checkpoint = @import("storage/version_checkpoint.zig");
 // Production stores retain the 64 MiB segment limit. The Linux crash-hook
 // binary uses a small limit to exercise real segment rotation deterministically.
 const engine_segment_limit: usize = if (build_options.crash_hooks) 4096 else log_mod.segment_limit;
@@ -442,6 +443,95 @@ pub const Engine = struct {
         defer self.allocator.free(image_path);
         try self.log.backend.atomicWrite(image_path, image);
         @import("storage/crash_hook.zig").hit("image-published");
+    }
+
+    fn selectedVersionAnchor(self: *const Engine) ?version_checkpoint.Anchor {
+        if (!self.log.checkpoint_valid) return null;
+        return .{
+            .generation = self.log.generation, .sequence = self.log.checkpoint_sequence,
+            .transactions = self.log.checkpoint_transactions, .operations = self.log.checkpoint_operations,
+            .digest = self.log.checkpoint_digest,
+        };
+    }
+
+    /// Explicit opt-in: publish a derived journal at a fresh legacy anchor.
+    /// Normal open and normal checkpoint never consume or write this file.
+    pub fn createVersionCheckpoint(self: *Engine) !version_checkpoint.Report {
+        try self.requireMaintenanceWriter();
+        try self.log.verifyIntegrity();
+        if (self.log.needs_recovery) return error.RecoveryRequired;
+        try self.verifyReplayEquivalence();
+        try self.checkpointNow();
+        const anchor = self.selectedVersionAnchor() orelse return error.CheckpointUnavailable;
+        const bytes = try version_checkpoint.encode(self.allocator, anchor, &self.versions);
+        defer self.allocator.free(bytes);
+        const folder = try self.allocator.print("{s}/state", .{self.root});
+        defer self.allocator.free(folder);
+        var dir = try std.Io.Dir.cwd().openDir(self.io, folder, .{ .follow_symlinks = false });
+        defer dir.close(self.io);
+        const existing: ?std.Io.File = dir.openFile(self.io, version_checkpoint.filename, .{ .allow_directory = false, .follow_symlinks = false }) catch |err| switch (err) {
+            error.FileNotFound => null,
+            else => return err,
+        };
+        if (existing) |file| file.close(self.io);
+        const path = try self.allocator.print("{s}/{s}", .{folder, version_checkpoint.filename});
+        defer self.allocator.free(path);
+        var atomic = try std.Io.Dir.cwd().createFileAtomic(self.io, path, .{ .replace = true });
+        defer atomic.deinit(self.io);
+        try atomic.file.writePositionalAll(self.io, bytes, 0);
+        @import("storage/crash_hook.zig").hit("version_checkpoint_written");
+        try atomic.file.sync(self.io);
+        @import("storage/crash_hook.zig").hit("version_checkpoint_synced");
+        try atomic.replace(self.io);
+        @import("storage/crash_hook.zig").hit("version_checkpoint_replaced");
+        try durability.syncDirectory(self.allocator, folder);
+        @import("storage/crash_hook.zig").hit("version_checkpoint_directory_synced");
+        return self.inspectVersionCheckpoint();
+    }
+
+    /// Read-only shadow comparison. A valid but divergent journal is never
+    /// allowed to affect live recovery or retention. Operational errors propagate.
+    pub fn inspectVersionCheckpoint(self: *Engine) !version_checkpoint.Report {
+        if (self.log.poisoned or self.log.active_transaction) return error.WriterBusy;
+        const anchor = self.selectedVersionAnchor() orelse return .{ .status = .no_anchor };
+        var report: version_checkpoint.Report = .{ .status = .missing, .anchor = anchor };
+        const folder = try self.allocator.print("{s}/state", .{self.root});
+        defer self.allocator.free(folder);
+        var dir = try std.Io.Dir.cwd().openDir(self.io, folder, .{ .follow_symlinks = false });
+        defer dir.close(self.io);
+        const file = dir.openFile(self.io, version_checkpoint.filename, .{ .allow_directory = false, .follow_symlinks = false }) catch |err| switch (err) {
+            error.FileNotFound => return report,
+            error.SymLinkLoop, error.IsDir => { report.status = .invalid; return report; },
+            else => return err,
+        };
+        defer file.close(self.io);
+        const size = (try file.stat(self.io)).size;
+        if (size > version_checkpoint.max_image_bytes) { report.status = .invalid; return report; }
+        const bytes = try self.allocator.alloc(u8, @intCast(size));
+        defer self.allocator.free(bytes);
+        report.image_bytes = bytes.len;
+        if (try file.readPositionalAll(self.io, bytes, 0) != bytes.len or (try file.stat(self.io)).size != size) {
+            report.status = .invalid; return report;
+        }
+        const image = version_checkpoint.decode(bytes) catch {
+            report.status = .invalid; return report;
+        };
+        report.candidate_anchor = image.anchor;
+        report.prefix_events = image.events;
+        if (!anchor.eql(image.anchor)) { report.status = .stale; return report; }
+        var candidate = version.State.decode(self.allocator, image.journal) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            report.status = .invalid; return report;
+        };
+        defer candidate.deinit();
+        var prefix = version.State.init(self.allocator);
+        defer prefix.deinit();
+        const comparison = try self.log.replayCheckpointShadow(&prefix, &candidate, recoverVersionOnly, version.State.equivalent);
+        report.suffix_operations = comparison.suffix_operations;
+        report.final_events = prefix.events.items.len;
+        if (!prefix.equivalent(&self.versions)) return error.VersionReplayMismatch;
+        report.status = if (!comparison.prefix_matches) .prefix_mismatch else if (!candidate.equivalent(&prefix)) .suffix_mismatch else .matched;
+        return report;
     }
 
     /// Regenerate both derived slots from independently verified WAL state.
@@ -1059,7 +1149,8 @@ pub const Engine = struct {
             std.mem.eql(u8, name, "checkpoint-0.bin") or
             std.mem.eql(u8, name, "checkpoint-1.bin") or
             std.mem.eql(u8, name, "catalog-0.bin") or
-            std.mem.eql(u8, name, "catalog-1.bin");
+            std.mem.eql(u8, name, "catalog-1.bin") or
+            std.mem.eql(u8, name, version_checkpoint.filename);
     }
 
     fn scanStateDirectory(self: *Engine, report: *IntegrityReport) !void {

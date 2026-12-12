@@ -270,6 +270,73 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             return total;
         }
 
+        /// Shadow only: validate the exact selected checkpoint boundary,
+        /// replay the complete prefix, compare it before applying any suffix.
+        /// No live counters or checkpoint state are modified.
+        pub fn replayCheckpointShadow(self: *Self, prefix: anytype, candidate: anytype, comptime apply: anytype, comptime equivalent: anytype) !struct { prefix_matches: bool, suffix_operations: u64 } {
+            if (!self.checkpoint_valid) return error.CheckpointUnavailable;
+            if (self.active_transaction or self.poisoned) return error.WriterBusy;
+            const recovery = @import("recovery.zig");
+            var prefix_tx: u64 = 0;
+            var prefix_ops: u64 = 0;
+            var suffix_tx: u64 = 0;
+            var suffix_ops: u64 = 0;
+            var found = self.checkpoint_sequence == 0;
+            var matches = false;
+            if (found) {
+                if (self.checkpoint_transactions != 0 or self.checkpoint_operations != 0 or !std.mem.eql(u8, &self.checkpoint_digest, &segment.zero_digest)) return error.InvalidVersionCheckpointAnchor;
+                matches = equivalent(prefix, candidate);
+            }
+            var number: u64 = 1;
+            var sequence: u64 = 1;
+            var previous = segment.zero_digest;
+            while (number <= self.segment_number) : (number += 1) {
+                const path = try self.segmentPath(number);
+                defer self.allocator.free(path);
+                const bytes = (try self.backend.readAll(path)) orelse return error.MissingSegment;
+                const scan = segment.scanBytesFrom(self.allocator, bytes, self.read_only and number == self.segment_number, sequence, previous) catch |err| {
+                    self.allocator.free(bytes);
+                    return err;
+                };
+                defer scan.deinit(self.allocator);
+                var split: usize = 0;
+                if (!found) {
+                    while (split < scan.records.len and scan.records[split].header.sequence <= self.checkpoint_sequence) : (split += 1) {}
+                    if (split != 0) {
+                        var head = scan;
+                        head.records = scan.records[0..split];
+                        const result = try recovery.recover(self.allocator, &head, prefix, apply);
+                        if (result.ignored_incomplete_transactions != 0) return error.InvalidVersionCheckpointAnchor;
+                        prefix_tx += result.committed_transactions;
+                        prefix_ops += result.committed_operations;
+                        const last = scan.records[split-1];
+                        if (last.header.sequence == self.checkpoint_sequence) {
+                            if ((last.header.record_type != .transaction_commit and last.header.record_type != .segment_footer) or
+                                !std.mem.eql(u8, &last.digest, &self.checkpoint_digest) or
+                                prefix_tx != self.checkpoint_transactions or prefix_ops != self.checkpoint_operations) return error.InvalidVersionCheckpointAnchor;
+                            found = true;
+                            matches = equivalent(prefix, candidate);
+                        }
+                    }
+                    if (!found and split != scan.records.len) return error.InvalidVersionCheckpointAnchor;
+                }
+                if (found and split < scan.records.len) {
+                    var tail = scan;
+                    tail.records = scan.records[split..];
+                    // Continue the independently replayed prefix even when
+                    // candidate diverges. Never let its bytes affect WAL validation.
+                    const result = try recovery.recover(self.allocator, &tail, prefix, apply);
+                    suffix_tx += result.committed_transactions;
+                    suffix_ops += result.committed_operations;
+                    if (matches) _ = try recovery.recover(self.allocator, &tail, candidate, apply);
+                }
+                sequence = scan.next_sequence;
+                previous = scan.last_digest;
+            }
+            if (!found or prefix_tx + suffix_tx != self.committed_transactions or prefix_ops + suffix_ops != self.committed_operations) return error.InvalidVersionCheckpointAnchor;
+            return .{ .prefix_matches = matches, .suffix_operations = suffix_ops };
+        }
+
         /// Re-scan every segment, validate the global hash chain and validate
         /// every transaction digest without mutating the Engine catalog.
         pub fn verifyIntegrity(self: *Self) !void {

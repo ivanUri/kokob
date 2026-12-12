@@ -56,6 +56,19 @@ pub fn run(init: std.process.Init, args: anytype) !void {
         }
         try json(init, .{ .repeats = repeats, .range_bytes = len, .integrity = @tagName(integrity),
             .sha256 = std.fmt.bytesToHex(result, .lower), .cache = engine.cacheStats() });
+    } else if (eq(command, "version-checkpoint-create")) {
+        if (args.len != 5 or !eq(args[4], "--apply")) return error.InvalidArguments;
+        if (!Engine.directorySyncSupported()) return error.DirectorySyncUnsupported;
+        var engine = try Engine.open(a, init.io, root); defer engine.deinit();
+        const report = try engine.createVersionCheckpoint();
+        try json(init, report);
+        if (report.status != .matched) return error.VersionCheckpointMismatch;
+    } else if (eq(command, "version-checkpoint-inspect")) {
+        if (args.len != 4) return error.InvalidArguments;
+        var engine = try Engine.openReadOnly(a, init.io, root); defer engine.deinit();
+        const report = try engine.inspectVersionCheckpoint();
+        try json(init, report);
+        if (report.status != .matched) return error.VersionCheckpointUnavailable;
     } else if (eq(command, "checkpoint")) {
         if (args.len != 4) return error.InvalidArguments;
         var engine = try Engine.open(a, init.io, root); defer engine.deinit();

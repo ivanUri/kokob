@@ -15,6 +15,7 @@ pub const Diff = core.version.Diff;
 pub const MaintenanceMode = @import("storage/maintenance.zig").Mode;
 pub const MaintenancePlan = @import("storage/maintenance.zig").Plan;
 pub const MaintenanceResult = @import("storage/maintenance.zig").Result;
+pub const VersionCheckpointReport = core.version_checkpoint.Report;
 pub const sdk_version = "0.1.0";
 
 /// Owns Engine and its lock. Close before moving to another owner; methods
@@ -45,6 +46,8 @@ pub const Store = struct {
     }
     pub fn freeBytes(self: *Store, bytes: []u8) void { self.engine.allocator.free(bytes); }
     pub fn checkpoint(self: *Store) !void { try self.engine.checkpointNow(); }
+    pub fn createVersionCheckpoint(self: *Store) !VersionCheckpointReport { return self.engine.createVersionCheckpoint(); }
+    pub fn inspectVersionCheckpoint(self: *Store) !VersionCheckpointReport { return self.engine.inspectVersionCheckpoint(); }
     pub fn stats(self: *const Store) RuntimeStats { return self.engine.stats; }
     pub fn cacheStats(self: *const Store) @import("storage/read_cache.zig").Stats { return self.engine.cacheStats(); }
     pub fn walIoStats(self: *const Store) core.Engine.WalIoStats { return self.engine.walIoStats(); }

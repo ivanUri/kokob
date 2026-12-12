@@ -110,6 +110,8 @@ fn usage() void {
         \\  kokob perf <store> ingest <checkpoint-every> <batch-size> <loose|packed> <reuse-wal:0|1> <key> <file> ...
         \\  kokob perf <store> read <cache-MiB> <key> <offset> <length> <repeats> <full|chunks>
         \\  kokob perf <store> checkpoint
+        \\  kokob perf <store> version-checkpoint-create --apply
+        \\  kokob perf <store> version-checkpoint-inspect
         \\  kokob maintenance <store> <command> [arguments...]
         \\  kokob version <store> <command> [arguments...]
         \\  version commands: namespace, namespaces, put, put-loose, delete, objects,
@@ -269,6 +271,7 @@ test {
     _ = @import("storage/recovery.zig");
     _ = @import("storage/checkpoint.zig");
     _ = @import("storage/checkpoint_image.zig");
+    _ = @import("storage/version_checkpoint.zig");
     _ = @import("storage/durability.zig");
     _ = @import("storage/fault_simulator.zig");
     _ = @import("storage/backend.zig");
