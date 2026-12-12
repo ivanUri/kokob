@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 from durable import sync_dir, mkdir_durable, publish_json, replace_verified
 from capture import capture_file, verify_inventory
-from recovery import inspect as inspect_recovery
+from recovery import inspect as inspect_recovery, resume
 
 NS = "bstate"
 MANIFEST = "__bstate_manifest_v1"
@@ -278,6 +278,9 @@ def main():
     c.add_argument("--max-bytes", type=int, default=1024**3)
     sub.add_parser("list")
     sub.add_parser("recover")
+    rr = sub.add_parser("resume")
+    rr.add_argument("workspace", type=Path)
+    rr.add_argument("journal", type=Path)
     rb = sub.add_parser("rollback")
     rb.add_argument("workspace", type=Path)
     rb.add_argument("before")
@@ -308,6 +311,12 @@ def main():
     elif a.command == "history":
         safe_path(a.path)
         result = s.call("history", NS, "file-" + hashlib.sha256(a.path.encode()).hexdigest())
+    elif a.command == "resume":
+        root = a.workspace.resolve()
+        if root == s.root or root in s.root.parents or s.root in root.parents:
+            raise ValueError("workspace and store must be disjoint")
+        with locked(s, root):
+            result = resume(s, a.journal, root, safe_path, digest, restore)
     elif a.command == "recover":
         with locked(s):
             result = inspect_recovery(s, safe_path, digest)
