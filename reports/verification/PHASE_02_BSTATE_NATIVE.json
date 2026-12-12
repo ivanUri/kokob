@@ -1,0 +1,18 @@
+{
+  "schema": "kokob.verification.v1",
+  "phase": "PHASE_02_BSTATE_NATIVE",
+  "status": "PASS",
+  "scope": "native checkpoint/restore and Python parity smoke",
+  "commit": "e72e753d6bad9ba061154cfec4a989bff4d35991",
+  "environment": {"platform": "macOS 15.3 arm64", "zig": "0.17.1", "python": "3.15.2"},
+  "fix": "reuse deterministic bstate namespace ID after NamespaceExists",
+  "workflow": {"files": 2, "manifest_entries": 2, "restore_destination": "fresh", "sha256_matches": 2},
+  "benchmark": {"files": 32, "bytes_per_file": 4096, "rounds": 2, "modified_files_round_2": 1, "reused_revisions_round_2": 31, "checkpoint_seconds": [0.44352116599839064, 0.05952520800201455], "restore_seconds": 0.11036520799825666, "status": "PASS"},
+  "tests": [
+    {"command": "cd bstate && zig build", "status": "PASS"},
+    {"command": "cd bstate && zig build test", "status": "PASS"},
+    {"command": "cd bstate && KOKOB_BIN=../zig-out/bin/kokob python3 -m unittest discover -v", "status": "PASS", "tests": 8},
+    {"command": "python3 scripts/check-architecture.py", "status": "PASS", "detail": "0 violations"}
+  ],
+  "remaining": ["native session lifecycle parity", "mount crash matrix", "adversarial path races", "permission and empty-directory fidelity", "Linux durability"]
+}

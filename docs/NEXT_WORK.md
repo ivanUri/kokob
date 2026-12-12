@@ -275,3 +275,15 @@ See [`PHASE_01_RESEARCH_HARDENING.md`](../reports/verification/PHASE_01_RESEARCH
 
 The prototypes remain outside production imports and do not change the accepted
 WAL/KOVC, retention, pack, C ABI or experimental-format safety boundaries.
+
+## BState native parity batch — 2026-12-13
+
+Commit `e72e753d6bad9ba061154cf4a989bff4d35991` fixed repeated native BState
+opens: the first open creates the `bstate` namespace and later opens reuse its
+deterministic ID. Native checkpoint/list/inspect/fresh-restore with independent
+SHA-256 comparison passed, as did the 32-file/two-round native-helper benchmark
+(31/32 revision reuse in round two), BState Zig tests and Python 8/8 tests with
+`KOKOB_BIN`. See [`PHASE_02_BSTATE_NATIVE.md`](../reports/verification/PHASE_02_BSTATE_NATIVE.md).
+
+Native session lifecycle, mount crash verification, filesystem fidelity and
+Linux durability remain pending; no claim of full BState completion is made.

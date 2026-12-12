@@ -9,6 +9,11 @@ The filesystem is the first adapter, not the universal state model.
 From this directory: `zig build`. Linux experimental mount: `zig build -Dfuse=true` (libfuse3 required).
 Native tests: `zig build test`.
 
+Current verification on commit `e72e753` also covers a disposable native
+checkpoint/list/inspect/fresh-restore workflow with independent SHA-256 matches,
+plus a 32-file two-round benchmark using the native helper. Native sessions,
+mount crash testing and cross-platform durability remain separate gates.
+
 ## Native CLI (source implemented; locally verified on macOS)
 
 ```text
