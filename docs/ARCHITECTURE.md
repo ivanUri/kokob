@@ -12,6 +12,37 @@ The core must not contain concepts such as Agent, Conversation, Crawl, Browser, 
 
 KokoB is not a SQL database, vector database, search engine, crawler or backup scheduler.
 
+## 1.1 Foundational architectural invariant
+
+**Data is universal. Semantics belong to applications.**
+
+KokoB is an independent, general-purpose embedded versioned storage engine. Its architecture, public contracts and roadmap must remain valid even if every reference application, including BState, is removed. No application or workload is privileged as the definition of the core.
+
+### Separation of responsibilities
+
+- The core owns content identity, logical object identity, revisions, snapshots, transactions, integrity, durability, recovery, indexing, deduplication, compression, retention primitives and physical storage.
+- Applications own domain schemas, business state, lifecycle transitions, capture triggers, interpretation, semantic comparison, workflow and external side effects.
+- Application-defined states and metadata are opaque to the core. The core may enforce generic framing, size, integrity and transactional constraints, but must not interpret domain values or enforce domain transitions.
+- Storage states (committed, tombstoned, reachable, corruption diagnostics) are distinct from application states (draft, approved, training, published, checkpoint). These examples describe semantic categories, not a new persisted enum or API.
+- Adapters use public contracts; core modules must not depend on adapters or application packages.
+
+The same primitives can represent a CAD design, dataset, document, backup, browser resource, business record or workspace. Applications choose their own mapping from domain identities and states to objects, revisions, snapshots and opaque metadata. Opaque metadata references do not implicitly create retention roots or transactional guarantees.
+
+### Core change admission rule
+
+Before proposing a core change, document:
+1. The storage-level problem and invariant it addresses.
+2. Its usefulness independently of the motivating application, across representative workloads.
+3. Why existing public primitives or an application-layer adapter are insufficient.
+4. Evidence appropriate to the claim: source analysis, correctness tests, fault injection or reproducible benchmarks.
+5. Compatibility, resource bounds, durability and recovery implications.
+
+A reference application may reveal a limitation, but its requirements alone do not determine core architecture or roadmap priority. Application-specific behavior stays outside the core. General storage improvements remain welcome when justified independently; this invariant does not freeze implementation choices.
+
+Prioritize correctness, durability, storage efficiency, performance, scalability, portability and developer experience using diverse workloads. Do not introduce application-specific persistent record types, mandatory metadata fields or dependencies merely to simplify one integration.
+
+This is a normative design constraint for future ADRs, implementation reviews and roadmap decisions. It does not assert that existing implementations are verified or production-ready.
+
 ## 2. Data model
 
 - **Store:** durable repository and consistency/recovery boundary.
