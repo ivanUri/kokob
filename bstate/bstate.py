@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from durable import sync_dir, mkdir_durable, publish_json, replace_verified
 from capture import capture_file, verify_inventory
 from recovery import inspect as inspect_recovery
 
@@ -219,46 +220,47 @@ def rollback(store, root, before, after, apply=False):
     checkpoint(store, root, backup, after)
     journal = store.root.with_name(store.root.name + ".rollback-" + backup)
     journal.mkdir()
+    sync_dir(journal.parent)
     record = {"backup": backup, "before": before, "after": after,
               "workspace": str(root), "plan": plan}
-    with (journal / "plan.json").open("x", encoding="utf-8") as f:
-        json.dump(record, f)
-        f.flush()
-        os.fsync(f.fileno())
+    publish_json(journal / "plan.json", record)
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "restore"
         restore(store, before, out)
         if rollback_plan(store, root, before, after)["conflicts"]:
             raise ValueError("workspace changed after backup")
         expected = store.manifest(after)
+        store_before = store.manifest(before)
         for path in plan["changes"]["added"] + plan["changes"]["modified"]:
             target = root / safe_path(path)
             if any(p.is_symlink() for p in [target, *target.parents]) or (digest(target) if target.is_file() else None) != expected.get(path, {}).get("sha256"):
                 raise ValueError("file changed during rollback: " + path)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as f:
-                staged = Path(f.name)
-                with (out / safe_path(path)).open("rb") as src:
-                    shutil.copyfileobj(src, f)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(staged, target)
+            replace_verified(out / safe_path(path), target,
+                             expected.get(path, {}).get("sha256"),
+                             store_before[path]["sha256"], digest)
         # Move agent-created files into a recoverable quarantine, not unlink.
         for path in plan["changes"]["deleted"]:
             target = root / safe_path(path)
             if any(p.is_symlink() for p in (target, *target.parents)) or digest(target) != expected[path]["sha256"]:
                 raise ValueError("file changed during rollback: " + path)
             dest = journal / "quarantine" / safe_path(path)
-            dest.parent.mkdir(parents=True, exist_ok=True)
+            mkdir_durable(dest.parent)
             # Copy and verify before unlink; works across filesystems.
             with dest.open("xb") as f, target.open("rb") as src:
                 shutil.copyfileobj(src, f)
                 f.flush()
                 os.fsync(f.fileno())
-            if digest(dest) != digest(target):
+            if digest(dest) != expected[path]["sha256"] or digest(target) != expected[path]["sha256"]:
                 raise ValueError("quarantine verification failed")
+            sync_dir(dest.parent)
             target.unlink()
-    (journal / "complete").touch(exist_ok=False)
+            sync_dir(target.parent)
+    if rollback_plan(store, root, before, before)["conflicts"]:
+        raise ValueError("rollback verification failed")
+    for path in plan["changes"]["deleted"]:
+        if (root / safe_path(path)).exists():
+            raise ValueError("deleted path still present")
+    publish_json(journal / "complete", {"verified": True})
     return {**plan, "backup": backup, "journal": str(journal)}
 
 def main():
