@@ -101,6 +101,7 @@ pub const Store = struct {
             // A successful standalone put must also make newly created
             // pack/manifest directory entries durable in the store root.
             try self.store.syncPublicationDirectories();
+            crash.hit("content_root_synced");
             self.store.ingested_logical_bytes +|= self.size;
             return digest;
         }
