@@ -22,6 +22,9 @@ pub const VersionCheckpointReport = core.version_checkpoint.Report;
 pub const query = @import("sdk/query.zig");
 pub const tree_manifest = @import("sdk/tree_manifest.zig");
 pub const changes = @import("sdk/changes.zig");
+pub const RevisionFile = struct { key: []const u8, path: []const u8, metadata: []const u8 = "" };
+pub const RevisionExport = struct { id: ids.RevisionId, path: []const u8 };
+pub const max_revision_batch = 4096;
 pub const sdk_version = "0.1.0";
 
 /// Owns Engine and its lock. Close before moving to another owner; methods
@@ -70,6 +73,15 @@ pub const Store = struct {
     pub fn objectId(ns: ids.NamespaceId, name: []const u8) ids.ObjectId { return core.version_event.objectId(ns, name); }
     pub fn putRevision(self: *Store, ns: ids.NamespaceId, key: []const u8, path: []const u8, metadata: []const u8, is_packed: bool) !ids.RevisionId {
         return self.engine.putRevisionFile(ns, key, path, metadata, is_packed);
+    }
+    /// One atomic publication for distinct keys. Failed ingestion may leave orphan content.
+    pub fn putRevisionBatch(self: *Store, ns: ids.NamespaceId, files: []const RevisionFile, is_packed: bool) ![]ids.RevisionId {
+        return @import("storage/revision_batch.zig").put(&self.engine, ns, files, is_packed);
+    }
+    /// Outputs are individually verified, not an atomic filesystem transaction.
+    pub fn exportRevisionBatch(self: *Store, files: []const RevisionExport) !void {
+        if (files.len == 0 or files.len > max_revision_batch) return error.InvalidBatchOperationCount;
+        for (files) |file| try self.exportRevision(file.id, file.path);
     }
     pub fn deleteRevision(self: *Store, ns: ids.NamespaceId, key: []const u8, metadata: []const u8) !ids.RevisionId {
         return self.engine.deleteVersionObject(ns, key, metadata);
