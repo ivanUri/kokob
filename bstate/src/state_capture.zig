@@ -15,6 +15,7 @@ pub fn capture(a: std.mem.Allocator, rt: *runtime.Runtime, name: []const u8, sou
         try runtime.validateKey(source.key);
         if (prev) |p| if (std.mem.order(u8, p, source.key) != .lt) return error.UnsortedOrDuplicateKey;
         prev = source.key;
+        if (source.sha256.len != 64) return error.InvalidIdentity;
         _ = try kokob.ids.BlobId.fromHex(source.sha256);
     }
     const entries = try a.alloc(manifest.Entry, sources.len);
@@ -24,6 +25,7 @@ pub fn capture(a: std.mem.Allocator, rt: *runtime.Runtime, name: []const u8, sou
     for (sources, entries, ids) |source, *entry, *hex| {
         const id = try rt.capture(source.key, source.staged_path);
         hex.* = std.fmt.bytesToHex(id.bytes, .lower);
+        try rt.verifyRevision(a, source.key, hex, source.sha256);
         entry.* = .{ .key = source.key, .revision = hex, .sha256 = source.sha256 };
     }
     return checkpoint.publish(a, rt, name, .{ .entries = entries });
