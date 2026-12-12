@@ -201,14 +201,24 @@ def rollback(store, root, before, after, apply=False):
     # Preserve current state first; no automatic deletion of agent-created files.
     backup = "rollback-" + uuid.uuid4().hex
     checkpoint(store, root, backup, after)
-    old = store.manifest(before)
+    journal = store.root.with_name(store.root.name + ".rollback-" + backup)
+    journal.mkdir()
+    record = {"backup": backup, "before": before, "after": after,
+              "workspace": str(root), "plan": plan}
+    with (journal / "plan.json").open("x", encoding="utf-8") as f:
+        json.dump(record, f)
+        f.flush()
+        os.fsync(f.fileno())
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "restore"
         restore(store, before, out)
         if rollback_plan(store, root, before, after)["conflicts"]:
             raise ValueError("workspace changed after backup")
+        expected = store.manifest(after)
         for path in plan["changes"]["added"] + plan["changes"]["modified"]:
             target = root / safe_path(path)
+            if any(p.is_symlink() for p in [target, *target.parents]) or (digest(target) if target.is_file() else None) != expected.get(path, {}).get("sha256"):
+                raise ValueError("file changed during rollback: " + path)
             target.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as f:
                 staged = Path(f.name)
@@ -217,7 +227,23 @@ def rollback(store, root, before, after, apply=False):
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(staged, target)
-    return {**plan, "backup": backup, "manual_removal": plan["changes"]["deleted"]}
+        # Move agent-created files into a recoverable quarantine, not unlink.
+        for path in plan["changes"]["deleted"]:
+            target = root / safe_path(path)
+            if target.is_symlink() or digest(target) != expected[path]["sha256"]:
+                raise ValueError("file changed during rollback: " + path)
+            dest = journal / "quarantine" / safe_path(path)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            # Copy and verify before unlink; works across filesystems.
+            with dest.open("xb") as f, target.open("rb") as src:
+                shutil.copyfileobj(src, f)
+                f.flush()
+                os.fsync(f.fileno())
+            if digest(dest) != digest(target):
+                raise ValueError("quarantine verification failed")
+            target.unlink()
+    (journal / "complete").touch(exist_ok=False)
+    return {**plan, "backup": backup, "journal": str(journal)}
 
 def main():
     p = argparse.ArgumentParser()
