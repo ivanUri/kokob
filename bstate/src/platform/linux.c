@@ -90,3 +90,73 @@ int bstate_mount_ro(const char *backing, const char *mountpoint) {
     close(rootfd); rootfd = -1;
     return rc;
 }
+
+#include <stdio.h>
+#include <sys/random.h>
+#include <stdint.h>
+static void *runtime_ctx;
+static const char *journal_path;
+extern int bstate_mutate(void *, const char *, const char *, const char *, int, int, const unsigned char *, size_t, int64_t, int);
+
+int bstate_open_journal(const char *path) {
+    int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -errno;
+    struct stat st;
+    if (fstat(fd, &st) || st.st_uid != geteuid() || (st.st_mode & 077)) { close(fd); return -EPERM; }
+    /* Until recovery exists, refuse any nonempty journal at startup. */
+    DIR *d = fdopendir(dup(fd));
+    if (!d) { close(fd); return -EIO; }
+    struct dirent *e;
+    int dirty = 0;
+    while ((e = readdir(d))) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) { dirty = 1; break; }
+    closedir(d);
+    if (dirty) { close(fd); return -EBUSY; }
+    return fd;
+}
+static int mutate(const char *path, int fd, const char *data, size_t len, off_t offset, int trunc) {
+    unsigned char random[16];
+    if (getrandom(random, sizeof(random), 0) != sizeof(random)) return -EIO;
+    char id[33];
+    for (int i = 0; i < 16; ++i) snprintf(id + 2*i, 3, "%02x", random[i]);
+    char *stage = NULL;
+    if (asprintf(&stage, "%s/%s.stage", journal_path, id) < 0) return -ENOMEM;
+    int s = open(stage, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (s < 0) { int e = errno; free(stage); return -e; }
+    int rc = bstate_mutate(runtime_ctx, id, path+1, stage, s, fd, (const unsigned char *)data, len, offset, trunc);
+    close(s); unlink(stage); free(stage);
+    return rc;
+}
+static int rw_open(const char *path, struct fuse_file_info *fi) {
+    if (fi->flags & (O_TRUNC | O_CREAT | O_APPEND)) return -EOPNOTSUPP;
+    int fd = resolve(path, (fi->flags & O_ACCMODE) == O_RDONLY ? O_RDONLY : O_RDWR);
+    if (fd < 0) return fd;
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1) { close(fd); return -EOPNOTSUPP; }
+    fi->fh = (uint64_t)fd;
+    fi->direct_io = 1;
+    return 0;
+}
+static int rw_write(const char *path, const char *buf, size_t len, off_t off, struct fuse_file_info *fi) {
+    if ((fi->flags & O_ACCMODE) == O_RDONLY) return -EBADF;
+    return mutate(path, (int)fi->fh, buf, len, off, 0);
+}
+static int rw_truncate(const char *path, off_t size, struct fuse_file_info *fi) {
+    int fd = fi ? (int)fi->fh : resolve(path, O_RDWR);
+    if (fd < 0) return fd;
+    int rc = mutate(path, fd, NULL, 0, size, 1);
+    if (!fi) close(fd);
+    return rc;
+}
+int bstate_mount_experimental(const char *backing, const char *mountpoint, const char *journal, void *ctx) {
+    /* Explicit experimental mode: operator must provide disjoint canonical paths. */
+    rootfd = open(backing, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (rootfd < 0) return -errno;
+    runtime_ctx = ctx; journal_path = journal;
+    struct fuse_operations ops = { .getattr = bs_getattr, .open = rw_open,
+        .read = bs_read, .release = bs_release, .readdir = bs_readdir,
+        .write = rw_write, .truncate = rw_truncate };
+    char *argv[] = { "bstate", "-f", "-s", "-o", "default_permissions", (char *)mountpoint, NULL };
+    int rc = fuse_main(6, argv, &ops, NULL);
+    close(rootfd); rootfd = -1; runtime_ctx = NULL; journal_path = NULL;
+    return rc;
+}
