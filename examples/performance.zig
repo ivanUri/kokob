@@ -25,8 +25,9 @@ pub fn main(init: std.process.Init) !void {
             file.* = .{ .id = rev.id, .path = args[4+i*2] };
         }
         try store.exportRevisionBatch(files);
-    } else if (!std.mem.eql(u8, mode, "reopen")) return error.InvalidArguments;
-    const json = try std.json.Stringify.valueAlloc(a, .{ .runtime = store.stats(), .wal = store.walIoStats(), .cache = store.cacheStats() }, .{}); defer a.free(json);
+    } else if (!std.mem.eql(u8, mode, "reopen") and !std.mem.eql(u8, mode, "plan")) return error.InvalidArguments;
+    const estimate = if (std.mem.eql(u8, mode, "plan")) try store.estimatePackConsolidation() else null;
+    const json = try std.json.Stringify.valueAlloc(a, .{ .runtime = store.stats(), .wal = store.walIoStats(), .cache = store.cacheStats(), .consolidation = estimate }, .{}); defer a.free(json);
     try std.Io.File.stdout().writeStreamingAll(init.io, json);
     try std.Io.File.stdout().writeStreamingAll(init.io, "\n");
 }
