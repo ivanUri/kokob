@@ -132,7 +132,7 @@ static int mutate(const char *path, int fd, const char *data, size_t len, off_t 
     return rc;
 }
 static int rw_open(const char *path, struct fuse_file_info *fi) {
-    if (fi->flags & (O_CREAT | O_APPEND)) return -EOPNOTSUPP;
+    if (fi->flags & O_CREAT) return -EOPNOTSUPP;
     if ((fi->flags & O_TRUNC) && (fi->flags & O_ACCMODE) == O_RDONLY) return -EINVAL;
     int fd = resolve(path, (fi->flags & O_ACCMODE) == O_RDONLY ? O_RDONLY : O_RDWR);
     if (fd < 0) return fd;
@@ -149,6 +149,11 @@ static int rw_open(const char *path, struct fuse_file_info *fi) {
 static int rw_write(const char *path, const char *buf, size_t len, off_t off, struct fuse_file_info *fi) {
     if ((fi->flags & O_ACCMODE) == O_RDONLY) return -EBADF;
     if (!len) return 0;
+    if (fi->flags & O_APPEND) {
+        struct stat st;
+        if (fstat((int)fi->fh, &st)) return -errno;
+        off = st.st_size;
+    }
     return mutate(path, (int)fi->fh, buf, len, off, 0);
 }
 static int rw_truncate(const char *path, off_t size, struct fuse_file_info *fi) {
