@@ -174,3 +174,42 @@ Run `zig test src/research/persistent_map.zig`, `zig test src/research/delta.zig
 
 ### SE copy/insert follow-up
 Experimental KOD1 wire codec uses bounded 32-byte aligned base block index, verified matches, copy/insert instructions, SHA256 base/target and bounded output. Adaptive policy compares actual wire size with raw and caller-supplied compressed cost; at most eight full candidates. Retention closure validates canonical inventory uniqueness and reachable depth-one dependencies; no physical deletion. No persistent similarity index, production codec registration, durable dependency graph, pack retirement or recovery integration yet. Tests authored, unrun. Run zig test src/research/delta_wire.zig and zig test src/research/delta_policy.zig. KOD1 is experimental and not a supported store format.
+
+## SE verification and next implementation queue — 2026-12-12
+
+User-supplied local JSON, tested commit and origin/main both `9413e41b2e5480bbd8c03342cfde0a84e5fd4d95`, macOS 15.3 arm64, Zig 0.17.1, 8 CPUs. 24/30 checks passed, zero failed, six Linux-only crash checks skipped. Architecture guard, root build/unit tests, Zstd, ReleaseFast, perf build, C ABI build/link/run, BState build and 2/2 tests, research modules 4/4, cross-process lock, portable process recovery and A7 bundle regression passed. This supersedes the earlier unrun status for these checks only; no production integration or Linux durability gate is closed.
+
+| Native workload (524288 logical bytes) | 0% duplicate | 90% duplicate |
+|---|---:|---:|
+| Store bytes | 547504 | 71668 |
+| New pack bytes | 527408 | 57728 |
+| Ingest seconds | 0.024686 | 0.020912 |
+| Reopen seconds | 0.002908 | 0.002876 |
+| Export seconds | 0.022503 | 0.019822 |
+| Plan seconds | 0.006425 | 0.003143 |
+| Content validations / reuses | 64 / 0 | 7 / 57 |
+
+Native ingest/export throughput: 20.25/22.22 MiB/s (unique), 23.91/25.22 MiB/s (duplicate). Duplicate store is 86.91% smaller than unique workload. Do not attribute timing improvements to SE prototypes; they are not integrated and cache/load conditions are uncontrolled.
+
+System: 64 files, 24 directories, 546443 logical bytes; checkpoint 2.596772/0.408607/0.298982 s; restore 3.646356 s; verify 0.151936 s, healthy; final store 593276 bytes; child peak RSS 30965760 bytes (not native SDK RSS). P1 1 MiB ingest/restore 11.7043/16.0852 MiB/s, 2 MiB 13.3205/21.2840 MiB/s, max dedup ratio 1.9654; all healthy. P4 12 cases, 2 readers, best loose/packed ingest 271.0035/175.5453 objects/s, all healthy; maxima are not matched-case comparisons.
+
+SE model: 30 versions, 7864320 logical bytes, fixed chunk unique payload 2162688 bytes, adjacent blob delta model 267364 bytes, elapsed 0.464364 s. Model savings 96.60% versus full copies and 87.64% versus fixed chunk payload. This is Python adjacent-version modeling, not measured Zig KOD1 or physical Core store size. It permits adjacent delta dependencies unlike the depth-one full-base policy; excludes full physical overhead. No Git/Restic/Borg comparison result supplied.
+
+### Active queue (SE11–SE20)
+
+All items below are pending; research unit tests passing does not close integration gates.
+
+| ID | Priority | Deliverable and acceptance gate |
+|---|---|---|
+| SE11 | P0 | Native Zig KOD1 benchmark: actual encoded bytes, encode/decode latency, throughput, peak RSS, verified reconstruction, full-base retention cost and random-read amplification. Deterministic sparse edits, insert/delete, unrelated and repetitive data. |
+| SE12 | P0 | Matched corpus Raw/Zstd/CDC/Delta comparison; count physical overhead and retained bases, report median/tail timings and memory; reject delta when net benefit is absent. |
+| SE13 | P0 | Persistent metadata prototype deletion, node reclamation and bounded memory; test old-root isolation, allocation failure, randomized reference-map equivalence. Compare with incremental hash-map overlay before selecting production structure. |
+| SE14 | P0 | Incremental metadata integration (PE6): avoid whole-map clone; preserve pre-WAL validation, allocation-free post-WAL publication, failure atomicity and replay equivalence. No unverified checkpoint authority. |
+| SE15 | P1 | Experimental versioned delta pack format behind explicit opt-in; stable logical SHA256 identity, bounded decoding, full-base-only dependency, reject unsupported/corrupt records. Gate on SE11/12 evidence. |
+| SE16 | P1 | Bounded persistent/rebuildable similarity index; deterministic candidate limits, verify matches, benchmark search cost and false candidates. |
+| SE17 | P1 | Durable dependency tracking derived from authenticated records; verify missing bases, cycles and depth; ensure base durability before dependent publication. |
+| SE18 | P1 | Dependency-aware GC and consolidation (SE8/PE7): retention closure, generation publication, crash-safe retirement, reader safety; no deletion before verification. |
+| SE19 | P1 | Linux delta persistence crash/fault matrix and corruption tests at publication boundaries; compare recovery with reference model; keep existing P0–P4 crash gates open until executed. |
+| SE20 | P1 | Actual matched-workload KokoB/Git/Restic/Borg comparison (SE10), verify restored bytes, measure total repository size, CPU/RSS and latency; disclose unavailable tools and differing semantics. |
+
+Execution order: SE11/12 and SE13 can proceed independently; SE14 depends on metadata design evidence; SE15–19 remain experimental until format, dependency and crash gates pass. SE20 may collect baselines early but final comparison requires integrated verified Core. Continue PE5/PE6 recovery and metadata work and Linux verification in parallel where independent. Do not weaken checksums, fsync or recovery semantics, introduce application-specific Core behavior, or claim performance gains from model results. Record actual implementation and verification separately.
