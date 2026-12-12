@@ -9,7 +9,7 @@ The filesystem is the first adapter, not the universal state model.
 From this directory: `zig build`. Linux experimental mount: `zig build -Dfuse=true` (libfuse3 required).
 Native tests: `zig build test`.
 
-## Native CLI (source implemented; current build not verified)
+## Native CLI (source implemented; locally verified on macOS)
 
 ```text
 bstate capture-staged STORE KEY FILE

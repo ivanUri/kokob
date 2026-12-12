@@ -12,7 +12,7 @@ KokoB is written in Zig and developed embedded-first. Its core is intended to be
 
 ## Development status
 
-P0–P4 are merged into `main`. P0 has historical verified evidence; the integrated P1–P4 code has not been built or tested in this execution session. P4 is partial; no release or performance certification. See [current execution queue](docs/NEXT_WORK.md) and [implementation status](docs/IMPLEMENTATION_STATUS.md). Do not run destructive maintenance on production data until verified.
+P0–P4 are merged into `main`. The current local snapshot `3f8662a` has passed the macOS debug/release builds, unit tests, optional Zstd, stateless C ABI smoke, examples, BState tests and the available benchmark/regression harnesses. Linux crash matrices remain blocked on the Ubuntu workflow, and this is not a release or power-loss certification. See the [Phase 0 baseline](reports/verification/PHASE_00_BASELINE.md), [current execution queue](docs/NEXT_WORK.md) and [implementation status](docs/IMPLEMENTATION_STATUS.md). Do not run destructive maintenance on production data until the relevant platform and durability gates are verified.
 
 ## About
 

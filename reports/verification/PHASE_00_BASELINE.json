@@ -1,0 +1,65 @@
+{
+  "schema": "kokob.verification.v1",
+  "phase": "PHASE_00_BASELINE",
+  "status": "PARTIAL",
+  "tested_commit": "3f8662abe7084fde9b7145749ff2e88c8ca40412",
+  "tested_at": "2026-12-13",
+  "environment": {
+    "platform": "macOS 15.3",
+    "kernel": "Darwin 24.3.0",
+    "architecture": "arm64",
+    "logical_cpus": 8,
+    "zig": "0.17.1",
+    "python": "3.15.2",
+    "filesystem": "APFS"
+  },
+  "commands": [
+    {"name": "architecture_guard", "status": "PASS", "command": "python3 scripts/check-architecture.py", "detail": "0 violations"},
+    {"name": "core_debug_build", "status": "PASS", "command": "zig build"},
+    {"name": "core_release_build", "status": "PASS", "command": "zig build -Doptimize=ReleaseFast"},
+    {"name": "core_unit_tests", "status": "PASS", "command": "zig build test"},
+    {"name": "zstd_build_and_tests", "status": "PASS", "command": "zig build -Dzstd=true; zig build test -Dzstd=true"},
+    {"name": "c_abi_build_link_runtime", "status": "PASS", "command": "zig build -Dc-abi=true; zig cc examples/identity.c ...; run identity"},
+    {"name": "examples", "status": "PASS", "command": "zig build example; zig build example-artifact; zig build example-state"},
+    {"name": "native_perf_and_se_build", "status": "PASS", "command": "zig build perf; zig build se-bench"},
+    {"name": "research_filtered_tests", "status": "PASS", "command": "zig build test -- --test-filter reclamation/incremental/similarity/dependency"},
+    {"name": "cross_process_lock", "status": "PASS", "command": "bash scripts/test-cross-process-lock.sh"},
+    {"name": "portable_process_crash", "status": "PASS", "command": "bash scripts/test-process-crash.sh"},
+    {"name": "a7_regression", "status": "PASS", "command": "python3 scripts/test-a7-bundle.py --bin ./zig-out/bin/kokob"},
+    {"name": "bstate_native", "status": "PASS", "command": "cd bstate && zig build && zig build test"},
+    {"name": "bstate_python_without_bin", "status": "PARTIAL", "command": "cd bstate && python3 -m unittest discover -v", "detail": "8 tests, 7 passed, 1 skipped"},
+    {"name": "bstate_python_with_bin", "status": "PASS", "command": "cd bstate && KOKOB_BIN=../zig-out/bin/kokob python3 -m unittest discover -v", "detail": "8/8 passed"},
+    {"name": "linux_crash_matrix", "status": "BLOCKED", "command": "bash scripts/test-crash-boundaries.sh; bash scripts/test-p1-crash.sh; bash scripts/test-p2-crash.sh; bash scripts/test-p3-crash.sh; bash scripts/test-p4-crash.sh; bash scripts/test-version-checkpoint-crash.sh", "detail": "macOS; documented skip exit 77; run via manual Ubuntu workflow"}
+  ],
+  "benchmarks": {
+    "native_unique": {"status": "PASS", "logical_bytes": 524288, "content_validations": 64, "new_pack_bytes": 527408},
+    "native_duplicate_90_percent": {"status": "PASS", "logical_bytes": 524288, "content_validations": 7, "validation_reuses": 57, "new_pack_bytes": 57728},
+    "se12": {"status": "PASS", "bytes_per_version": 131072, "versions": 17, "prefix_delta_bytes": 3328, "wire_delta_bytes": 3832, "all_reconstructed": true, "zstd": "PASS"},
+    "p1": {"status": "PASS", "raw_cases": 6, "zstd_cases": 4, "all_verify_healthy": true},
+    "p4": {"status": "PASS", "cases": 12, "all_verify_healthy": true},
+    "a7": {"status": "PASS", "index_prototypes": 3, "layout_prototypes": 2, "replay_event_sizes": [16, 64, 256]},
+    "system": {"status": "PASS", "files": 32, "directories": 24, "logical_bytes": 299078, "restore_content_match": true, "verify_status": "healthy", "store_bytes": 301892, "child_peak_rss_bytes": 30621696}
+  },
+  "capabilities": {
+    "core_wal_recovery": "VERIFIED_LOCAL_ONLY",
+    "p1_packed_content": "VERIFIED_LOCAL_ONLY",
+    "p2_versioned_objects": "VERIFIED_LOCAL_ONLY",
+    "p3_maintenance": "VERIFIED_LOCAL_ONLY",
+    "p4_sdk_performance": "VERIFIED_LOCAL_ONLY",
+    "bstate": "VERIFIED_LOCAL_ONLY",
+    "se11_se17": "VERIFIED_PROTOTYPE_ONLY",
+    "full_runtime_c_abi": "NOT_IMPLEMENTED",
+    "linux_crash_durability": "BLOCKED_ON_PLATFORM",
+    "power_loss_durability": "NOT_PROVEN"
+  },
+  "safety_decisions": {
+    "checkpoint": "WAL authoritative; KOVC opt-in only",
+    "pack_consolidation": "read-only planner; no pack retirement yet",
+    "retention": "preserve-all; no revision pruning or WAL truncation yet",
+    "c_abi": "stateless helpers for now; full runtime ABI deferred to SDK_ROADMAP.md",
+    "linux_verification": "GitHub Actions Ubuntu Linux runner",
+    "production_formats": "experimental formats disabled by default",
+    "core_architecture": "embedded, domain-neutral, Zig-first"
+  },
+  "not_proven": ["Linux crash matrices", "sudden power-loss durability", "Windows exact-head verification", "large-scale resource ceilings", "production promotion of research formats"]
+}

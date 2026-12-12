@@ -10,6 +10,12 @@
 **P0 CI evidence:** [run 48878963858](https://github.com/ivanUri/kokob/actions/runs/48878963858) — all jobs PASS; P1 not checked.  
 **Integrated build/test/CI:** Not run or inspected in this session. P0 evidence applies only to its earlier revision.
 
+## Current verification snapshot — 2026-12-13
+
+The current local verification was rerun at commit `3f8662abe7084fde9b7145749ff2e88c8ca40412` on macOS 15.3 arm64 with Zig 0.17.1 and Python 3.15.2. Architecture guard, debug/release builds, Core tests, Zstd build/tests, stateless C ABI build/link/runtime, examples, SE11/SE12, SE13/SE14/SE16/SE17 tests, P1/P4/A7/system benchmarks, BState native tests and BState Python 8/8 tests with `KOKOB_BIN` passed. The default BState Python run is 7 passed plus one documented skip when `KOKOB_BIN` is unset.
+
+This is **PARTIAL**, not a release certification: Linux crash matrices correctly skipped with exit 77 on macOS, and Linux/power-loss/Windows evidence remains open. Exact evidence is in [`reports/verification/PHASE_00_BASELINE.md`](../reports/verification/PHASE_00_BASELINE.md) and its JSON companion. Historical batch notes below remain historical and are not claims about the current head.
+
 ## Overall status
 
 **P0 historically PASS; P1–P4 merged, integrated exit gates OPEN (UNVERIFIED). P4 remains partial.**

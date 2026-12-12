@@ -255,3 +255,9 @@ All items below are pending; research unit tests passing does not close integrat
 | SE20 | P1 | Actual matched-workload KokoB/Git/Restic/Borg comparison (SE10), verify restored bytes, measure total repository size, CPU/RSS and latency; disclose unavailable tools and differing semantics. |
 
 Execution order: SE11/12 and SE13 can proceed independently; SE14 depends on metadata design evidence; SE15–19 remain experimental until format, dependency and crash gates pass. SE20 may collect baselines early but final comparison requires integrated verified Core. Continue PE5/PE6 recovery and metadata work and Linux verification in parallel where independent. Do not weaken checksums, fsync or recovery semantics, introduce application-specific Core behavior, or claim performance gains from model results. Record actual implementation and verification separately.
+
+## Phase 0 current baseline — 2026-12-13
+
+The current head `3f8662a` was rerun on macOS 15.3 arm64. Core, BState, research prototypes, examples, C stateless helpers and local benchmark/regression harnesses passed. The result is **PARTIAL** because all Linux persistence-boundary and crash scripts returned their documented skip code 77 on macOS. The manual Ubuntu workflow remains the required path for those gates. See [`reports/verification/PHASE_00_BASELINE.md`](../reports/verification/PHASE_00_BASELINE.md) and [`PHASE_00_BASELINE.json`](../reports/verification/PHASE_00_BASELINE.json).
+
+This evidence does not promote SE11–SE17 into Core, change WAL authority, enable KOVC recovery, retire packs, prune revisions, truncate WAL or expand the C ABI.

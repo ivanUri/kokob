@@ -1,6 +1,6 @@
 # C ABI contract — v1 identity helpers and future storage binding
 
-Status: stateless implementation present, unverified. Runtime store ABI is design only; no exported storage symbols or header declarations claim availability.
+Status: stateless implementation present; local build/link/runtime smoke verified on macOS for commit `3f8662a`. Runtime store ABI is design only; no exported storage symbols or header declarations claim availability.
 
 ## Current exported ABI
 - `kokob_abi_version()` returns major 1. `kokob_abi_features()` returns bits 0 (hash, parse, namespace/object IDs) and 1 (extended identity: hex formatting, snapshot ID, negotiation/status). A caller must link against the new library before calling new symbols; older v1 libraries lack these additive symbols.
@@ -17,4 +17,4 @@ Use status + caller-owned output buffers or size-query/copy pairs. No allocator 
 Proposed operations: open/close, put/get with explicit path or bounded byte stream, namespace/revision lookup, paginated enumeration, snapshot/diff/preview, checkpoint and verify. Destructive maintenance must keep existing explicit plan/token gate. Full storage FFI needs verified allocator ownership, std.Io lifetime, platform lock behavior, C linkage, cancellation and fault tests. Rust/Node wrappers remain gated until the contract is implemented and tested.
 
 ## Validation
-Build with `zig build -Dc-abi=true`, link examples/identity.c against installed library and run on supported platforms; verify golden vectors and invalid buffer cases. No linking or runtime verification performed in the A8 batch.
+Build with `zig build -Dc-abi=true`, link examples/identity.c against installed library and run on supported platforms; verify golden vectors and invalid buffer cases. The current Phase 0 run performed the build, link and identity runtime smoke on macOS. This does not promote the ABI to a full runtime/store ABI.
