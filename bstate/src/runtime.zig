@@ -26,6 +26,26 @@ pub const Runtime = struct {
     // This publishes a revision only; it does not authorize a backing mutation.
     pub fn capture(self: *Runtime, key: []const u8, staged: []const u8) !kokob.ids.RevisionId {
         try validateKey(key);
+        const object = objectKey(key);
+        return self.store.putRevision(self.namespace, &object, staged, "", true);
+    }
+
+    pub fn verifyRevision(self: *Runtime, a: std.mem.Allocator, key: []const u8, revision: []const u8, digest: []const u8) !void {
+        try validateKey(key);
+        var id: kokob.ids.RevisionId = undefined;
+        _ = try std.fmt.hexToBytes(&id.bytes, revision);
+        var record = try self.store.getRevision(id);
+        defer record.deinit(a);
+        const object = objectKey(key);
+        const expected = kokob.Store.objectId(self.namespace, &object);
+        if (!std.mem.eql(u8, &record.object.bytes, &expected.bytes)) return error.RevisionObjectMismatch;
+        const blob = try kokob.ids.BlobId.fromHex(digest);
+        const actual = record.blob orelse return error.MissingBeforeImage;
+        if (!std.mem.eql(u8, &actual.sha256, &blob.sha256)) return error.RevisionDigestMismatch;
+    }
+};
+
+fn objectKey(key: []const u8) [69]u8 {
         const hash = std.crypto.hash.sha2.Sha256;
         var digest: [hash.digest_length]u8 = undefined;
         hash.hash(key, &digest, .{});
@@ -33,9 +53,8 @@ pub const Runtime = struct {
         var object: [69]u8 = undefined;
         @memcpy(object[0..5], "file-");
         @memcpy(object[5..], &hex);
-        return self.store.putRevision(self.namespace, &object, staged, "", true);
-    }
-};
+        return object;
+}
 
 pub fn validateKey(key: []const u8) !void {
     if (key.len == 0 or key.len > 4096) return error.InvalidPath;
