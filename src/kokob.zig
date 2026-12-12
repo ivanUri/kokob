@@ -12,6 +12,9 @@ pub const Target = core.version_event.Target;
 pub const Revision = core.version.Revision;
 pub const SnapshotDiff = core.version.SnapshotDiff;
 pub const Diff = core.version.Diff;
+pub const MaintenanceMode = @import("storage/maintenance.zig").Mode;
+pub const MaintenancePlan = @import("storage/maintenance.zig").Plan;
+pub const MaintenanceResult = @import("storage/maintenance.zig").Result;
 pub const sdk_version = "0.1.0";
 
 /// Owns Engine and its lock. Close before moving to another owner; methods
@@ -73,6 +76,21 @@ pub const Store = struct {
     pub fn diff(self: *const Store, before: ids.RevisionId, after: ids.RevisionId) !Diff { return self.engine.versions.diff(before, after); }
     pub fn diffSnapshots(self: *const Store, before: ids.SnapshotId, after: ids.SnapshotId) !SnapshotDiff { return self.engine.versions.diffSnapshots(before, after); }
     pub fn pin(self: *Store, id: ids.BlobId, retain: bool) !void { try self.engine.setBlobPin(id, retain); }
+    pub fn planMaintenance(self: *Store, mode: MaintenanceMode) !MaintenancePlan {
+        return @import("storage/maintenance.zig").plan(&self.engine, mode);
+    }
+    pub fn applyMaintenance(self: *Store, mode: MaintenanceMode, token: []const u8) !MaintenanceResult {
+        return @import("storage/maintenance.zig").apply(&self.engine, mode, token);
+    }
+    pub fn repairCheckpoints(self: *Store) !void {
+        try @import("storage/maintenance.zig").repairCheckpoints(&self.engine);
+    }
+    pub fn repairBlob(self: *Store, id: ids.BlobId, source: []const u8) !void {
+        try @import("storage/maintenance.zig").repairBlob(&self.engine, id, source);
+    }
+    pub fn migrateBlob(self: *Store, id: ids.BlobId, retire: bool) !void {
+        try @import("storage/maintenance.zig").migrateLoose(&self.engine, id, retire);
+    }
     pub fn exportBundle(self: *Store, path: []const u8) !void { try self.engine.exportVersionBundle(path); }
     pub fn importBundle(self: *Store, path: []const u8) !void { try self.engine.importVersionBundle(path); }
 };

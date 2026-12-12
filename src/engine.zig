@@ -2119,3 +2119,74 @@ test "explicit derived checkpoint repair rebuilds both slots without new WAL tra
     try std.testing.expect(!report.checkpoint_image_fallback);
     try std.testing.expectEqual(@as(usize, 1), report.version_namespaces);
 }
+
+
+test "deferred checkpoint WAL replay preserves both catalog and version state" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path}); defer a.free(root);
+    const input = try a.print("{s}/input", .{root}); defer a.free(input);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = input, .data = "checkpoint test" });
+    {
+        var writer = try Engine.openWithOptions(a, std.testing.io, root, .{ .checkpoint_every_transactions = 0, .reuse_wal_handle = true });
+        defer writer.deinit();
+        try writer.putFiles(&.{ .{ .key = "a", .path = input }, .{ .key = "b", .path = input } }, false);
+        const ns = try writer.createNamespace("demo");
+        _ = try writer.putRevisionFile(ns, "item", input, "", false);
+        try std.testing.expectEqual(@as(u64, 1), writer.stats.catalog_clones);
+        try std.testing.expectEqual(@as(u64, 0), writer.stats.registry_clones);
+        try std.testing.expectEqual(@as(u64, 2), writer.stats.version_clones);
+        try std.testing.expectEqual(@as(u64, 0), writer.stats.checkpoint_attempts);
+        try std.testing.expect(writer.walIoStats().handle_reuses > 0);
+        try std.testing.expect(!writer.log.checkpoint_valid);
+    }
+    {
+        var reader = try Engine.openReadOnly(a, std.testing.io, root); defer reader.deinit();
+        try std.testing.expectEqual(@as(usize, 2), reader.catalog.entries.count());
+        try std.testing.expectEqual(@as(usize, 1), reader.versions.revisions.count());
+        const report = try reader.verifyInventory();
+        try std.testing.expectEqual(@as(usize, 0), report.missing_objects);
+    }
+    {
+        var writer = try Engine.openWithOptions(a, std.testing.io, root, .{ .checkpoint_every_transactions = 2 });
+        defer writer.deinit();
+        try writer.checkpointNow();
+        _ = try writer.createNamespace("next");
+        try std.testing.expectEqual(@as(u64, 1), writer.stats.checkpoint_successes);
+        _ = try writer.createNamespace("later");
+        try std.testing.expectEqual(@as(u64, 2), writer.stats.checkpoint_successes);
+    }
+    var reader = try Engine.openReadOnly(a, std.testing.io, root); defer reader.deinit();
+    try std.testing.expectEqual(@as(usize, 3), reader.versions.namespaces.count());
+    _ = try reader.verifyInventory();
+}
+
+test "batch duplicate or missing input cannot publish a partial catalog" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path}); defer a.free(root);
+    const input = try a.print("{s}/input", .{root}); defer a.free(input);
+    const missing = try a.print("{s}/missing", .{root}); defer a.free(missing);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = input, .data = "one" });
+    var writer = try Engine.open(a, std.testing.io, root); defer writer.deinit();
+    try std.testing.expectError(error.DuplicateCatalogKey, writer.putFiles(&.{ .{ .key = "a", .path = input }, .{ .key = "a", .path = input } }, false));
+    try std.testing.expectError(error.FileNotFound, writer.putFiles(&.{ .{ .key = "a", .path = input }, .{ .key = "b", .path = missing } }, false));
+    try std.testing.expectEqual(@as(usize, 0), writer.catalog.entries.count());
+    try std.testing.expectEqual(@as(u64, 0), writer.log.committed_transactions);
+    try std.testing.expect(!writer.log.poisoned);
+}
+
+test "strict range detects corruption outside returned interval" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path}); defer a.free(root);
+    var writer = try Engine.open(a, std.testing.io, root); defer writer.deinit();
+    const hex = try objects.put(a, std.testing.io, root, "abcdef");
+    const id = try ids.BlobId.fromHex(&hex);
+    const bytes = try writer.readBlobRange(id, 1, 2, .full_blob); defer a.free(bytes);
+    try std.testing.expectEqualStrings("bc", bytes);
+    const path = try objects.objectPath(a, root, &hex); defer a.free(path);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = "abcdeg" });
+    try std.testing.expectError(error.IntegrityCheckFailed, writer.readBlobRange(id, 1, 2, .full_blob));
+    try std.testing.expectError(error.IntegrityCheckFailed, writer.readBlobRange(id, 0, 0, .full_blob));
+}
