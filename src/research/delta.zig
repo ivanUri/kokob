@@ -1,0 +1,54 @@
+const std = @import("std");
+const A = std.mem.Allocator;
+pub const max_bytes = 4 * 1024 * 1024;
+pub const Digest = [32]u8;
+pub fn digest(bytes: []const u8) Digest {
+    var out: Digest = undefined;
+    std.crypto.hash.sha2.Sha256.hash(bytes,&out,.{});
+    return out;
+}
+/// Prefix/suffix similarity candidate; no unbounded search or chain.
+pub const Delta = struct {
+    base: Digest,
+    target: Digest,
+    prefix: usize,
+    suffix: usize,
+    middle: []u8,
+    pub fn deinit(self: Delta,a: A) void { a.free(self.middle); }
+    pub fn encodedCost(self: Delta) usize { return 80 + self.middle.len; }
+};
+pub fn encode(a: A, base: []const u8, target: []const u8) !Delta {
+    if (base.len > max_bytes or target.len > max_bytes) return error.DeltaLimit;
+    var p: usize = 0;
+    const limit = @min(base.len,target.len);
+    while (p < limit and base[p] == target[p]) : (p += 1) {}
+    var s: usize = 0;
+    while (s < limit-p and base[base.len-1-s] == target[target.len-1-s]) : (s += 1) {}
+    return .{ .base = digest(base), .target = digest(target), .prefix = p, .suffix = s, .middle = try a.dupe(u8,target[p..target.len-s]) };
+}
+pub fn decode(a: A, base: []const u8, d: Delta) ![]u8 {
+    if (base.len > max_bytes or d.middle.len > max_bytes) return error.DeltaLimit;
+    if (!std.mem.eql(u8,&digest(base),&d.base)) return error.InvalidBase;
+    if (d.prefix > base.len or d.suffix > base.len-d.prefix) return error.InvalidDelta;
+    if (d.middle.len > max_bytes-d.prefix-d.suffix) return error.DeltaLimit;
+    const out = try std.mem.concat(a,u8,&.{base[0..d.prefix],d.middle,base[base.len-d.suffix..]});
+    errdefer a.free(out);
+    if (!std.mem.eql(u8,&digest(out),&d.target)) return error.InvalidTarget;
+    return out;
+}
+/// Compare complete encoded costs supplied by the caller, not raw lengths alone.
+pub fn worthwhile(d: Delta, best_full_cost: usize, min_savings: usize) bool {
+    return d.encodedCost() < best_full_cost and best_full_cost-d.encodedCost() >= min_savings;
+}
+test "delta authenticates base and target and bounds ranges" {
+    const a = std.testing.allocator;
+    const d = try encode(a,"abcXYZdef","abc1234def");
+    defer d.deinit(a);
+    const out = try decode(a,"abcXYZdef",d); defer a.free(out);
+    try std.testing.expectEqualStrings("abc1234def",out);
+    try std.testing.expectError(error.InvalidBase,decode(a,"abc000def",d));
+    var bad = d; bad.prefix = 100;
+    try std.testing.expectError(error.InvalidDelta,decode(a,"abcXYZdef",bad));
+    bad = d; bad.target = @splat(0);
+    try std.testing.expectError(error.InvalidTarget,decode(a,"abcXYZdef",bad));
+}
