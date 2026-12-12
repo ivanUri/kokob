@@ -130,7 +130,9 @@ pub const Store = struct {
             if (self.store.index.entries.count() + self.pending.entries.count() >= Index.max_entries) return error.IndexLimit;
             const encoded = try pack.encodeWithPolicy(self.store.allocator, data, self.policy);
             defer self.store.allocator.free(encoded);
-            if (self.bytes.items.len + encoded.len + pack.seal_size > max_pack_bytes) try self.flush();
+            const prefix = if (self.bytes.items.len == 0) pack.seal_header.len else self.bytes.items.len;
+            if (prefix + encoded.len + pack.seal_size > max_pack_bytes) try self.flush();
+            if (pack.seal_header.len + encoded.len + pack.seal_size > max_pack_bytes) return error.InvalidChunkLength;
             if (self.bytes.items.len == 0) try self.bytes.appendSlice(self.store.allocator, pack.seal_header);
             const offset = self.bytes.items.len;
             const header = try pack.parseHeader(encoded);
@@ -157,6 +159,7 @@ pub const Store = struct {
             crash.hit("pack_linked");
             durability.syncParentDirectory(store.allocator, path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
             crash.hit("pack_directory_synced");
+            durability.syncDirectory(store.allocator, store.root) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
             var it = self.pending.entries.iterator();
             while (it.next()) |entry| {
                 store.index.entries.putAssumeCapacity(entry.key_ptr.*, entry.value_ptr.*);
