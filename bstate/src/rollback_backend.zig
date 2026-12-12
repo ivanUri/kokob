@@ -54,3 +54,28 @@ pub const Backend = struct {
         try rollback.verifyWorkspace(self.a, self.io, state.workspace, after.value);
     }
 };
+
+pub fn inspect(backend: Backend, state: tx.Record) !@import("rollback_reconcile.zig").Decision {
+    const before = try loader.load(backend.a, backend.rt, state.expected);
+    defer before.deinit();
+    const after = try loader.load(backend.a, backend.rt, state.target);
+    defer after.deinit();
+    return @import("rollback_reconcile.zig").decide(state.phase,
+        try classifyTree(backend, state.workspace, before.value, after.value),
+        try classifyTree(backend, state.original, before.value, after.value),
+        try classifyTree(backend, state.replacement, before.value, after.value));
+}
+
+fn classifyTree(backend: Backend, path: []const u8, before: @import("manifest.zig").Manifest, after: @import("manifest.zig").Manifest) !@import("rollback_reconcile.zig").Tree {
+    var dir = std.Io.Dir.cwd().openDir(backend.io, path, .{ .follow_symlinks = false }) catch |err| switch (err) {
+        error.FileNotFound => return .absent,
+        else => return err,
+    };
+    dir.close(backend.io);
+    return switch (try @import("recovery_state.zig").classify(backend.a, backend.io, path, before, after)) {
+        .unchanged => .expected,
+        .target_present => .target,
+        .ambiguous => .both,
+        .conflict => .unknown,
+    };
+}
