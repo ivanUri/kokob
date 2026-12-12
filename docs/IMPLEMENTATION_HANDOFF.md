@@ -551,3 +551,9 @@ Run P0–P4 regression and crash scripts, optional codec and C linkage, platform
 - `b4167ccc`: additive Engine.close() rejects active streaming batches without releasing engine lock; existing deinit requires all active handles closed.
 - `e8be99ca`: regression test for checked shutdown, cache clearing and writer completion.
 - Static implementation only; no build/test/CI executed. Remaining: persistence fault matrix and recovery compatibility verification; checked shutdown adoption in SDK callers. Exit gates remain open.
+
+
+## P0/P1 logic audit batch 6
+- `f1edc8c8`: additive Zig SDK Store.tryClose() and active-writer regression test; legacy close remains compatible with caller-owned handle lifetime contract.
+- `30c0a6b5`, `d6460c34`, `73e57530`: add pack_root_synced and content_root_synced crash hooks and extend existing Linux P1 process-kill matrix from 10 to 12 boundaries. These are process-kill tests, not power-loss tests.
+- Authored/unverified; no build, test or CI execution. Remaining exit-gate work: execute P0/P1 recovery and crash suites, validate full replay compatibility and resolve failures. No gate closed.
