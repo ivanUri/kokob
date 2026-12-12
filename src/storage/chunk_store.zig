@@ -160,6 +160,7 @@ pub const Store = struct {
             durability.syncParentDirectory(store.allocator, path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
             crash.hit("pack_directory_synced");
             durability.syncDirectory(store.allocator, store.root) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+            crash.hit("pack_root_synced");
             var it = self.pending.entries.iterator();
             while (it.next()) |entry| {
                 store.index.entries.putAssumeCapacity(entry.key_ptr.*, entry.value_ptr.*);
