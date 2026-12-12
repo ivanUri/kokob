@@ -974,3 +974,27 @@ test "invalid newest checkpoint falls back to older committed anchor" {
     try std.testing.expect(reopened.checkpoint_valid);
     try std.testing.expectEqual(@as(u64, 1), reopened.generation);
 }
+
+
+test "failed checkpoint publication preserves generation and retry slot" {
+    const a = std.testing.allocator;
+    const backend_mod = @import("backend.zig");
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
+    var log = try TestLog.init(a, &backend, "checkpoint-retry");
+    defer log.deinit();
+    try log.commitBatch(@splat(1), &.{"first"});
+    try log.checkpoint();
+    const generation = log.generation;
+    const sequence = log.checkpoint_sequence;
+    try log.commitBatch(@splat(2), &.{"second"});
+    backend.fail_rename = true;
+    try std.testing.expectError(error.InjectedRenameFailure, log.checkpoint());
+    try std.testing.expectEqual(generation, log.generation);
+    try std.testing.expectEqual(sequence, log.checkpoint_sequence);
+    backend.fail_rename = false;
+    try log.checkpoint();
+    try std.testing.expectEqual(generation + 1, log.generation);
+    try std.testing.expectEqual(log.next_sequence - 1, log.checkpoint_sequence);
+}
