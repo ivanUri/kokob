@@ -152,3 +152,6 @@ Build: zig build perf -Doptimize=ReleaseFast. Run: python3 scripts/benchmark-nat
 
 ### Shared pack follow-up
 PE2 multi-blob ingestion now shares a bounded chunk batch (4096 blobs, 262144 aggregate manifest entries); all packs finish before manifest publication and WAL commit. Source rehash retained. PE10 explicit packed batch chunk/compression policies added, default unchanged. Regression test checks shared pack, duplicate identity and reopen. Code unverified; failure injection, rollover and batch atomicity tests remain required. PE6 incremental projection and PE7 consolidation remain gated; no old pack retirement. Benchmark and policy tuning not yet measured.
+
+### PE7 consolidation estimate
+Read-only authenticated canonical-live-record packing estimate exposed through SDK and separate native benchmark plan phase. Existing inventory requires contiguous pack ordinals; estimate is not an executable retirement plan. No pack deletion or format change. PE6 remains pending: staged projection already borrows immutable event bytes but clones maps; incremental publication must preserve allocation-free post-WAL adoption. No build/test/CI run.
