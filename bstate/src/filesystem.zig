@@ -1,0 +1,171 @@
+const std = @import("std");
+const runtime = @import("runtime.zig");
+const loader = @import("state_load.zig");
+
+pub const max_bytes: u64 = 1024 * 1024 * 1024;
+
+pub fn hashFile(io: std.Io, path: []const u8) ![32]u8 {
+    const file = try std.Io.Dir.cwd().openFile(io, path, .{ .allow_directory = false, .follow_symlinks = false });
+    defer file.close(io);
+    const size = (try file.stat(io)).size;
+    if (size > max_bytes) return error.CaptureTooLarge;
+    var hash = std.crypto.hash.sha2.Sha256.init(.{});
+    var buf: [65536]u8 = undefined;
+    var offset: u64 = 0;
+    while (offset < size) {
+        const count: usize = @intCast(@min(size - offset, buf.len));
+        const n = try file.readPositionalAll(io, buf[0..count], offset);
+        if (n != count) return error.SourceChanged;
+        hash.update(buf[0..n]);
+        offset += n;
+    }
+    if ((try file.stat(io)).size != size) return error.SourceChanged;
+    return hash.finalResult();
+}
+
+/// Trusted local destination only. Root must not exist. On error the
+/// incomplete directory is retained for inspection, never reported complete.
+pub fn restoreFresh(a: std.mem.Allocator, io: std.Io, rt: *runtime.Runtime, name: []const u8, destination: []const u8) !void {
+    const parsed = try loader.load(a, rt, name);
+    defer parsed.deinit();
+    const cwd = std.Io.Dir.cwd();
+    try cwd.createDir(io, destination, .default_dir);
+    for (parsed.value.entries) |entry| {
+        const output = try std.fs.path.join(a, &.{ destination, entry.key });
+        defer a.free(output);
+        if (std.fs.path.dirname(output)) |parent| try cwd.createDirPath(io, parent);
+        try rt.exportVerified(a, entry.key, entry.revision, entry.sha256, output);
+        const digest = try hashFile(io, output);
+        const hex = std.fmt.bytesToHex(digest, .lower);
+        if (!std.ascii.eqlIgnoreCase(&hex, entry.sha256)) return error.RestoreDigestMismatch;
+    }
+}
+
+pub fn inventory(a: std.mem.Allocator, io: std.Io, root: []const u8) ![][]const u8 {
+    var dir = try std.Io.Dir.cwd().openDir(io, root, .{ .iterate = true, .follow_symlinks = false });
+    defer dir.close(io);
+    var rows: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (rows.items) |key| a.free(key);
+        rows.deinit(a);
+    }
+    try walk(a, io, dir, "", 0, &rows);
+    const Sort = struct {
+        fn less(_: void, lhs: []const u8, rhs: []const u8) bool { return std.mem.order(u8, lhs, rhs) == .lt; }
+    };
+    std.mem.sort([]const u8, rows.items, {}, Sort.less);
+    return rows.toOwnedSlice(a);
+}
+
+fn walk(a: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, prefix: []const u8, depth: usize, rows: *std.ArrayList([]const u8)) !void {
+    if (depth > 64) return error.TreeTooDeep;
+    var it = dir.iterate();
+    while (try it.next(io)) |entry| {
+        const key = if (prefix.len == 0) try a.dupe(u8, entry.name) else try std.fmt.allocPrint(a, "{s}/{s}", .{ prefix, entry.name });
+        defer a.free(key);
+        try runtime.validateKey(key);
+        switch (entry.kind) {
+            .directory => {
+                var sub = try dir.openDir(io, entry.name, .{ .iterate = true, .follow_symlinks = false });
+                defer sub.close(io);
+                try walk(a, io, sub, key, depth + 1, rows);
+            },
+            .file => {
+                if (rows.items.len >= 500) return error.TooManyEntries;
+                const owned = try a.dupe(u8, key);
+                errdefer a.free(owned);
+                try rows.append(a, owned);
+            },
+            else => return error.UnsupportedFileType,
+        }
+    }
+}
+
+pub fn freeInventory(a: std.mem.Allocator, keys: [][]const u8) void {
+    for (keys) |key| a.free(key);
+    a.free(keys);
+}
+
+fn stageFile(io: std.Io, source: []const u8, destination: []const u8, budget: u64) !u64 {
+    const cwd = std.Io.Dir.cwd();
+    const input = try cwd.openFile(io, source, .{ .allow_directory = false, .follow_symlinks = false });
+    defer input.close(io);
+    const size = (try input.stat(io)).size;
+    if (size > budget) return error.CaptureTooLarge;
+    const output = try cwd.createFile(io, destination, .{ .exclusive = true });
+    errdefer cwd.deleteFile(io, destination) catch {};
+    defer output.close(io);
+    var buf: [65536]u8 = undefined;
+    var offset: u64 = 0;
+    while (offset < size) {
+        const count: usize = @intCast(@min(size - offset, buf.len));
+        if (try input.readPositionalAll(io, buf[0..count], offset) != count) return error.SourceChanged;
+        try output.writePositionalAll(io, buf[0..count], offset);
+        offset += count;
+    }
+    if ((try input.stat(io)).size != size) return error.SourceChanged;
+    try output.sync(io);
+    return size;
+}
+
+pub fn captureQuiescent(a: std.mem.Allocator, io: std.Io, rt: *runtime.Runtime, name: []const u8, root: []const u8, staging: []const u8) !@import("kokob").ids.SnapshotId {
+    const keys = try inventory(a, io, root);
+    defer freeInventory(a, keys);
+    const entries = try a.alloc(@import("manifest.zig").Entry, keys.len);
+    defer a.free(entries);
+    const digests = try a.alloc([64]u8, keys.len);
+    defer a.free(digests);
+    const revisions = try a.alloc([32]u8, keys.len);
+    defer a.free(revisions);
+    var budget = max_bytes;
+    for (keys, 0..) |key, i| {
+        const path = try std.fs.path.join(a, &.{ root, key });
+        defer a.free(path);
+        digests[i] = std.fmt.bytesToHex(try hashFile(io, path), .lower);
+        const staged = try std.fmt.allocPrint(a, "{s}/{d}.stage", .{ staging, i });
+        defer a.free(staged);
+        budget -= try stageFile(io, path, staged, budget);
+        defer std.Io.Dir.cwd().deleteFile(io, staged) catch {};
+        const staged_hex = std.fmt.bytesToHex(try hashFile(io, staged), .lower);
+        if (!std.mem.eql(u8, &staged_hex, &digests[i])) return error.SourceChanged;
+        const id = try rt.capture(key, staged);
+        revisions[i] = std.fmt.bytesToHex(id.bytes, .lower);
+        try rt.verifyRevision(a, key, &revisions[i], &digests[i]);
+        entries[i] = .{ .key = key, .revision = &revisions[i], .sha256 = &digests[i] };
+    }
+    const final = try inventory(a, io, root);
+    defer freeInventory(a, final);
+    if (final.len != keys.len) return error.SourceChanged;
+    for (final, keys, 0..) |key, original, i| {
+        if (!std.mem.eql(u8, key, original)) return error.SourceChanged;
+        const path = try std.fs.path.join(a, &.{ root, key });
+        defer a.free(path);
+        const hex = std.fmt.bytesToHex(try hashFile(io, path), .lower);
+        if (!std.mem.eql(u8, &hex, &digests[i])) return error.SourceChanged;
+    }
+    return @import("checkpoint.zig").publish(a, rt, name, .{ .entries = entries });
+}
+
+fn containsPath(parent: []const u8, child: []const u8) bool {
+    if (std.mem.eql(u8, parent, child)) return true;
+    if (std.mem.eql(u8, parent, "/")) return true;
+    return child.len > parent.len and std.mem.startsWith(u8, child, parent) and child[parent.len] == '/';
+}
+
+/// Lexical guard for trusted canonical absolute POSIX paths. The caller
+/// must resolve aliases and exclude symlink ancestors before invocation.
+pub fn validateLayout(store: []const u8, source: []const u8, stage: []const u8) !void {
+    const paths = [_][]const u8{ store, source, stage };
+    for (paths, 0..) |path, i| {
+        if (path.len < 2 or path[0] != '/') return error.InvalidRoot;
+        try runtime.validateKey(path[1..]);
+        for (paths[0..i]) |other| {
+            if (containsPath(path, other) or containsPath(other, path)) return error.OverlappingRoots;
+        }
+    }
+}
+
+test "layout rejects nested roots but accepts siblings" {
+    try validateLayout("/store", "/source", "/stage");
+    try std.testing.expectError(error.OverlappingRoots, validateLayout("/source/store", "/source", "/stage"));
+}

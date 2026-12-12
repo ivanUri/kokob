@@ -12,6 +12,11 @@ import re
 import shutil
 import subprocess
 import tempfile
+import refs
+import managed
+from durable import sync_dir, mkdir_durable, publish_json, replace_verified
+from capture import capture_file, verify_inventory
+from recovery import inspect as inspect_recovery, resume
 
 NS = "bstate"
 MANIFEST = "__bstate_manifest_v1"
@@ -27,6 +32,14 @@ def safe_path(name):
     if any(not p or p in (".", "..") or ":" in p or "\\" in p or "\x00" in p for p in parts):
         raise ValueError("unsafe path: " + name)
     return Path(*parts)
+
+def unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate manifest key")
+        result[key] = value
+    return result
 
 class Store:
     def __init__(self, binary, root, native=None):
@@ -48,20 +61,32 @@ class Store:
         snap = self.call("snapshot-info", NS, name)
         # Locate manifest by its stable object ID, not by the current head.
         obj = next(x["object"] for x in self.call("objects", NS) if x["name"] == MANIFEST)
-        members = {x["revision"] for x in snap["items"]}
+        members = {x["revision"]: x["object"] for x in snap["items"]}
+        objects = {x["name"]: x["object"] for x in self.call("objects", NS)}
         rev = next(x["revision"] for x in snap["items"] if x["object"] == obj)
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "manifest.json"
             self.call("get-revision", rev, str(p))
-            data = json.loads(p.read_bytes())
+            if p.stat().st_size > 16 * 1024**2:
+                raise ValueError("manifest too large")
+            data = json.loads(p.read_bytes(), object_pairs_hook=unique_pairs)
         if data["version"] != 1 or data["name"] != name:
             raise ValueError("invalid manifest")
+        if not isinstance(data["files"], dict) or len(data["files"]) > 500:
+            raise ValueError("invalid manifest entries")
+        used = {rev}
         for path, row in data["files"].items():
             safe_path(path)
             if not HEX.fullmatch(row["revision"]) or row["revision"] not in members:
                 raise ValueError("manifest references nonmember revision")
+            key = "file-" + hashlib.sha256(path.encode()).hexdigest()
+            if row["revision"] in used or members[row["revision"]] != objects.get(key):
+                raise ValueError("manifest object mismatch")
+            used.add(row["revision"])
             if not re.fullmatch(r"[0-9a-f]{64}", row["sha256"]):
                 raise ValueError("invalid digest")
+        if used != set(members):
+            raise ValueError("unexpected snapshot members")
         return data["files"]
 
 @contextlib.contextmanager
@@ -112,22 +137,15 @@ def checkpoint(store, root, name, base, ignore=(), max_files=500, max_bytes=1024
         stage = Path(tmp) / "payload"
         pending = []
         total = 0
+        observed = {}
         for path, source in scan(root, ignore):
             if len(rows) >= max_files:
                 raise ValueError("file limit exceeded")
-            total += source.stat().st_size
-            if total > max_bytes:
-                raise ValueError("byte limit exceeded")
             safe_path(path)
-            before = source.stat()
             stage = Path(tmp) / ("payload-" + str(len(rows)))
-            shutil.copyfile(source, stage)
-            if stage.stat().st_size != before.st_size:
-                raise ValueError("file size changed during capture: " + path)
-            after = source.stat()
-            if (before.st_size, before.st_mtime_ns, before.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
-                raise ValueError("file changed during capture: " + path)
-            sha = digest(stage)
+            sha, size, stamp = capture_file(source, stage, max_bytes - total)
+            total += size
+            observed[path] = stamp
             if path in old and old[path]["sha256"] == sha:
                 rows[path] = old[path]
             else:
@@ -153,12 +171,13 @@ def checkpoint(store, root, name, base, ignore=(), max_files=500, max_bytes=1024
                 for (path, _, file), rev in zip(batch, ids):
                     rows[path]["revision"] = rev
                     file.unlink()
+        verify_inventory(root, scan, ignore, observed)
         stage = Path(tmp) / "manifest.json"
-        stage.write_text(json.dumps({"version": 1, "name": name, "files": rows}, sort_keys=True), encoding="utf-8")
+        stage.write_text(json.dumps({"version": 1, "name": name, "files": rows, "consistency": "quiescent-validated", "atomic": False}, sort_keys=True), encoding="utf-8")
         manifest = store.call("put", NS, MANIFEST, str(stage))["revision"]
         # Explicit membership prevents failed or older captures leaking into a checkpoint.
         store.call("snapshot-set", NS, name, manifest, *(r["revision"] for r in rows.values()))
-    return {"checkpoint": name, "files": len(rows)}
+    return {"checkpoint": name, "files": len(rows), "consistency": "quiescent-validated", "atomic": False}
 
 def diff(a, b):
     return {"added": sorted(b.keys() - a.keys()), "deleted": sorted(a.keys() - b.keys()),
@@ -203,46 +222,47 @@ def rollback(store, root, before, after, apply=False):
     checkpoint(store, root, backup, after)
     journal = store.root.with_name(store.root.name + ".rollback-" + backup)
     journal.mkdir()
+    sync_dir(journal.parent)
     record = {"backup": backup, "before": before, "after": after,
               "workspace": str(root), "plan": plan}
-    with (journal / "plan.json").open("x", encoding="utf-8") as f:
-        json.dump(record, f)
-        f.flush()
-        os.fsync(f.fileno())
+    publish_json(journal / "plan.json", record)
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "restore"
         restore(store, before, out)
         if rollback_plan(store, root, before, after)["conflicts"]:
             raise ValueError("workspace changed after backup")
         expected = store.manifest(after)
+        store_before = store.manifest(before)
         for path in plan["changes"]["added"] + plan["changes"]["modified"]:
             target = root / safe_path(path)
             if any(p.is_symlink() for p in [target, *target.parents]) or (digest(target) if target.is_file() else None) != expected.get(path, {}).get("sha256"):
                 raise ValueError("file changed during rollback: " + path)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as f:
-                staged = Path(f.name)
-                with (out / safe_path(path)).open("rb") as src:
-                    shutil.copyfileobj(src, f)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(staged, target)
+            replace_verified(out / safe_path(path), target,
+                             expected.get(path, {}).get("sha256"),
+                             store_before[path]["sha256"], digest)
         # Move agent-created files into a recoverable quarantine, not unlink.
         for path in plan["changes"]["deleted"]:
             target = root / safe_path(path)
-            if target.is_symlink() or digest(target) != expected[path]["sha256"]:
+            if any(p.is_symlink() for p in (target, *target.parents)) or digest(target) != expected[path]["sha256"]:
                 raise ValueError("file changed during rollback: " + path)
             dest = journal / "quarantine" / safe_path(path)
-            dest.parent.mkdir(parents=True, exist_ok=True)
+            mkdir_durable(dest.parent)
             # Copy and verify before unlink; works across filesystems.
             with dest.open("xb") as f, target.open("rb") as src:
                 shutil.copyfileobj(src, f)
                 f.flush()
                 os.fsync(f.fileno())
-            if digest(dest) != digest(target):
+            if digest(dest) != expected[path]["sha256"] or digest(target) != expected[path]["sha256"]:
                 raise ValueError("quarantine verification failed")
+            sync_dir(dest.parent)
             target.unlink()
-    (journal / "complete").touch(exist_ok=False)
+            sync_dir(target.parent)
+    if rollback_plan(store, root, before, before)["conflicts"]:
+        raise ValueError("rollback verification failed")
+    for path in plan["changes"]["deleted"]:
+        if (root / safe_path(path)).exists():
+            raise ValueError("deleted path still present")
+    publish_json(journal / "complete", {"verified": True})
     return {**plan, "backup": backup, "journal": str(journal)}
 
 def main():
@@ -259,6 +279,23 @@ def main():
     c.add_argument("--max-files", type=int, default=500)
     c.add_argument("--max-bytes", type=int, default=1024**3)
     sub.add_parser("list")
+    sub.add_parser("recover")
+    sub.add_parser("sessions")
+    sub.add_parser("refs")
+    mw = sub.add_parser("write")
+    mw.add_argument("workspace", type=Path)
+    mw.add_argument("path")
+    mw.add_argument("payload", type=Path)
+    mw.add_argument("--expected", required=True)
+    ref = sub.add_parser("ref-set")
+    ref.add_argument("name")
+    ref.add_argument("checkpoint")
+    expected = ref.add_mutually_exclusive_group(required=True)
+    expected.add_argument("--expected")
+    expected.add_argument("--create", action="store_true")
+    rr = sub.add_parser("resume")
+    rr.add_argument("workspace", type=Path)
+    rr.add_argument("journal", type=Path)
     rb = sub.add_parser("rollback")
     rb.add_argument("workspace", type=Path)
     rb.add_argument("before")
@@ -289,6 +326,26 @@ def main():
     elif a.command == "history":
         safe_path(a.path)
         result = s.call("history", NS, "file-" + hashlib.sha256(a.path.encode()).hexdigest())
+    elif a.command == "resume":
+        root = a.workspace.resolve()
+        if root == s.root or root in s.root.parents or s.root in root.parents:
+            raise ValueError("workspace and store must be disjoint")
+        with locked(s, root):
+            result = resume(s, a.journal, root, safe_path, digest, restore)
+    elif a.command == "write":
+        result = managed.replace_file(s, a.workspace, a.path, a.payload, a.expected, safe_path, digest, locked)
+    elif a.command == "refs":
+        with locked(s):
+            result = refs.read(s)
+    elif a.command == "ref-set":
+        with locked(s):
+            result = refs.update(s, a.name, a.checkpoint, a.expected)
+    elif a.command == "sessions":
+        directory = s.root.with_name(s.root.name + ".sessions")
+        result = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(directory.glob("*.json")) if p.is_file() and not p.is_symlink()]
+    elif a.command == "recover":
+        with locked(s):
+            result = inspect_recovery(s, safe_path, digest)
     elif a.command == "list":
         result = s.snapshots()
     elif a.command == "diff":
