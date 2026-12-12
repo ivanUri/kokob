@@ -1,0 +1,155 @@
+"""BState: workspace checkpoints backed by KokoB's version CLI."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+NS = "bstate"
+MANIFEST = "__bstate_manifest_v1"
+EXCLUDED = {".git", ".bstate", ".kokob", "node_modules", ".zig-cache", "zig-out", "__pycache__", ".env"}
+HEX = re.compile(r"[0-9a-f]{32}")
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+def safe_path(name):
+    parts = name.split("/")
+    if any(not p or p in (".", "..") or ":" in p or "\\" in p or "\x00" in p for p in parts):
+        raise ValueError("unsafe path: " + name)
+    return Path(*parts)
+
+class Store:
+    def __init__(self, binary, root):
+        self.binary = binary
+        self.root = root.resolve()
+    def call(self, *args):
+        result = subprocess.run([self.binary, "version", str(self.root), *args],
+                                check=True, stdout=subprocess.PIPE)
+        return json.loads(result.stdout) if result.stdout.strip() else None
+    def ensure(self):
+        if not self.root.exists():
+            self.call("namespace", NS)
+        elif not any(x["name"] == NS for x in self.call("namespaces")):
+            self.call("namespace", NS)
+    def snapshots(self):
+        return self.call("snapshots", NS)
+    def manifest(self, name):
+        snap = self.call("snapshot-info", NS, name)
+        # Locate manifest by its stable object ID, not by the current head.
+        obj = next(x["object"] for x in self.call("objects", NS) if x["name"] == MANIFEST)
+        members = {x["revision"] for x in snap["items"]}
+        rev = next(x["revision"] for x in snap["items"] if x["object"] == obj)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "manifest.json"
+            self.call("get-revision", rev, str(p))
+            data = json.loads(p.read_bytes())
+        if data["version"] != 1 or data["name"] != name:
+            raise ValueError("invalid manifest")
+        for path, row in data["files"].items():
+            safe_path(path)
+            if not HEX.fullmatch(row["revision"]) or row["revision"] not in members:
+                raise ValueError("manifest references nonmember revision")
+            if not re.fullmatch(r"[0-9a-f]{64}", row["sha256"]):
+                raise ValueError("invalid digest")
+        return data["files"]
+
+def scan(root):
+    def fail(err):
+        raise err
+    for directory, dirs, files in os.walk(root, followlinks=False, onerror=fail):
+        base = Path(directory)
+        dirs[:] = sorted(d for d in dirs if d not in EXCLUDED and not (base / d).is_symlink())
+        for name in sorted(files):
+            p = base / name
+            if name in EXCLUDED or name.startswith(".env.") or p.is_symlink():
+                continue
+            if not p.is_file():
+                raise ValueError("unsupported file: " + str(p))
+            yield p.relative_to(root).as_posix(), p
+
+def checkpoint(store, root, name, base):
+    if not root.is_dir() or store.root == root or root in store.root.parents or store.root in root.parents:
+        raise ValueError("workspace and store must be disjoint directories")
+    store.ensure()
+    if any(x["name"] == name for x in store.snapshots()):
+        raise ValueError("checkpoint already exists")
+    old = store.manifest(base) if base else {}
+    rows = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp) / "payload"
+        for path, source in scan(root):
+            safe_path(path)
+            before = source.stat()
+            shutil.copyfile(source, stage)
+            after = source.stat()
+            if (before.st_size, before.st_mtime_ns, before.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
+                raise ValueError("file changed during capture: " + path)
+            sha = digest(stage)
+            if path in old and old[path]["sha256"] == sha:
+                rows[path] = old[path]
+            else:
+                key = "file-" + hashlib.sha256(path.encode()).hexdigest()
+                rev = store.call("put", NS, key, str(stage))["revision"]
+                rows[path] = {"revision": rev, "sha256": sha}
+        stage.write_text(json.dumps({"version": 1, "name": name, "files": rows}, sort_keys=True), encoding="utf-8")
+        manifest = store.call("put", NS, MANIFEST, str(stage))["revision"]
+        # Explicit membership prevents failed or older captures leaking into a checkpoint.
+        store.call("snapshot-set", NS, name, manifest, *(r["revision"] for r in rows.values()))
+    return {"checkpoint": name, "files": len(rows)}
+
+def diff(a, b):
+    return {"added": sorted(b.keys() - a.keys()), "deleted": sorted(a.keys() - b.keys()),
+            "modified": sorted(k for k in a.keys() & b.keys() if a[k]["sha256"] != b[k]["sha256"])}
+
+def restore(store, name, output):
+    rows = store.manifest(name)
+    # Exclusive mkdir; never overwrite an existing workspace.
+    output.mkdir(parents=False, exist_ok=False)
+    try:
+        for path, row in sorted(rows.items()):
+            target = output / safe_path(path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            store.call("get-revision", row["revision"], str(target))
+            if digest(target) != row["sha256"]:
+                raise ValueError("restored digest mismatch: " + path)
+    except BaseException:
+        # Leave partial output for diagnosis; never recursively delete user files.
+        raise
+    return {"restored": len(rows), "output": str(output)}
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--bin", default="kokob")
+    p.add_argument("--store", required=True, type=Path)
+    sub = p.add_subparsers(dest="command", required=True)
+    c = sub.add_parser("checkpoint")
+    c.add_argument("workspace", type=Path)
+    c.add_argument("name")
+    c.add_argument("--base")
+    sub.add_parser("list")
+    d = sub.add_parser("diff")
+    d.add_argument("before")
+    d.add_argument("after")
+    e = sub.add_parser("restore")
+    e.add_argument("name")
+    e.add_argument("output", type=Path)
+    a = p.parse_args()
+    s = Store(a.bin, a.store)
+    if a.command == "checkpoint":
+        result = checkpoint(s, a.workspace.resolve(), a.name, a.base)
+    elif a.command == "list":
+        result = s.snapshots()
+    elif a.command == "diff":
+        result = diff(s.manifest(a.before), s.manifest(a.after))
+    else:
+        result = restore(s, a.name, a.output.absolute())
+    print(json.dumps(result, indent=2))
+
+if __name__ == "__main__":
+    main()
