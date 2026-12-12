@@ -226,6 +226,7 @@ pub fn verifyFile(io: std.Io, file: std.Io.File, digest: []const u8) !void {
         hasher.update(buffer[0..count]);
         offset += count;
     }
+    if ((try file.stat(io)).size != size) return error.IntegrityCheckFailed;
     var raw: [32]u8 = undefined;
     hasher.final(&raw);
     const actual = std.fmt.bytesToHex(raw, .lower);
@@ -238,4 +239,36 @@ pub fn verify(allocator: Allocator, io: std.Io, root: []const u8, digest: []cons
     const file = try std.Io.Dir.cwd().openFile(io, path, .{ .allow_directory = false, .follow_symlinks = false });
     defer file.close(io);
     try verifyFile(io, file, digest);
+}
+
+/// Re-establish durability of a previously published loose object before a
+/// new WAL reference can become durable, including an orphan from a failed put.
+pub fn verifyForCommit(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u8) !void {
+    const path = try objectPath(allocator, root, digest);
+    defer allocator.free(path);
+    const file = try std.Io.Dir.cwd().openFile(io, path, .{ .mode = .read_write, .allow_directory = false, .follow_symlinks = false });
+    defer file.close(io);
+    try verifyFile(io, file, digest);
+    try file.sync(io);
+    durability.syncParentDirectory(allocator, path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+    const shard = try allocator.print("{s}/objects/{s}", .{ root, digest[0..2] });
+    defer allocator.free(shard);
+    durability.syncParentDirectory(allocator, shard) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+    const outer = try allocator.print("{s}/objects", .{root});
+    defer allocator.free(outer);
+    durability.syncParentDirectory(allocator, outer) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+}
+
+test "commit validation rejects corrupt loose object and accepts intact orphan" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer a.free(root);
+    const digest = try put(a, std.testing.io, root, "orphan");
+    try verifyForCommit(a, std.testing.io, root, &digest);
+    const path = try objectPath(a, root, &digest);
+    defer a.free(path);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = "corrupt" });
+    try std.testing.expectError(error.IntegrityCheckFailed, verifyForCommit(a, std.testing.io, root, &digest));
 }
