@@ -574,3 +574,26 @@ test "finished writer cleanup does not require live store" {
     store = undefined;
     writer.deinit();
 }
+
+test "shared ingestion publishes distinct blobs in one pack and survives reopen" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path}); defer a.free(root);
+    const first = try a.print("{s}/first", .{root}); defer a.free(first);
+    const second = try a.print("{s}/second", .{root}); defer a.free(second);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = first, .data = "first payload" });
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = second, .data = "second payload" });
+    var ids_out: [3]ids.BlobId = undefined;
+    {
+        var store = try Store.open(a, std.testing.io, root); defer store.deinit();
+        const result = try store.putFilesShared(&.{first, second, first}, .{}, null); defer a.free(result);
+        @memcpy(&ids_out, result);
+        try std.testing.expectEqual(result[0], result[2]);
+        try std.testing.expectEqual(@as(u64, 2), store.chunks.next_id);
+    }
+    var store = try Store.openReadOnly(a, std.testing.io, root); defer store.deinit();
+    for (ids_out, [_][]const u8{"first payload", "second payload", "first payload"}) |id, expected| {
+        const data = try store.get(id.sha256); defer a.free(data);
+        try std.testing.expectEqualStrings(expected, data);
+    }
+}
