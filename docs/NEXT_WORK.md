@@ -1,0 +1,54 @@
+# KokoB — Post-merge execution queue
+
+Date: 2026-12-12. Branch: main.
+Integrated code baseline: `721e915f292239c613f94d1a97407a1e20f8b227`.
+Verified Git tree identity: `fab14dc7e160863ed0c4ce0a3a59bbcde2d82b19` equals P4 head `7edbb297de64e3c843eda7a88e48de14ae1d900f`.
+
+## Integration
+| Phase | PR | Merge SHA | Verification |
+|---|---|---|---|
+| P0 | #4 | a9b2050b49ae82dc34d7b69c98ea141bae300dc1 | Historical PASS only |
+| P1 | #5 | b1316f0cfe5461198d8200539de826f57f2844be | OPEN |
+| P2 | #6 | 14e5fcc4d0c54ef585d85ff66f33350db7c8e08e | OPEN |
+| P3 | #7 | dfa62df7677a564d703ee44d2a3d90313715c94f | OPEN |
+| P4 | #8 | 721e915f292239c613f94d1a97407a1e20f8b227 | OPEN; partial |
+
+All P1–P4 commits retained. No CI inspection, build, test execution or benchmark in this session. Historical P0 feature branches are superseded development history, not part of the P1–P4 merge; no wholesale merge of divergent old implementations. Review individual missing changes only if needed. No branch deletion.
+
+## A. Code-first now — add tests but defer executing them
+
+These tasks can be authored using current source and contracts. Not a guarantee that they compile or are safe for production. Keep changes small and default durability/recovery unchanged. New writes to existing data formats require later verification.
+
+| Order | Task | Source and acceptance criteria |
+|---|---|---|
+| A1 | P2 derived checkpoint candidate | `checkpoint_image.zig` currently KOCI v2 stores catalog/registry only; `version_state.zig` provides KOVJ journal encode/decode; `engine.zig` replays P2 WAL. Write bounded, versioned codec for derived version projection, exact generation/sequence/digest anchor and corruption rejection. Shadow/opt-in only; do not trust image for default recovery until verified. Add v1/v2 compatibility, truncated image, divergent projection, suffix replay and missing image tests. Journal-only image saves WAL traversal at best, not reconstruction cost; do not claim O(1) startup. |
+| A2 | Read-only Zig SDK completeness | `src/kokob.zig` lacks public owned revision metadata/head records, snapshot member listing, namespace/object/tag enumeration, lookup of tags and bounded pagination. Provide deterministic order, explicit cursor/buffer lifetime, limits and error contract; no extra database. |
+| A3 | Detailed comparison & restore previews | Add snapshot diff item lists and read-only restore plan for full/selected snapshot, including affected object IDs and old/new heads. No state change; preserve existing restore semantics. |
+| A4 | Format validation and compatibility documentation | Add standalone format capability inspector, bounded header validation, supported-version matrix, malformed bundle cases, short-read and allocation-limit tests. Unknown format fail closed in new tooling. Do not claim new marker can retroactively block old executables that ignore it. Design actual writer compatibility barrier separately. |
+| A5 | Resource & amplification counters | Instrument logical bytes, physical payload/metadata bytes, WAL bytes, sync/handle calls, checkpoint/replay work, cache counters, staging allocations where measurable. Per-session counters; do not equate logical counters with OS write amplification. No change to sync/hash policy. |
+| A6 | SDK examples and pure helpers | Domain-neutral file/tree manifest adapter, artifact/dataset example, Koko State example outside core, explicit stable paths and caller-supplied metadata. No automatic filesystem deletion or overwriting user's source tree. Document API ownership. |
+| A7 | Benchmarks and fault coverage | Extend scripts to compare sorted/hash index prototypes and single-file vs segmented synthetic layouts outside production path; add operation latency samples, replay scaling, peak RSS, import interruption and P3 maintenance failure tests. Test-only prototypes cannot select production architecture until measured. |
+| A8 | Binding design and non-I/O C helpers | Add documented error/status ABI, ownership/version negotiation, opaque handle API design and identity golden vectors. Full runtime/store handle implementation is gated by verified Zig Io and lifecycle contract. |
+
+Next implementation: A1 in isolation, then A2/A3 in parallelizable commits. Do not reimplement existing SDK/cache/batch/WAL features. Keep no-test code-first tasks clearly UNVERIFIED.
+
+## B. Requires verification before enabling or choosing implementation
+| Task | Reason / prerequisite |
+|---|---|
+| Default version checkpoint recovery | Exact anchor, independent replay equivalence, corrupt/missing image fallback, suffix replay and crash boundary matrix. Derived image never authoritative; no WAL removal. |
+| Old-reader compatibility barrier / format rollout | Verify actual historical binaries and upgrade/downgrade behavior, including old binaries skipping WAL prefix via checkpoint. No false retrofit promise. |
+| Cross-pack consolidation / empty ordinal retirement | Requires durable layout-generation switch or equivalent; verify every intermediate crash state, roots and locators. Existing ordinal-preserving compaction remains only unverified baseline. |
+| Age/count revision pruning, WAL truncation | Explicit retention semantics, pins/tags/snapshots reachability, backups, crash proof; no auto deletion. |
+| Persistent maps, LSM, alternative layouts | Measure memory, staging, rebuild and I/O costs before choosing. Current maps and packs retained. |
+| Independent transaction group commit / concurrent reader-writer MVCC | Needs durable acknowledgment semantics, failure outcomes, isolation and lock/platform evidence. |
+| Full C store ABI / Rust / Node SDK | Confirm Zig SDK and Io lifecycle, allocator ownership, error mapping, ABI linking on target OS before integrating runtime bindings. |
+| Production deployment | Integrated build, unit, platform lock, P0–P4 crash scripts, corruption/fault tests, benchmarks. Windows destructive maintenance remains unsupported. |
+
+## C. Concentrated verification when requested
+1. Pin exact integrated SHA and Zig 0.17.1 (confirm toolchain availability); run build/test, optional Zstd and C ABI build/link.
+2. Run P0 deterministic fault and cross-process lock tests, P1 content/crash/codec tests, P2 graph/bundle/corruption, P3 GC/repair/migration crash, P4 batching/checkpoint/cache/replay tests. Run Linux process-kill scripts for P0–P4; platform matrix for builds/unit/locks.
+3. Run P1/P4 benchmark harnesses plus replay, maintenance and index/layout experiments; record environment, throughput, per-operation latency, RSS, amplification and limitations.
+4. Fix failures, rerun on exact changed SHA, certify each gate independently. Keep production GC/repair/migration disabled operationally until evidence exists.
+
+## Resume rule
+Read latest main and current docs first. Code-first means write tests with implementation, not skip correctness or invent success. No checking CI until user requests it. Never force push. No automatic deletion, relaxed fsync/checksum, silent format changes or new application-specific features in core. Historical status sections are audit records, not current instructions.

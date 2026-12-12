@@ -10,6 +10,10 @@ It is data-format agnostic and use-case agnostic. KokoB does not need to know wh
 
 KokoB is written in Zig and developed embedded-first. Its core is intended to be usable as a library without requiring a separate server. A CLI, language bindings and optional server can be built around the same engine.
 
+## Development status
+
+P0–P4 are merged into `main`. P0 has historical verified evidence; the integrated P1–P4 code has not been built or tested in this execution session. P4 is partial; no release or performance certification. See [current execution queue](docs/NEXT_WORK.md) and [implementation status](docs/IMPLEMENTATION_STATUS.md). Do not run destructive maintenance on production data until verified.
+
 ## About
 
 KokoB is an embedded, versioned storage engine for data with repeated content and incremental changes. It combines content-addressed storage, deduplication, immutable revisions, snapshots, integrity verification and efficient restoration behind a small, composable API.
@@ -379,7 +383,7 @@ MIT. See LICENSE.
 
 ## Development continuation
 
-See [Implementation Handoff](docs/IMPLEMENTATION_HANDOFF.md) for the ordered P0 exit gate, P1–P4 implementation tasks, known limitations and session continuation protocol. P0 passed its documented exit gate and is merged. P1 implementation is pending build/test and benchmark verification.
+See [Implementation Handoff](docs/IMPLEMENTATION_HANDOFF.md) for the ordered P0 exit gate, P1–P4 implementation tasks, known limitations and session continuation protocol. P0 passed its documented historical exit gate. P1–P4 are now merged; integrated verification is pending.
 
 
 ## Reliable local store and integrity verification

@@ -1,6 +1,6 @@
 # KokoB Data Model
 
-**Status:** P2 baseline implemented (UNVERIFIED); remaining conceptual entities are proposed  
+**Status:** P0–P4 merged; P2/P3 model implemented (UNVERIFIED); remaining conceptual entities are proposed  
 **Purpose:** Define general-purpose concepts without binding KokoB to one application domain.
 
 ## 1. Design rule
@@ -143,3 +143,6 @@ Large ingest/read operations must support streaming.
 - Logical identity, retention and on-disk formats unchanged. Per-handle options and runtime counters are not persisted.
 - Version projection staging borrows the immutable old event prefix, owns appended events, copies maps, and adopts ownership only after durable commit. No pruning or persistent map introduced.
 - Cached chunks are authenticated logical bytes private to one read-only session, not authority for integrity verification. Range mode explicitly selects full blob or touched-chunk authentication.
+
+## 13. Next-work boundary
+No new persistence format is certified by the integration merge. P2 checkpoint candidate must preserve canonical IDs, revision parent links, current heads, tags, pins and exact event ordinal. Derived images cannot authorize deletion or replace the WAL. Public read APIs may expose owned metadata and paginated results without changing the model. See [NEXT_WORK.md](NEXT_WORK.md).

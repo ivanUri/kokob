@@ -1,20 +1,20 @@
 # KokoB Implementation Status
 
 **Last verified:** 2026-12-12 04:16 Asia/Ho_Chi_Minh  
-**Branch:** `feature/p4-performance-sdk`  
-**Base main SHA:** `a9b2050b49ae82dc34d7b69c98ea141bae300dc1`  
-**Latest P4 code:** `d9ce4317e9889acb5505621b9ba04b29aadc8e28` (UNVERIFIED).
+**Branch:** `main`  
+**Integrated code baseline:** `721e915f292239c613f94d1a97407a1e20f8b227`  
+**Latest P4 source tree:** `fab14dc7e160863ed0c4ce0a3a59bbcde2d82b19` (UNVERIFIED).
 **Last verified P0 PR head:** `b90f45f9101147fb4c5aaa72b9734df9784f76cd`  
-**Parent PR:** [#7 — P3 Maintenance Engine](https://github.com/ivanUri/kokob/pull/7)  
+**Merged PRs:** #5, #6, #7, #8  
 **Toolchain:** Zig 0.17.1  
 **P0 CI evidence:** [run 48878963858](https://github.com/ivanUri/kokob/actions/runs/48878963858) — all jobs PASS; P1 not checked.  
-**Local build:** Not run in this execution environment; exact-head GitHub Actions is the build/test evidence.
+**Integrated build/test/CI:** Not run or inspected in this session. P0 evidence applies only to its earlier revision.
 
 ## Overall status
 
-**P0 Reliable Local Store: PASS and merged. P1/P2/P3 implementation and P4 core pushed; verification deferred, exit gates OPEN.**
+**P0 historically PASS; P1–P4 merged, integrated exit gates OPEN (UNVERIFIED). P4 remains partial.**
 
-P0 is complete under the documented durability contract. P1 code is present on PR #5 and is not certified by P0 results.
+> **Current integration baseline (2026-12-12):** P0–P4 are merged into main. P0 passed on its earlier verified revision; no build, tests, CI review or benchmark was performed on the integrated P1–P4 tree. Historical batch notes below describe their status at the time, not the current branch state. Use [NEXT_WORK.md](NEXT_WORK.md) for the current execution order.
 
 ## Core invariants
 
@@ -132,7 +132,7 @@ See final P1 batch entry below for coverage, limits, and unrun verification comm
 
 **Status: IMPLEMENTED / UNVERIFIED for the implemented scope. P1 exit gate remains OPEN.** No build, test, CI polling or benchmark execution was performed in this batch, at the user's request. Do not infer a successful build from these commits.
 
-- Branch: `feature/p1-streaming-content-engine`, PR [#5](https://github.com/ivanUri/kokob/pull/5). P0 merged at `a9b2050b49ae82dc34d7b69c98ea141bae300dc1`; P1 is not merged.
+- Branch: `feature/p1-streaming-content-engine`, PR [#5](https://github.com/ivanUri/kokob/pull/5). P0 merged at `a9b2050b49ae82dc34d7b69c98ea141bae300dc1`; P1 was not merged at the time of that batch; now merged.
 - `fcf3f2c`: streaming writer, incremental SHA-256, file import/export, cancellation and regression tests.
 - `e27abc9`: immutable multi-record packs, atomic rotation, sealed envelope, index rebuild, positional reads, optional Zstandard.
 - `eeba188`: Engine/WAL integration, mixed loose/packed snapshots, partial read and integrity metrics.
@@ -166,14 +166,14 @@ bash scripts/test-p1-crash.sh
 zig build -Doptimize=ReleaseFast -Dzstd=true
 python3 scripts/benchmark-p1.py --zstd --mib 16 64 256 --rounds 3 --build-mode ReleaseFast --filesystem <filesystem>
 ```
-The Zstd commands require compatible system libzstd. Re-run P0 regression matrix. Record exact commit, OS/filesystem, linked codec version, throughput, latency, peak RSS and exact reconstruction; `--rss-limit-mib` enforces an explicit Linux budget. Cache is uncontrolled. No CI check until requested. Fix failures and merge only after verification; P1 exit gate remains OPEN.
+The Zstd commands require compatible system libzstd. Re-run P0 regression matrix. Record exact commit, OS/filesystem, linked codec version, throughput, latency, peak RSS and exact reconstruction; `--rss-limit-mib` enforces an explicit Linux budget. Cache is uncontrolled. No CI check until requested. Fix failures before certification; P1 was subsequently merged at user request without verification; exit gate remains OPEN.
 
 
 ## P2 Versioned Object Engine — implementation batch 2026-12-12
 
 **Status: IMPLEMENTED / UNVERIFIED for the scope below. P2 exit gate OPEN. P1 exit gate remains OPEN.** User requests code-first development: no local build, unit test, CI polling, or benchmark execution in this batch. No successful runtime result is claimed.
 
-Branch: `feature/p2-versioned-object-engine` (stacked on P1 head `92d2403c97689e75f8fa77103e95e9380f7e3182`, PR #5). P0 remains merged into main at `a9b2050b49ae82dc34d7b69c98ea141bae300dc1`. P1 and P2 are not merged.
+Branch: `feature/p2-versioned-object-engine` (stacked on P1 head `92d2403c97689e75f8fa77103e95e9380f7e3182`, PR #5). P0 remains merged into main at `a9b2050b49ae82dc34d7b69c98ea141bae300dc1`. P1 and P2 were not merged at that time; now merged.
 
 | Task | Implemented | Remaining validation / limits |
 |---|---|---|
@@ -220,7 +220,7 @@ Next: P3 maintenance/GC design and implementation only with explicit retention p
 
 **Status: IMPLEMENTED / UNVERIFIED for the scoped functions below. P1/P2/P3 exit gates OPEN.** User requested code-first, no CI inspection, local build, test, or benchmark execution in this batch. No runtime, durability, or reclaimed-space measurement is claimed.
 
-Branch: `feature/p3-maintenance-engine` (stacked on P2 `56cae9b6a2ba4a2f21549653a58bce8492c01e27`, PR #6, which stacks on P1 PR #5). P0 alone is merged and verified at `a9b2050b49ae82dc34d7b69c98ea141bae300dc1`.
+Branch: `feature/p3-maintenance-engine` (stacked on P2 `56cae9b6a2ba4a2f21549653a58bce8492c01e27`, PR #6, which stacks on P1 PR #5). At the time of this batch, P0 alone was merged and verified at `a9b2050b49ae82dc34d7b69c98ea141bae300dc1`.
 
 | Task | Implemented | Remaining limits / verification |
 |---|---|---|
@@ -270,7 +270,7 @@ Run platform lock tests, P1 benchmarks, malformed-bundle/format compatibility te
 
 **Status: CORE IMPLEMENTED / UNVERIFIED; P4 is partial and exit gate OPEN. P1/P2/P3 exit gates also OPEN.** No build, tests, CI inspection, or benchmark execution at the user's code-first request. No measured speedup or memory reduction is claimed.
 
-Branch: `feature/p4-performance-sdk`, stacked on P3 head `49123cfafee7dd3e3cb425d94444e3735c9b3c89` (PR #7), P2 PR #6, P1 PR #5. Only P0 is verified and merged.
+Branch: `feature/p4-performance-sdk`, stacked on P3 head `49123cfafee7dd3e3cb425d94444e3735c9b3c89` (PR #7), P2 PR #6, P1 PR #5. At the time of this batch only P0 was verified and merged; all four subsequent PRs are now merged, not verified.
 
 | Work item | Implemented | Remaining work |
 |---|---|---|
@@ -323,4 +323,4 @@ python3 scripts/benchmark-p4.py --objects 128 --object-kib 64 --rounds 3 --reade
 ```
 C link command shown for POSIX; platform paths/link flags may differ. Optional Zstd requires compatible system libzstd. Run P0 platform lock tests, prior P1 benchmark and P2/P3 outstanding gates too. P4 crash script tests atomic two-key batch with manual checkpoint and handle reuse at five WAL publication boundaries. Benchmark timings include process startup and report per-session latencies (not per-operation tail latency); uncontrolled OS cache; no measured results yet. Add separate per-operation latency, amplification, index/layout comparisons before declaring P4 complete. Cross-platform CI/build and C linkage are unverified. P4 remains OPEN, no merges requested.
 
-Next: finish remaining P4 items and/or concentrated verification on user's request. Do not certify P1–P4 without evidence.
+Next (superseded by NEXT_WORK.md): finish remaining P4 items and/or concentrated verification on user's request. Do not certify P1–P4 without evidence.

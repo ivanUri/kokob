@@ -1,5 +1,7 @@
 # KokoB Roadmap
 
+Current integration: P0–P4 merged into main; P1–P4 UNVERIFIED. [Current code-first queue and verification blockers](NEXT_WORK.md). Checked items mean implemented source, not tested, except explicitly dated P0 evidence.
+
 The roadmap is use-case neutral. It prioritizes correctness and a stable general-purpose storage contract before application integrations.
 
 ## Phase 0 — Design baseline
@@ -72,7 +74,7 @@ The roadmap is use-case neutral. It prioritizes correctness and a stable general
 
 ## Phase 2 — Content storage (P1)
 
-**Implementation batch pushed — UNVERIFIED. Exit gate OPEN.**
+**Implementation merged — UNVERIFIED. Exit gate OPEN.**
 - [x] Bounded streaming writer/import/export with finish and abort.
 - [x] Incremental fixed-size and gear v1 chunker; full versioned configuration.
 - [x] Strong blob/chunk/pack identifier boundaries; SHA-256 compatibility.
@@ -86,11 +88,11 @@ The roadmap is use-case neutral. It prioritizes correctness and a stable general
 - [x] Storage statistics and deterministic benchmark script.
 - [ ] Execute build/tests including optional codec, P0 regression and P1 crash matrix.
 - [ ] Measure fixed vs gear (not FastCDC), throughput and RSS.
-- [ ] Review dependency pin/distribution policy and merge after verification.
+- [ ] Review dependency pin/distribution policy; certify only after verification.
 
 ## Phase 3 — Versioned object engine (P2)
 
-**Implementation pushed — UNVERIFIED; exit gate OPEN.**
+**Implementation merged — UNVERIFIED; exit gate OPEN.**
 - [x] Explicit namespaces and stable logical objects.
 - [x] Immutable revisions, parent links, tombstones, logical content IDs.
 - [x] Full namespace and explicit-set immutable snapshots.
@@ -106,7 +108,7 @@ The roadmap is use-case neutral. It prioritizes correctness and a stable general
 
 ## Phase 4 — Maintenance and scale (P3/P4)
 
-### P3 maintenance — implementation pushed, UNVERIFIED
+### P3 maintenance — implementation merged, UNVERIFIED
 - [x] Shared retention roots for verification and maintenance; explicit transactional blob pins.
 - [x] Read-only dry-run, exact plan token, exclusive-lock replan, fail-closed checks.
 - [x] Mark-and-sweep of unrooted loose objects and manifests.
@@ -154,3 +156,6 @@ The roadmap is use-case neutral. It prioritizes correctness and a stable general
 - Vector search.
 - Domain-specific schemas in the core.
 - Mandatory delta encoding.
+
+## Active post-merge queue
+See [NEXT_WORK.md](NEXT_WORK.md). First: derived version checkpoint codec and opt-in integration design (no default recovery change), read-only SDK completeness, portable format validation, instrumentation, domain-neutral adapters and benchmark harnesses. Defer production activation of new formats and destructive maintenance until verification. Defer index architecture selection, group commit and concurrency redesign until measured evidence.

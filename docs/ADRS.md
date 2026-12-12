@@ -457,3 +457,9 @@ The read-only verifier emits one of five statuses:
 **Status:** Implemented partially; verification pending.
 - Public Zig module `kokob`, candidate v0.1 facade, explicit allocator/Io/session/owned-buffer contracts. CLI perf JSON and examples.
 - Optional C ABI v1 covers stateless SHA-256 and ID parsing/derivation, caller-owned buffers; no implicit runtime initialization or full store handle ABI. Full C/Rust/Node integration deferred pending stable core and verified SDK.
+
+## ADR-044 — Integrate P1–P4 before concentrated verification
+**Status:** Accepted development workflow; integrated implementation UNVERIFIED.
+- At user request merge PR #5–#8 with merge commits, retaining ancestry. Integrated source tree matches P4 head exactly. No CI review/build/tests in this merge session.
+- Merging is not certification. Keep prior P0 evidence tied to its tested SHA; all P1–P4 gates OPEN. Do not use destructive maintenance on production or publish compatibility/performance claims before verification.
+- Code-first follow-ups may add bounded derived codecs, read-only interfaces, validation, counters, adapters and test harnesses; default persistence/recovery behavior and durability must remain unchanged until validated. See [NEXT_WORK.md](NEXT_WORK.md).

@@ -1,6 +1,6 @@
 # KokoB — Architecture
 
-**Status:** Proposed architecture baseline  
+**Status:** P0–P4 integrated implementation baseline; P1–P4 unverified; future components remain proposals  
 **Scope:** General-purpose embedded versioned storage engine  
 **Implementation baseline:** Zig 0.17.1
 
@@ -400,3 +400,6 @@ Directory-entry durability and power-loss guarantees still require platform-spec
 - Atomic batch file ingestion publishes content before committing all references. Failure may leave orphan bytes. WAL handle reuse is scoped to transaction/rotation and closes on sync.
 - Independent reader sessions share the store lock; no concurrent access to one handle, no writer/reader overlap. Per-reader LRU bounded to 64 MiB payload and 256 entries, disabled by default; verify bypasses cache. Strict range authenticates full blob, touched-chunk mode is explicitly weaker for packed content.
 - Public Zig package facade with explicit allocator/Io and ownership. C ABI identity helpers only. No new disk format. Remaining work: P2 derived checkpoint, deeper persistent structures/group commit, full C store ABI, performance measurements and platform verification.
+
+### Post-merge architecture boundary
+Integrated source baseline `721e915f292239c613f94d1a97407a1e20f8b227`. No new format or durability guarantees from merging. Derived P2 checkpoint work should first land as bounded codec and shadow validation, with WAL remaining authoritative and default recovery unchanged until fault testing. New adapters must use the public SDK and not introduce domain-specific storage into core. See [NEXT_WORK.md](NEXT_WORK.md).
