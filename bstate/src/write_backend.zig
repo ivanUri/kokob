@@ -28,20 +28,24 @@ pub const Backend = struct {
     pub fn apply(self: *Backend) !void {
         switch (self.action) {
             .write => |w| {
-                if (w.offset < 0 or w.bytes.len > 1024 * 1024) return error.InvalidWrite;
+                if (w.offset < 0 or w.bytes.len > 1024 * 1024 or @as(u64, @intCast(w.offset)) > staging.max_bytes - w.bytes.len) return error.InvalidWrite;
                 const n = pwrite(self.fd, w.bytes.ptr, w.bytes.len, w.offset);
                 if (n < 0) return error.WriteFailed;
                 self.written = @intCast(n);
                 if (self.written != w.bytes.len) return error.PartialWrite;
             },
             .truncate => |size| {
-                if (size < 0 or ftruncate(self.fd, size) != 0) return error.TruncateFailed;
+                if (size < 0 or @as(u64, @intCast(size)) > staging.max_bytes or ftruncate(self.fd, size) != 0) return error.TruncateFailed;
             },
         }
     }
 
     pub fn sync(self: *Backend) !void {
         if (fsync(self.fd) != 0) return error.SyncFailed;
+    }
+
+    pub fn afterDigest(self: *Backend) !staging.Digest {
+        return staging.digest(self.fd);
     }
 
     pub fn fence(self: *Backend) void {
