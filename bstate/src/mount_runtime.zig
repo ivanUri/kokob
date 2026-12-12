@@ -24,3 +24,8 @@ export fn bstate_mutate(ctx: *Context, id: [*:0]const u8, key: [*:0]const u8,
         stage_fd, source_fd, action, &ctx.fenced) catch return -5;
     return @intCast(n);
 }
+
+export fn bstate_validate_completed(ctx: *Context, name: [*:0]const u8, data: [*]const u8, len: usize) c_int {
+    @import("journal.zig").verifyCompleted(&ctx.rt, ctx.allocator, std.mem.span(name), data[0..len]) catch return -1;
+    return 0;
+}
