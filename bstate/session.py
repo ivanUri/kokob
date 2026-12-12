@@ -39,12 +39,15 @@ def main():
             record["status"] = "running"
             publish_json(journal, record)
             status = subprocess.run(command, cwd=root).returncode
-            record.update(status="capturing-after", exit_code=status)
+            record.update(status="capturing-after", exit_code=status,
+                          command_interrupted=status < 0)
             publish_json(journal, record)
             start = time.perf_counter()
             checkpoint(store, root, after, before)
             record["capture_after_seconds"] = time.perf_counter() - start
-            record["status"] = "completed" if status == 0 else "command-failed"
+            record["status"] = ("completed" if status == 0 else
+                                 "command-interrupted" if status < 0 else
+                                 "command-failed")
             publish_json(journal, record)
         except BaseException:
             record["interrupted_phase"] = record["status"]
