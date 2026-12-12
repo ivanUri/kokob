@@ -93,3 +93,21 @@ Limitations: POSIX-oriented directory fsync; unsupported platforms fail rather t
 Native helper now uses public putRevisionBatch rather than per-file transactions. Python still orchestrates capture and publication; native end-to-end capture remains open.
 
 refs.py provides application-local named checkpoint heads, expected-head compare-and-set under application lock, bounded history and durable JSON publication. CLI: refs; ref-set NAME CHECKPOINT --create; ref-set NAME CHECKPOINT --expected OLD. This is a local reference registry, not branch checkout/merge or immutable tags. Sidecar must be preserved with store; no automatic pruning. Added test_refs.py, not executed. No Core changes.
+
+
+## Architecture decision: transparent state versioning (supersedes capture priorities)
+
+The primary filesystem product boundary is a managed mount, not a cooperative write API. Unmodified applications access the mounted workspace through ordinary filesystem operations. Existing checkpoint, session and managed-write interfaces remain useful secondary interfaces. Core remains frozen; use public SDK only.
+
+Layers: platform mount backend -> filesystem operation dispatcher -> per-object concurrency and namespace coordinator -> before-image capture and durable operation journal -> backing filesystem -> KokoB repository. Backing storage and repository must be outside the mount; direct backing writes are unsupported. No claim of process memory or external service rollback.
+
+P0-T1: define backend-neutral operation contracts, stable object identity, path confinement, journal state machine, expected-state checks and bounded capture.
+P0-T2: Linux FUSE prototype using existing libfuse interface; read-only mount first, then controlled write support. Do not claim transparent capture until actual mount integration exists.
+P0-T3: capture before first destructive mutation, including truncate-on-open, write, unlink, rename-overwrite, and metadata changes; serialize conflicting operations. Unsupported hardlinks, mmap/writeback, fallocate and other mutation paths must fail closed until supported. Define handle lifetime and rename semantics.
+P0-T4: durable before-image and intent before backing mutation, reconcile uncertain outcomes, explicit checkpoint barriers and verified recovery. Per-operation durability does not imply multi-file atomicity.
+P0-T5: integration and crash tests with unmodified tools, concurrent handles, atomic-save patterns, large files, cache behavior and direct backing access restrictions. Measure latency, throughput and storage amplification.
+P1-T6: session timeline, operation grouping, checkpoint references, retention planning (no destructive pruning without separate approval).
+P1-T7: macOS backend feasibility (macFUSE/FSKit) and Windows backend feasibility (WinFsp); platform-specific guarantees.
+P2-T8: GUI, optional application adapters and agent integration.
+
+Existing Python implementation is a prototype/reference, not the final transparent runtime. Prefer Zig dispatcher and public KokoB SDK; platform bindings may use C ABI. Linux first is an implementation choice, not a claim of cross-platform support. No build/test performed for this documentation change.
