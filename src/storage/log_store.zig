@@ -998,3 +998,24 @@ test "failed checkpoint publication preserves generation and retry slot" {
     try std.testing.expectEqual(generation + 1, log.generation);
     try std.testing.expectEqual(log.next_sequence - 1, log.checkpoint_sequence);
 }
+
+
+test "checkpoint rename after effect does not advance in-memory generation" {
+    const a = std.testing.allocator;
+    const backend_mod = @import("backend.zig");
+    var backend = backend_mod.MemoryFault.init(a);
+    defer backend.deinit();
+    const TestLog = LogStore(*backend_mod.MemoryFault, segment_limit);
+    var log = try TestLog.init(a, &backend, "checkpoint-uncertain");
+    defer log.deinit();
+    try log.commitBatch(@splat(1), &.{"first"});
+    try log.checkpoint();
+    const generation = log.generation;
+    try log.commitBatch(@splat(2), &.{"second"});
+    backend.fail_rename_after_effect = true;
+    try std.testing.expectError(error.InjectedRenameFailure, log.checkpoint());
+    try std.testing.expectEqual(generation, log.generation);
+    backend.fail_rename_after_effect = false;
+    try log.checkpoint();
+    try std.testing.expectEqual(generation + 1, log.generation);
+}
