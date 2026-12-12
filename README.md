@@ -536,6 +536,19 @@ python3 scripts/benchmark-a7.py --bin ./zig-out/bin/kokob
 ```
 The inspector validates individual files, not store-wide WAL authority; use verify for the latter. Metrics are session counters. KOTM helpers and examples are application-level, not automatic restore or GC references. C identity ABI remains stateless; see [C ABI contract](docs/C_ABI_CONTRACT.md). No A-group tests or benchmarks run. See [NEXT_WORK.md](docs/NEXT_WORK.md) for remaining validation gates.
 
+## System benchmark and end-to-end workload test
+
+`scripts/benchmark-system.py` creates a deterministic nested workspace, runs multiple checkpoints, validates added/modified/deleted files, restores the final snapshot, runs `verify --json`, and records host/process metrics in JSON. It uses only the Python standard library.
+
+```sh
+python3 scripts/benchmark-system.py \
+  --bin ./zig-out/bin/kokob \
+  --files 128 --min-bytes 256 --max-bytes 16384 --rounds 4 \
+  --output system-benchmark.json
+```
+
+The report includes OS, CPU, RAM, disk capacity, Zig/Python versions, wall time, parent/child CPU time, child peak RSS, throughput, revision reuse, store size, restore content equality and integrity status. Results are workload and filesystem dependent; they are not cold-cache or release-certification measurements.
+
 
 ## Foundational design principle
 

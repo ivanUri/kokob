@@ -2,8 +2,8 @@
 const ids = @import("../core/ids.zig");
 const objects = @import("object_store.zig");
 
-pub fn ingestRevision(engine: anytype, input_path: []const u8, packed: bool) !ids.BlobId {
-        return if (packed) blk: {
+pub fn ingestRevision(engine: anytype, input_path: []const u8, is_packed: bool) !ids.BlobId {
+        return if (is_packed) blk: {
             const store=try engine.contentStore(true);
             const before=store.ingested_logical_bytes;
         const before_pack=store.chunks.published_pack_bytes;

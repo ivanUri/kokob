@@ -36,8 +36,8 @@ test "logical and content identifiers are distinct types" {
 
 test "blob id canonical hex parsing" {
     const std = @import("std");
-    const digest = try BlobId.fromHex("ab" ** 32);
+    const digest = try BlobId.fromHex("abababababababababababababababababababababababababababababababab");
     try std.testing.expectEqual(@as([32]u8, @splat(0xab)), digest.sha256);
-    try std.testing.expectError(error.InvalidContentId, BlobId.fromHex("AB" ** 32));
+    try std.testing.expectError(error.InvalidContentId, BlobId.fromHex("ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB"));
     try std.testing.expectError(error.InvalidContentId, BlobId.fromHex("ab"));
 }

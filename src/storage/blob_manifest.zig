@@ -16,7 +16,8 @@ pub const Manifest = struct {
     config: ?chunker.Config = null,
 
     pub fn encodedSize(self: Manifest) usize {
-        return (if (self.config != null) v2_header_size else header_size) + self.entries.len * entry_size + 4;
+        const start: usize = if (self.config != null) v2_header_size else header_size;
+        return start + self.entries.len * entry_size + 4;
     }
 
     pub fn validate(self: Manifest) !void {
@@ -41,7 +42,7 @@ pub const Manifest = struct {
 
     pub fn encode(self: Manifest, a: std.mem.Allocator) ![]u8 {
         try self.validate();
-        const start = if (self.config != null) v2_header_size else header_size;
+        const start: usize = if (self.config != null) v2_header_size else header_size;
         const out = try a.alloc(u8, self.encodedSize());
         @memset(out, 0);
         @memcpy(out[0..4], "KOBM");

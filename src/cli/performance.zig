@@ -21,7 +21,7 @@ pub fn run(init: std.process.Init, args: anytype) !void {
         const interval = try number(u64, args[4]);
         const batch_size = try number(usize, args[5]);
         if (batch_size == 0 or batch_size > 4096) return error.InvalidArguments;
-        const packed = if (eq(args[6], "packed")) true else if (eq(args[6], "loose")) false else return error.InvalidArguments;
+        const is_packed = if (eq(args[6], "packed")) true else if (eq(args[6], "loose")) false else return error.InvalidArguments;
         const reuse = if (eq(args[7], "1")) true else if (eq(args[7], "0")) false else return error.InvalidArguments;
         const n = (args.len-8)/2;
         if (n > 65536) return error.InvalidArguments;
@@ -32,7 +32,7 @@ pub fn run(init: std.process.Init, args: anytype) !void {
         var offset: usize = 0;
         while (offset < n) {
             const end = @min(n, offset+batch_size);
-            try engine.putFiles(files[offset..end], packed);
+            try engine.putFiles(files[offset..end], is_packed);
             offset = end;
         }
         try json(init, .{ .files = n, .batch_size = batch_size, .checkpoint_interval = interval,

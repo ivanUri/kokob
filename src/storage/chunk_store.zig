@@ -144,11 +144,11 @@ pub const Store = struct {
             if (self.pending.entries.count() == 0) return;
             const store = self.store;
             if (store.next_id > Index.max_entries) return error.IndexLimit;
-            const path = try store.path(.{ .number = store.next_id });
-            defer store.allocator.free(path);
+            const pack_path = try store.path(.{ .number = store.next_id });
+            defer store.allocator.free(pack_path);
             try store.index.entries.ensureUnusedCapacity(@intCast(self.pending.entries.count()));
             const footer = pack.seal(self.bytes.items);
-            var atomic = try std.Io.Dir.cwd().createFileAtomic(store.io, path, .{ .replace = false });
+            var atomic = try std.Io.Dir.cwd().createFileAtomic(store.io, pack_path, .{ .replace = false });
             defer atomic.deinit(store.io);
             try atomic.file.writePositionalAll(store.io, self.bytes.items, 0);
             try atomic.file.writePositionalAll(store.io, &footer, self.bytes.items.len);
@@ -157,7 +157,7 @@ pub const Store = struct {
             errdefer store.poisoned = true;
             try atomic.link(store.io);
             crash.hit("pack_linked");
-            durability.syncParentDirectory(store.allocator, path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+            durability.syncParentDirectory(store.allocator, pack_path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
             crash.hit("pack_directory_synced");
             durability.syncDirectory(store.allocator, store.root) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
             crash.hit("pack_root_synced");
@@ -216,7 +216,7 @@ pub const Store = struct {
         const file = try self.openPack(p);
         defer file.close(self.io);
         const size = (try file.stat(self.io)).size;
-        const header_size = if (locator.codec == .raw) pack.header_size else pack.compressed_header_size;
+        const header_size: usize = if (locator.codec == .raw) pack.header_size else pack.compressed_header_size;
         const record_size = header_size + @as(usize, locator.stored_length);
         if (size > max_pack_bytes or locator.offset > size or record_size > size - locator.offset) return error.InvalidChunkLocator;
         const bytes = try self.allocator.alloc(u8, record_size);

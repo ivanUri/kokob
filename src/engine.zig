@@ -729,7 +729,7 @@ pub const Engine = struct {
 
     /// One durable WAL transaction for multiple files. Content publication
     /// precedes commit; a failed batch may leave only unreferenced blobs.
-    pub fn putFiles(self: *Engine, files: []const BatchFile, packed: bool) !void {
+    pub fn putFiles(self: *Engine, files: []const BatchFile, is_packed: bool) !void {
         try self.requireVersionWriter();
         if (files.len == 0 or files.len > Log.max_batch_operations) return error.InvalidBatchOperationCount;
         var budget: usize = 0;
@@ -745,7 +745,7 @@ pub const Engine = struct {
         const mutations = try self.allocator.alloc(Mutation, files.len);
         defer self.allocator.free(mutations);
         for (files, 0..) |entry, i| {
-            const digest = if (packed) blk: {
+            const digest = if (is_packed) blk: {
                 const store = try self.contentStore(true);
                 const before=store.ingested_logical_bytes;
         const before_pack=store.chunks.published_pack_bytes;
@@ -872,12 +872,12 @@ pub const Engine = struct {
         return self.versions.last(ns, name).?;
     }
 
-    pub fn putRevisionFile(self: *Engine, ns: ids.NamespaceId, name: []const u8, input_path: []const u8, metadata: []const u8, packed: bool) !ids.RevisionId {
+    pub fn putRevisionFile(self: *Engine, ns: ids.NamespaceId, name: []const u8, input_path: []const u8, metadata: []const u8, is_packed: bool) !ids.RevisionId {
         try self.requireVersionWriter();
         try version_event.validName(name);
         try version_event.validMetadata(metadata);
         if (!self.versions.namespaces.contains(ns.bytes)) return error.NamespaceNotFound;
-        const blob = try @import("storage/revision_ingest.zig").ingestRevision(self, input_path, packed);
+        const blob = try @import("storage/revision_ingest.zig").ingestRevision(self, input_path, is_packed);
         return self.appendRevision(ns, name, blob, metadata);
     }
 

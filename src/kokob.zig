@@ -42,12 +42,12 @@ pub const Store = struct {
     }
     /// Compatibility close: outstanding streaming handles must be closed first.
     pub fn close(self: *Store) void { self.engine.deinit(); self.* = undefined; }
-    pub fn put(self: *Store, key: []const u8, path: []const u8, packed: bool) !void {
-        if (packed) return self.engine.putChunkedFile(key, path, .{}, null);
+    pub fn put(self: *Store, key: []const u8, path: []const u8, is_packed: bool) !void {
+        if (is_packed) return self.engine.putChunkedFile(key, path, .{}, null);
         return self.engine.putFile(key, path);
     }
-    pub fn putBatch(self: *Store, files: []const BatchFile, packed: bool) !void {
-        try self.engine.putFiles(files, packed);
+    pub fn putBatch(self: *Store, files: []const BatchFile, is_packed: bool) !void {
+        try self.engine.putFiles(files, is_packed);
     }
     pub fn get(self: *Store, key: []const u8, output: []const u8) !void { try self.engine.getFile(key, output); }
     pub fn readRange(self: *Store, key: []const u8, offset: u64, len: usize, integrity: RangeIntegrity) ![]u8 {
@@ -68,8 +68,8 @@ pub const Store = struct {
     pub fn namespaceId(name: []const u8) ids.NamespaceId { return core.version_event.namespaceId(name); }
     pub fn snapshotId(ns: ids.NamespaceId, name: []const u8) ids.SnapshotId { return core.version_event.snapshotId(ns, name); }
     pub fn objectId(ns: ids.NamespaceId, name: []const u8) ids.ObjectId { return core.version_event.objectId(ns, name); }
-    pub fn putRevision(self: *Store, ns: ids.NamespaceId, key: []const u8, path: []const u8, metadata: []const u8, packed: bool) !ids.RevisionId {
-        return self.engine.putRevisionFile(ns, key, path, metadata, packed);
+    pub fn putRevision(self: *Store, ns: ids.NamespaceId, key: []const u8, path: []const u8, metadata: []const u8, is_packed: bool) !ids.RevisionId {
+        return self.engine.putRevisionFile(ns, key, path, metadata, is_packed);
     }
     pub fn deleteRevision(self: *Store, ns: ids.NamespaceId, key: []const u8, metadata: []const u8) !ids.RevisionId {
         return self.engine.deleteVersionObject(ns, key, metadata);

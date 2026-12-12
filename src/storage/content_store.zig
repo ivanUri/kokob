@@ -304,7 +304,7 @@ pub const Store = struct {
             const next = offset + entry.length;
             if (offset >= end) break;
             if (next > start) {
-                const bytes = try self.chunks.get(entry.digest);
+                const bytes = try self.chunks.getCached(entry.digest);
                 defer self.allocator.free(bytes);
                 if (bytes.len != entry.length) return error.InvalidManifest;
                 const from = @max(start, offset);
@@ -438,7 +438,7 @@ test "file streaming roundtrip and failed export preserves existing destination"
     const config: chunker.Config = .{ .algorithm = .fixed_v1, .min = 4096, .avg = 8192, .max = 16384 };
     const id = try store.putFile(input, config);
     try store.exportFile(id, output);
-    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, output, a, .limited(data.len));
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, output, a, .limited(data.len + 1));
     defer a.free(bytes);
     try std.testing.expectEqualSlices(u8, data, bytes);
     var first: [32]u8 = undefined;
@@ -448,7 +448,7 @@ test "file streaming roundtrip and failed export preserves existing destination"
     defer a.free(path);
     try std.Io.Dir.cwd().deleteFile(std.testing.io, path);
     try std.testing.expectError(error.FileNotFound, store.exportFile(id, output));
-    const preserved = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, output, a, .limited(data.len));
+    const preserved = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, output, a, .limited(data.len + 1));
     defer a.free(preserved);
     try std.testing.expectEqualSlices(u8, data, preserved);
 }
