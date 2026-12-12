@@ -27,6 +27,11 @@ fn verifyJsonAlloc(allocator: std.mem.Allocator, report: Engine.IntegrityReport)
         .status = status,
         .zstd_version = @import("storage/compression.zig").version(),
         .current_references = report.current_references,
+        .version_namespaces = report.version_namespaces,
+        .version_objects = report.version_objects,
+        .version_revisions = report.version_revisions,
+        .version_snapshots = report.version_snapshots,
+        .version_tags = report.version_tags,
         .unique_reachable = report.unique_reachable,
         .physical_objects = report.physical_objects,
         .packed_objects = report.packed_objects,
@@ -75,6 +80,7 @@ fn isCorruptionError(err: anyerror) bool {
     return err == error.IntegrityCheckFailed or err == error.CorruptSegment or err == error.MissingSegment or
         err == error.SegmentSequenceGap or err == error.InvalidFooter or err == error.InvalidFrame or
         err == error.CatalogReplayMismatch or err == error.SnapshotReplayMismatch or
+        err == error.VersionReplayMismatch or err == error.InvalidVersionJournal or
         err == error.InvalidSegmentDirectory or err == error.SymLinkLoop or err == error.NotDir or
         (err != error.FileNotFound and Engine.isContentCorruption(err));
 }
@@ -100,6 +106,11 @@ fn usage() void {
         \\  kokob restore <snapshot> [store]
         \\  kokob verify [store]
         \\  kokob verify --json [store]
+        \\  kokob version <store> <command> [arguments...]
+        \\  version commands: namespace, namespaces, put, put-loose, delete, objects,
+        \\    history, head, revision, get, get-revision, restore-revision, snapshot,
+        \\    snapshot-set, snapshots, snapshot-info, restore, tag, untag, tags, diff, diff-snapshots,
+        \\    export, import
         \\
         \\Default store: .kokob
         \\
@@ -139,6 +150,7 @@ fn run(init: std.process.Init) !void {
     }
 
     const command = args[1];
+    if (std.mem.eql(u8, command, "version")) return @import("cli/version.zig").run(init, args);
     const verify_json = std.mem.eql(u8, command, "verify") and args.len > 2 and std.mem.eql(u8, args[2], "--json");
     const root: []const u8 = if (verify_json)
         (if (args.len > 3) args[3] else ".kokob")
@@ -237,6 +249,8 @@ test {
     _ = @import("storage/content_index.zig");
     _ = @import("storage/chunk_store.zig");
     _ = @import("storage/content_store.zig");
+    _ = @import("storage/version_event.zig");
+    _ = @import("storage/version_state.zig");
     _ = @import("storage/snapshot_registry.zig");
     _ = @import("storage/segment.zig");
     _ = @import("storage/transaction.zig");

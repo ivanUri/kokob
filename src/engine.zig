@@ -9,6 +9,8 @@ const objects = @import("storage/object_store.zig");
 const ContentStore = @import("storage/content_store.zig").Store;
 const chunker = @import("storage/chunker.zig");
 const ids = @import("core/ids.zig");
+pub const version = @import("storage/version_state.zig");
+pub const version_event = @import("storage/version_event.zig");
 const compression = @import("storage/compression.zig");
 const SnapshotRegistry = @import("storage/snapshot_registry.zig").Registry;
 const key = @import("core/key.zig");
@@ -39,6 +41,7 @@ pub const Engine = struct {
     log: Log,
     catalog: Catalog,
     registry: SnapshotRegistry,
+    versions: version.State,
     read_only: bool = false,
     content: ?ContentStore = null,
     checkpoint_image_fallback: bool = false,
@@ -71,6 +74,7 @@ pub const Engine = struct {
             .log = log,
             .catalog = Catalog.init(allocator),
             .registry = SnapshotRegistry.init(allocator),
+            .versions = version.State.init(allocator),
             .read_only = read_only,
         };
         log_owned = false;
@@ -128,6 +132,10 @@ pub const Engine = struct {
             _ = try self.log.replay(&self, Engine.applyRecoveredOperation);
         }
 
+        // Legacy catalog checkpoints deliberately exclude P2 state. Replay
+        // committed version events from the authoritative WAL on every open.
+        _ = try self.log.replay(&self.versions, recoverVersionOnly);
+
         // One-time migration: the old text manifest is read only when the WAL
         // contains no committed transactions. It is never written by new code.
         if (self.log.committed_transactions == 0) {
@@ -154,6 +162,7 @@ pub const Engine = struct {
         if (self.content) |*content| content.deinit();
         self.log.deinit();
         self.registry.deinit();
+        self.versions.deinit();
         self.catalog.deinit();
         self.allocator.free(self.root);
     }
@@ -199,6 +208,7 @@ pub const Engine = struct {
                 if (!key.isSafeName(payload[3 .. 3 + name_len])) return error.InvalidSnapshotName;
                 return;
             },
+            version.wal_operation, version.wal_import => {},
             else => return error.UnknownOperation,
         }
     }
@@ -255,8 +265,14 @@ pub const Engine = struct {
         var staged_state = try self.catalog.clone();
         var staged_state_owned = true;
         errdefer if (staged_state_owned) staged_state.deinit();
+        var staged_versions: ?version.State = null;
+        defer if (staged_versions) |*state| state.deinit();
         for (operations) |payload| {
             if (payload.len == 0) return error.InvalidOperation;
+            if (payload[0] == version.wal_operation or payload[0] == version.wal_import) {
+                if (staged_versions == null) staged_versions = try self.versions.clone();
+                if (staged_versions) |*state| try state.applyWal(payload);
+            }
             if (payload[0] == state_operation) try self.validateReferences(payload[1..], true);
             if (payload[0] == snapshot_operation) {
                 if (payload.len < 3) return error.InvalidOperation;
@@ -268,6 +284,17 @@ pub const Engine = struct {
             if (payload[0] == snapshot_operation) try staged_registry.apply(payload);
         }
 
+        if (staged_versions) |*state| {
+            // Check only newly introduced immutable revision references before
+            // committing. Import into an empty version state checks all.
+            for (state.revision_order.items[self.versions.revision_order.items.len..]) |revision_id| {
+                const rev = state.revisions.get(revision_id.bytes).?;
+                if (rev.blob) |blob| {
+                    const hex = std.fmt.bytesToHex(blob.sha256, .lower);
+                    try self.verifyBlob(&hex, true);
+                }
+            }
+        }
         const id = self.transactionIdForOperations(operations);
         try self.log.beginReservedBatch(id, operations.len, total_bytes);
         errdefer self.log.abort();
@@ -286,6 +313,11 @@ pub const Engine = struct {
         self.registry.deinit();
         self.registry = staged_registry;
         registry_owned = false;
+        if (staged_versions) |state| {
+            self.versions.deinit();
+            self.versions = state;
+            staged_versions = null;
+        }
 
         @import("storage/crash_hook.zig").hit("catalog-published");
         self.log.checkpoint() catch |err| {
@@ -398,6 +430,13 @@ pub const Engine = struct {
         return self.commitOperations(&operations);
     }
 
+    fn recoverVersionOnly(state: *version.State, _: [16]u8, payload: []const u8) !void {
+        state.applyWal(payload) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            return error.InvalidVersionJournal;
+        };
+    }
+
     fn recoverSnapshotOnly(self: *Engine, _: [16]u8, payload: []const u8) !void {
         if (payload.len == 0) return error.InvalidOperation;
         if (payload[0] == snapshot_operation) try self.registry.apply(payload);
@@ -436,6 +475,11 @@ pub const Engine = struct {
     pub fn getFile(self: *Engine, logical_key: []const u8, output_path: []const u8) !void {
         if (self.log.poisoned) return error.WriterPoisoned;
         const digest = self.catalog.find(logical_key) orelse return error.KeyNotFound;
+        try self.exportBlob(digest, output_path);
+    }
+
+    fn exportBlob(self: *Engine, digest: [64]u8, output_path: []const u8) !void {
+        if (self.log.poisoned) return error.WriterPoisoned;
         objects.exportFile(self.allocator, self.io, self.root, &digest, output_path) catch |err| switch (err) {
             error.FileNotFound => {
                 // Only fall back when the loose source is absent, not when an
@@ -452,6 +496,199 @@ pub const Engine = struct {
             },
             else => return err,
         };
+    }
+
+    fn requireVersionWriter(self: *Engine) !void {
+        if (self.read_only) return error.ReadOnly;
+        if (self.log.poisoned) return error.WriterPoisoned;
+    }
+
+    /// Events are caller-owned canonical buffers created by version_event.
+    /// All are validated against a staged state and committed in one WAL batch.
+    pub fn transactVersions(self: *Engine, events: []const []const u8) !void {
+        try self.requireVersionWriter();
+        if (events.len == 0 or events.len > Log.max_batch_operations) return error.InvalidBatchOperationCount;
+        var total: usize = 0;
+        for (events) |event| {
+            if (event.len == 0 or event.len >= @import("core/format.zig").max_record_payload - 16) return error.InvalidVersionEvent;
+            total = std.math.add(usize, total, event.len + 1) catch return error.TransactionTooLarge;
+            if (total > Log.max_batch_payload_bytes) return error.TransactionTooLarge;
+        }
+        const views = try self.allocator.alloc([]const u8, events.len);
+        defer self.allocator.free(views);
+        const bytes = try self.allocator.alloc(u8, total);
+        defer self.allocator.free(bytes);
+        var offset: usize = 0;
+        for (events, 0..) |event, i| {
+            bytes[offset] = version.wal_operation;
+            @memcpy(bytes[offset+1..][0..event.len], event);
+            views[i] = bytes[offset..][0..event.len+1];
+            offset += event.len+1;
+        }
+        try self.commitOperations(views);
+    }
+
+    fn commitVersion(self: *Engine, event: []const u8) !void { try self.transactVersions(&.{event}); }
+
+    pub fn createNamespace(self: *Engine, name: []const u8) !ids.NamespaceId {
+        try self.requireVersionWriter();
+        const event = try version_event.namespaceEvent(self.allocator, name);
+        defer self.allocator.free(event);
+        try self.commitVersion(event);
+        return version_event.namespaceId(name);
+    }
+
+    pub fn appendRevision(self: *Engine, ns: ids.NamespaceId, name: []const u8, blob: ?ids.BlobId, metadata: []const u8) !ids.RevisionId {
+        try self.requireVersionWriter();
+        const event = try version_event.revisionEvent(self.allocator, ns, name, self.versions.last(ns, name), blob, metadata);
+        defer self.allocator.free(event);
+        try self.commitVersion(event);
+        return self.versions.last(ns, name).?;
+    }
+
+    pub fn putRevisionFile(self: *Engine, ns: ids.NamespaceId, name: []const u8, input_path: []const u8, metadata: []const u8, packed: bool) !ids.RevisionId {
+        try self.requireVersionWriter();
+        try version_event.validName(name);
+        try version_event.validMetadata(metadata);
+        if (!self.versions.namespaces.contains(ns.bytes)) return error.NamespaceNotFound;
+        const blob = if (packed)
+            try (try self.contentStore(true)).putFileId(input_path, .{}, null)
+        else blk: {
+            const result = try objects.putFile(self.allocator, self.io, self.root, input_path);
+            break :blk try ids.BlobId.fromHex(&result.digest);
+        };
+        return self.appendRevision(ns, name, blob, metadata);
+    }
+
+    pub fn deleteVersionObject(self: *Engine, ns: ids.NamespaceId, name: []const u8, metadata: []const u8) !ids.RevisionId {
+        return self.appendRevision(ns, name, null, metadata);
+    }
+
+    pub fn exportRevision(self: *Engine, id: ids.RevisionId, output_path: []const u8) !void {
+        const rev = self.versions.revisions.get(id.bytes) orelse return error.RevisionNotFound;
+        const blob = rev.blob orelse return error.ObjectDeleted;
+        try self.exportBlob(std.fmt.bytesToHex(blob.sha256, .lower), output_path);
+    }
+
+    pub fn exportVersionHead(self: *Engine, ns: ids.NamespaceId, name: []const u8, output_path: []const u8) !void {
+        const rev = self.versions.head(ns, name) orelse return error.ObjectNotFound;
+        try self.exportRevision(rev.id, output_path);
+    }
+
+    pub fn restoreRevision(self: *Engine, ns: ids.NamespaceId, name: []const u8, id: ids.RevisionId) !ids.RevisionId {
+        try self.requireVersionWriter();
+        const rev = self.versions.revisions.get(id.bytes) orelse return error.RevisionNotFound;
+        const obj = version_event.objectId(ns, name);
+        if (!std.mem.eql(u8, &obj.bytes, &rev.object.bytes)) return error.RevisionConflict;
+        // Copy metadata before staging can replace the old state.
+        return self.appendRevision(ns, name, rev.blob, rev.metadata);
+    }
+
+    pub fn createVersionSnapshot(self: *Engine, ns: ids.NamespaceId, name: []const u8, selected: ?[]const version_event.Item, metadata: []const u8) !ids.SnapshotId {
+        try self.requireVersionWriter();
+        const items = if (selected) |list| try self.allocator.dupe(version_event.Item, list) else try self.versions.capture(self.allocator, ns);
+        defer self.allocator.free(items);
+        const event = try version_event.snapshotEvent(self.allocator, ns, name, selected == null, items, metadata);
+        defer self.allocator.free(event);
+        try self.commitVersion(event);
+        return version_event.snapshotId(ns, name);
+    }
+
+    pub fn restoreVersionSnapshot(self: *Engine, id: ids.SnapshotId) !void {
+        try self.requireVersionWriter();
+        const event = try version_event.restoreEvent(self.allocator, id);
+        defer self.allocator.free(event);
+        try self.commitVersion(event);
+    }
+
+    pub fn setVersionTag(self: *Engine, ns: ids.NamespaceId, name: []const u8, target: ?version_event.Target) !void {
+        try self.requireVersionWriter();
+        const event = try version_event.tagEvent(self.allocator, ns, name, target);
+        defer self.allocator.free(event);
+        try self.commitVersion(event);
+    }
+
+    /// A bundle directory must be empty and exclusively controlled by the
+    /// caller. The journal is published last as its completion marker.
+    pub fn exportVersionBundle(self: *Engine, destination: []const u8) !void {
+        if (self.log.poisoned) return error.WriterPoisoned;
+        const cwd = std.Io.Dir.cwd();
+        try cwd.createDirPath(self.io, destination);
+        var dir = try cwd.openDir(self.io, destination, .{ .iterate = true, .follow_symlinks = false });
+        defer dir.close(self.io);
+        var it = dir.iterate();
+        if ((try it.next(self.io)) != null) return error.BundleNotEmpty;
+        const journal = try self.versions.encode();
+        defer self.allocator.free(journal);
+        var seen = std.AutoHashMap([32]u8, void).init(self.allocator);
+        defer seen.deinit();
+        var revisions = self.versions.revisions.valueIterator();
+        while (revisions.next()) |rev| if (rev.blob) |blob| {
+            const entry = try seen.getOrPut(blob.sha256);
+            if (entry.found_existing) continue;
+            const hex = std.fmt.bytesToHex(blob.sha256, .lower);
+            const path = try self.allocator.print("{s}/{s}.blob", .{ destination, &hex });
+            defer self.allocator.free(path);
+            try self.exportBlob(hex, path);
+        };
+        const path = try self.allocator.print("{s}/versions.kovj", .{destination});
+        defer self.allocator.free(path);
+        var atomic = try cwd.createFileAtomic(self.io, path, .{ .replace = false });
+        defer atomic.deinit(self.io);
+        try atomic.file.writePositionalAll(self.io, journal, 0);
+        try atomic.file.sync(self.io);
+        try atomic.link(self.io);
+        durability.syncParentDirectory(self.allocator, path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+        durability.syncParentDirectory(self.allocator, destination) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
+    }
+
+    /// Import all historical logical bytes, check the journal and content
+    /// identities, then publish the entire version graph with a single WAL
+    /// operation. Failed import may leave orphan blobs, never a partial graph.
+    pub fn importVersionBundle(self: *Engine, source: []const u8) !void {
+        try self.requireVersionWriter();
+        if (self.versions.events.items.len != 0) return error.VersionStateNotEmpty;
+        var dir = try std.Io.Dir.cwd().openDir(self.io, source, .{ .follow_symlinks = false });
+        defer dir.close(self.io);
+        const file = try dir.openFile(self.io, "versions.kovj", .{ .allow_directory = false, .follow_symlinks = false });
+        defer file.close(self.io);
+        const size = (try file.stat(self.io)).size;
+        if (size > version.max_journal_bytes + 44 or size >= Log.max_batch_payload_bytes) return error.TransactionTooLarge;
+        const journal = try self.allocator.alloc(u8, @intCast(size));
+        defer self.allocator.free(journal);
+        if (try file.readPositionalAll(self.io, journal, 0) != journal.len or (try file.stat(self.io)).size != size) return error.InvalidVersionJournal;
+        var imported = try version.State.decode(self.allocator, journal);
+        defer imported.deinit();
+        var seen = std.AutoHashMap([32]u8, void).init(self.allocator);
+        defer seen.deinit();
+        var revisions = imported.revisions.valueIterator();
+        while (revisions.next()) |rev| if (rev.blob) |blob| {
+            const entry = try seen.getOrPut(blob.sha256);
+            if (entry.found_existing) continue;
+            const hex = std.fmt.bytesToHex(blob.sha256, .lower);
+            const filename = try self.allocator.print("{s}.blob", .{&hex});
+            defer self.allocator.free(filename);
+            // The caller controls the source directory for the duration of
+            // import. Hash verification remains mandatory after ingestion.
+            const check = try dir.openFile(self.io, filename, .{ .allow_directory = false, .follow_symlinks = false });
+            check.close(self.io);
+            const path = try self.allocator.print("{s}/{s}", .{ source, filename });
+            defer self.allocator.free(path);
+            const result = try objects.putFile(self.allocator, self.io, self.root, path);
+            if (!std.mem.eql(u8, &result.digest, &hex)) return error.BundleContentMismatch;
+        };
+        try self.importVersionJournal(journal);
+    }
+
+    pub fn importVersionJournal(self: *Engine, journal: []const u8) !void {
+        try self.requireVersionWriter();
+        if (self.versions.events.items.len != 0) return error.VersionStateNotEmpty;
+        if (journal.len > version.max_journal_bytes + 44 or journal.len >= Log.max_batch_payload_bytes) return error.TransactionTooLarge;
+        const payload = try self.allocator.alloc(u8, journal.len + 1);
+        defer self.allocator.free(payload);
+        payload[0] = version.wal_import;
+        @memcpy(payload[1..], journal);
+        try self.commitOperation(payload);
     }
 
     pub fn snapshot(self: *Engine, name: []const u8) !void {
@@ -478,22 +715,31 @@ pub const Engine = struct {
     const ReplayState = struct {
         catalog: Catalog,
         registry: SnapshotRegistry,
+        versions: version.State,
 
         fn apply(self: *@This(), _: [16]u8, payload: []const u8) !void {
             if (payload.len == 0) return error.InvalidOperation;
             try applyCatalogMutation(&self.catalog, payload);
             if (payload[0] == snapshot_operation) try self.registry.apply(payload);
+            try recoverVersionOnly(&self.versions, @splat(0), payload);
         }
     };
 
     fn verifyReplayEquivalence(self: *Engine) !void {
-        if (self.log.committed_transactions == 0) return;
+        if (self.log.committed_transactions == 0) {
+            var empty_versions = version.State.init(self.allocator);
+            defer empty_versions.deinit();
+            if (!empty_versions.equivalent(&self.versions)) return error.VersionReplayMismatch;
+            return;
+        }
         var state = ReplayState{
             .catalog = Catalog.init(self.allocator),
             .registry = SnapshotRegistry.init(self.allocator),
+            .versions = version.State.init(self.allocator),
         };
         defer state.catalog.deinit();
         defer state.registry.deinit();
+        defer state.versions.deinit();
         _ = try self.log.replay(&state, ReplayState.apply);
         const expected = try state.catalog.encode();
         defer self.allocator.free(expected);
@@ -505,6 +751,7 @@ pub const Engine = struct {
         const actual_registry = try self.registry.encode();
         defer self.allocator.free(actual_registry);
         if (!std.mem.eql(u8, expected_registry, actual_registry)) return error.SnapshotReplayMismatch;
+        if (!state.versions.equivalent(&self.versions)) return error.VersionReplayMismatch;
     }
 
     pub fn verify(self: *Engine) !usize {
@@ -519,6 +766,11 @@ pub const Engine = struct {
         }
         var snapshots_it = self.registry.entries.valueIterator();
         while (snapshots_it.next()) |state| try self.validateReferences(state.*, false);
+        var revisions = self.versions.revisions.valueIterator();
+        while (revisions.next()) |rev| if (rev.blob) |blob| {
+            const hex = std.fmt.bytesToHex(blob.sha256, .lower);
+            try self.verifyBlob(&hex, false);
+        };
         return checked;
     }
 
@@ -533,6 +785,11 @@ pub const Engine = struct {
     pub const max_integrity_diagnostics: usize = 128;
     pub const IntegrityReport = struct {
         current_references: usize = 0,
+        version_namespaces: usize = 0,
+        version_objects: usize = 0,
+        version_revisions: usize = 0,
+        version_snapshots: usize = 0,
+        version_tags: usize = 0,
         unique_reachable: usize = 0,
         physical_objects: usize = 0,
         packed_objects: usize = 0,
@@ -764,6 +1021,11 @@ pub const Engine = struct {
 
         var report: IntegrityReport = .{
             .current_references = self.catalog.entries.count(),
+            .version_namespaces = self.versions.namespaces.count(),
+            .version_objects = self.versions.objects.count(),
+            .version_revisions = self.versions.revisions.count(),
+            .version_snapshots = self.versions.snapshots.count(),
+            .version_tags = self.versions.tags.count(),
             .invalid_checkpoint_slots = self.log.invalid_checkpoint_slots,
             .recovery_required = self.log.needs_recovery,
             .incomplete_transactions = self.log.incomplete_transactions,
@@ -786,6 +1048,17 @@ pub const Engine = struct {
             defer catalog.deinit();
             try self.markCatalog(&reachable, &catalog);
         }
+        // Every immutable P2 revision remains a retention root, including
+        // superseded and deleted object histories. Legacy roots remain unchanged.
+        var revisions = self.versions.revisions.valueIterator();
+        while (revisions.next()) |rev| if (rev.blob) |blob| {
+            const hex = std.fmt.bytesToHex(blob.sha256, .lower);
+            if (reachable.contains(&hex)) continue;
+            if (reachable.count() >= 1024 * 1024) return error.IntegrityResourceLimit;
+            const owned = try self.allocator.dupe(u8, &hex);
+            errdefer self.allocator.free(owned);
+            try reachable.put(owned, false);
+        };
         report.unique_reachable = reachable.count();
 
         try self.scanStateDirectory(&report);
@@ -1461,4 +1734,111 @@ test "packed content commits through WAL and survives snapshot restore" {
     try std.testing.expectEqual(@as(usize, 0), report.missing_objects);
     try std.testing.expectEqual(@as(usize, 0), report.corrupt_objects);
     try std.testing.expectEqual(@as(usize, 1), report.orphan_objects);
+}
+
+
+test "versioned revisions commit, retain history and survive checkpoint reopen" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer a.free(root);
+    const input = try a.print("{s}/input", .{root}); defer a.free(input);
+    const output = try a.print("{s}/output", .{root}); defer a.free(output);
+    const ns = version_event.namespaceId("demo");
+    var first: ids.RevisionId = undefined;
+    var second: ids.RevisionId = undefined;
+    {
+        var engine = try Engine.open(a, std.testing.io, root); defer engine.deinit();
+        _ = try engine.createNamespace("demo");
+        try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = input, .data = "first version" });
+        first = try engine.putRevisionFile(ns, "item", input, "meta-a", true);
+        _ = try engine.createVersionSnapshot(ns, "saved", null, "snapshot metadata");
+        try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = input, .data = "second version" });
+        second = try engine.putRevisionFile(ns, "item", input, "meta-b", false);
+        try engine.setVersionTag(ns, "release", .{ .revision = second });
+        _ = try engine.deleteVersionObject(ns, "item", "");
+        try std.testing.expect(engine.versions.head(ns, "item") == null);
+        try engine.restoreVersionSnapshot(version_event.snapshotId(ns, "saved"));
+        try std.testing.expectEqual(first, engine.versions.head(ns, "item").?.id);
+        try std.testing.expectError(error.SnapshotExists, engine.createVersionSnapshot(ns, "saved", null, ""));
+        const before = engine.log.committed_transactions;
+        const invalid = try version_event.revisionEvent(a, ns, "item", first, .{ .sha256 = @splat(0) }, "");
+        defer a.free(invalid);
+        try std.testing.expectError(error.RevisionConflict, engine.transactVersions(&.{invalid}));
+        try std.testing.expectEqual(before, engine.log.committed_transactions);
+    }
+    var reader = try Engine.openReadOnly(a, std.testing.io, root); defer reader.deinit();
+    try std.testing.expectEqual(first, reader.versions.head(ns, "item").?.id);
+    const history = try reader.versions.history(a, version_event.objectId(ns, "item")); defer a.free(history);
+    try std.testing.expectEqual(@as(usize, 3), history.len);
+    try std.testing.expectEqual(second, history[1]);
+    try std.testing.expectEqual(second, reader.versions.resolveTag(ns, "release").?.revision);
+    try reader.exportRevision(second, output);
+    const bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, output, a, .limited(128)); defer a.free(bytes);
+    try std.testing.expectEqualStrings("second version", bytes);
+    const report = try reader.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 3), report.version_revisions);
+    try std.testing.expectEqual(@as(usize, 2), report.unique_reachable);
+    try std.testing.expectEqual(@as(usize, 0), report.orphan_objects);
+    try std.testing.expectEqual(@as(usize, 0), report.missing_objects);
+    try std.testing.expectError(error.ReadOnly, reader.createNamespace("blocked"));
+}
+
+test "portable version bundle imports graph atomically and preserves identity" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path}); defer a.free(root);
+    const source = try a.print("{s}/source", .{root}); defer a.free(source);
+    const target = try a.print("{s}/target", .{root}); defer a.free(target);
+    const bundle = try a.print("{s}/bundle", .{root}); defer a.free(bundle);
+    const input = try a.print("{s}/input", .{root}); defer a.free(input);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = input, .data = "portable bytes" });
+    var original = try Engine.open(a, std.testing.io, source); defer original.deinit();
+    const ns = try original.createNamespace("archive");
+    const id = try original.putRevisionFile(ns, "doc", input, "opaque", true);
+    _ = try original.createVersionSnapshot(ns, "point", null, "");
+    try original.exportVersionBundle(bundle);
+    try std.testing.expectError(error.BundleNotEmpty, original.exportVersionBundle(bundle));
+    {
+        var imported = try Engine.open(a, std.testing.io, target); defer imported.deinit();
+        try imported.importVersionBundle(bundle);
+        try std.testing.expectEqual(id, imported.versions.head(ns, "doc").?.id);
+        try std.testing.expectError(error.VersionStateNotEmpty, imported.importVersionBundle(bundle));
+    }
+    var reader = try Engine.openReadOnly(a, std.testing.io, target); defer reader.deinit();
+    try std.testing.expectEqual(id, reader.versions.head(ns, "doc").?.id);
+    const expected = try original.versions.encode(); defer a.free(expected);
+    const actual = try reader.versions.encode(); defer a.free(actual);
+    try std.testing.expectEqualSlices(u8, expected, actual);
+    const report = try reader.verifyInventory();
+    try std.testing.expectEqual(@as(usize, 0), report.missing_objects);
+}
+
+test "version batch rejects invalid second event without publishing first" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path}); defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root); defer engine.deinit();
+    const first = try version_event.namespaceEvent(a, "new"); defer a.free(first);
+    const bad = try version_event.revisionEvent(a, version_event.namespaceId("missing"), "item", null, .{ .sha256 = @splat(1) }, ""); defer a.free(bad);
+    const before = engine.log.committed_transactions;
+    try std.testing.expectError(error.NamespaceNotFound, engine.transactVersions(&.{ first, bad }));
+    try std.testing.expectEqual(before, engine.log.committed_transactions);
+    try std.testing.expectEqual(@as(usize, 0), engine.versions.namespaces.count());
+    const second = try version_event.namespaceEvent(a, "second"); defer a.free(second);
+    try engine.transactVersions(&.{ first, second });
+    try std.testing.expectEqual(@as(usize, 2), engine.versions.namespaces.count());
+    try std.testing.expectEqual(before+1, engine.log.committed_transactions);
+}
+
+test "verify detects version projection divergence despite intact journal" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path}); defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root); defer engine.deinit();
+    const ns = try engine.createNamespace("demo");
+    const obj = engine.versions.namespaces.getPtr(ns.bytes).?;
+    obj.name = "tampered";
+    try std.testing.expectError(error.VersionReplayMismatch, engine.verifyInventory());
 }

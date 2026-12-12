@@ -1,6 +1,6 @@
 # KokoB Data Model
 
-**Status:** Proposed  
+**Status:** P2 baseline implemented (UNVERIFIED); remaining conceptual entities are proposed  
 **Purpose:** Define general-purpose concepts without binding KokoB to one application domain.
 
 ## 1. Design rule
@@ -119,3 +119,14 @@ Large ingest/read operations must support streaming.
 - Retention and GC roots.
 - Cross-namespace references.
 - Import/export identity preservation.
+
+
+## 10. Implemented P2 contract
+- Namespaces, objects and snapshot names use case-sensitive portable safe names. Namespace and object IDs are deterministic, store-scoped domain-separated SHA-256 truncated to 128 bits, collision checked; object keys cannot be renamed in this phase.
+- Revisions hold immutable parent, optional BlobId, opaque metadata and canonical event ordinal; wall-clock timestamp is deferred. No blob denotes tombstone. History follows the chronological last revision, separate from current head.
+- Snapshot is immutable full namespace or selected object/revision set; no parent snapshot field yet. Full restore clears unlisted heads; selected restore overlays listed heads. Restoring a revision appends a new immutable revision.
+- Tags can move or be deleted without changing immutable targets, constrained to their namespace.
+- Metadata max 64 KiB per revision/snapshot; no indexing/schema/encryption. No standalone mutable object metadata.
+- All immutable non-tombstone revision blobs are retention roots; tags and snapshots reference revisions in the same graph. Legacy retention policy is separate.
+- Portable bundle preserves IDs by replaying canonical version events, copying logical bytes by SHA-256, and importing the whole graph into an empty P2 state. Not a full legacy store backup. No merge/branch/distributed semantics.
+- P2 state is not checkpointed yet; WAL replay authoritative. 32 MiB journal and 65,536 events, snapshots max 65,536 entries. No runtime evidence yet.

@@ -394,3 +394,24 @@ The read-only verifier emits one of five statuses:
 - Raw records v1; compressed records v2 with codec, logical/stored lengths, CRC-protected header and SHA-256 of logical bytes. Configurable level, threshold and savings; small/incompressible chunks stay raw.
 - Decode accepts one exact frame, declared size <= 4 MiB, checks decoded length and digest. Unsupported codec fails explicitly.
 - Record linked version in benchmarks; pin/review distributable dependency before release.
+
+
+## ADR-034 — P2 version state in authoritative WAL
+**Status:** Implemented; verification pending.
+- Add operation 4 (canonical version event) and 5 (whole version journal import). Use existing WAL reservation, commit and recovery. No independent database for version metadata.
+- Clone/stage version projection only for version mutations, validate new content references, publish after durable commit. Full P2 replay on open; existing legacy catalog checkpoints do not encode P2 state. Compare projected maps and journal to independent replay for verify.
+- Existing legacy catalog and snapshots are separate, no automatic migration. Old binaries must not open/write stores using P2 WAL; explicit compatibility barrier remains to be reviewed.
+- Bound version journal to 32 MiB / 65,536 events; snapshots copy only sorted revision references. Evaluate structural sharing and derived checkpoint after profiling.
+
+## ADR-035 — Version identity, restore and retention
+**Status:** Implemented; verification pending.
+- Deterministic domain-separated 128-bit IDs; namespace/name and object namespace/key, immutable snapshot name, revision event+ordinal. Store-scoped identity, not random global UUID.
+- Linear chronological parent chain, separate mutable visible head. Tombstones retain stable object and history. Snapshot restore moves heads without deleting history; revision restore appends a revision. Full vs selected snapshot semantics explicit.
+- Opaque 64 KiB revision/snapshot metadata; same-namespace tags only. Every immutable non-tombstone revision is a retention root. No automatic pruning or deletion.
+- Diff is metadata/content identity flags and snapshot membership/change counts, not semantic/text delta.
+
+## ADR-036 — Portable version bundle
+**Status:** Implemented; verification pending.
+- Export canonical KOVJ v1 event journal with SHA-256 footer and distinct logical blobs named by digest. Publish journal last in empty caller-controlled directory.
+- Import validates graph and content IDs and publishes a single WAL operation into an empty P2 graph. Copy content into loose representation independent of source pack/codec. Failure may leave orphan bytes, never partial committed metadata.
+- Bundle is not signed, not a whole-store backup, does not merge graphs. Exclusively controlled source and destination required. One WAL transaction size limit applies.

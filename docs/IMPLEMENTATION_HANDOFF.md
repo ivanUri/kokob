@@ -4,7 +4,7 @@ Date: 2026-12-12
 Baseline merge: 923b6de7dfaa537f09a76969762fcb3707662515
 Repository: https://github.com/ivanUri/kokob
 Toolchain: Zig 0.17.1 (verify build.zig.zon and CI before work).
-Status: P0 PASS and merged; P1 implementation pushed, exit gate OPEN (UNVERIFIED).
+Status: P0 PASS and merged; P1/P2 implementation pushed, both exit gates OPEN (UNVERIFIED).
 
 ## 1. Resume instructions for Codex or any engineering agent
 Act as Principal Systems Engineer. Implement production code, behavior tests, documentation, commit and push. Do not stop at interfaces or plans. Read this file, IMPLEMENTATION_STATUS.md, ARCHITECTURE.md, ADRS.md, ROADMAP.md, README, build files and all relevant source/tests. Discover research files if present; do not assume they exist. Verify actual implementation against this handoff; source and reproducible tests take precedence over historical claims.
@@ -296,3 +296,50 @@ zig build -Doptimize=ReleaseFast -Dzstd=true
 python3 scripts/benchmark-p1.py --zstd --mib 16 64 256 --rounds 3 --build-mode ReleaseFast --filesystem <filesystem>
 ```
 The Zstd commands require compatible system libzstd. Re-run P0 regression matrix. Record exact commit, OS/filesystem, linked codec version, throughput, latency, peak RSS and exact reconstruction; `--rss-limit-mib` enforces an explicit Linux budget. Cache is uncontrolled. No CI check until requested. Fix failures and merge only after verification; P1 exit gate remains OPEN.
+
+
+## P2 Versioned Object Engine — implementation batch 2026-12-12
+
+**Status: IMPLEMENTED / UNVERIFIED for the scope below. P2 exit gate OPEN. P1 exit gate remains OPEN.** User requests code-first development: no local build, unit test, CI polling, or benchmark execution in this batch. No successful runtime result is claimed.
+
+Branch: `feature/p2-versioned-object-engine` (stacked on P1 head `92d2403c97689e75f8fa77103e95e9380f7e3182`, PR #5). P0 remains merged into main at `a9b2050b49ae82dc34d7b69c98ea141bae300dc1`. P1 and P2 are not merged.
+
+| Task | Implemented | Remaining validation / limits |
+|---|---|---|
+| P2.1 Namespace | Explicit create/list, case-sensitive portable names, namespace-qualified keys | No rename/delete or access-control isolation |
+| P2.2 Object identity | Deterministic 128-bit domain-separated IDs, stable through deletion/recreation/restore | Store-scoped, not globally random UUID; no rename |
+| P2.3 Immutable revision | BlobId, parent, opaque metadata, event ordinal, tombstone; packed/loose storage | No wall-clock timestamp; ordinal is version event order, not physical WAL sequence |
+| P2.4 History | Direct lookup by revision ID, parent-chain history, head/last separation | Full history retained; no retention pruning |
+| P2.5 Metadata | Opaque revision/snapshot bytes (64 KiB), CLI hex representation | No schema/index/encryption; no mutable object metadata |
+| P2.6 Snapshot | Immutable full namespace / explicit-set manifest, consistent heads, duplicate/cross-namespace validation | No snapshot parent lineage; full snapshot copies head references |
+| P2.7 Tags, compare, restore | Transactional create/move/delete tags, revision diff flags, snapshot diff counts, head restore and new revision restore | No content/text diff, branching or merge; snapshot restore changes heads without rewriting history |
+| P2.8 Import/export | Version journal + SHA-256-named logical blobs; completion marker last; atomic import of graph into empty P2 state | No merge/import into nonempty graph, no legacy catalog export, no signed archive; source/destination directories exclusively caller controlled |
+
+### Implementation and recovery
+- `ca9c5c8`: canonical binary version events, typed identities.
+- `0f8af07`: immutable event journal and projection, namespace/object/revision/snapshot/tag operations.
+- `5f1b2c2`: Engine staging and WAL operation types 4 (event), 5 (whole validated journal import); historical retention roots.
+- `f92293d`: portable bundle with content hash verification, engine reopen/import tests.
+- `246c794`: version CLI, verify JSON counters, namespace/snapshot/tag and atomic-batch tests.
+- `8785a138398b7f78aec150c00eb8abfcee73bfb6`: direct parent-chain history, independent replay projection comparison, snapshot inspection CLI, Linux process-kill script.
+
+All P2 metadata is authoritative only in committed WAL operations. Existing legacy catalog and named snapshots remain independent compatibility APIs. No automatic migration. On open, P2 state is rebuilt by a full WAL scan independently of existing catalog checkpoint; P2 state is not included in the legacy checkpoint image. `transactVersions` preflights size, stages a clone of the event projection, validates new content references, then uses existing Begin/Operation*/Commit. After durable commit publish staged state; failed commit never publishes it. Clone and replay cost grows with history: 32 MiB event journal / 65,536 events, 65,536 snapshot entries, 64 KiB metadata. Full snapshots copy only IDs, not blob bytes; no structural-sharing optimization beyond immutable content references. Evaluate persistent structure/checkpointing once measured, not introduce an unverified second metadata authority.
+
+IDs: namespace derives from name, object from namespace ID and name, snapshot from namespace/name (immutable, cannot reuse name); revision from domain, canonical event, event ordinal. Collision checks on insertion. IDs are deterministic across journal export/import; separate stores may independently derive equal IDs. Names case-sensitive, existing safe-name rule. Parent is last chronological revision; namespace restore moves visible heads (full clears unlisted; explicit set overlays listed), preserves last and historical revisions. Revision restore appends new revision with prior content/metadata. Tombstone has no blob. Tags never cross namespaces. P2 root policy includes every immutable non-tombstone revision in addition to legacy roots. Superseded legacy WAL-only digests still are not retention roots. No GC or deletion of physical blobs.
+
+Bundle: `versions.kovj` KOVJ v1 with framed canonical events and SHA-256 footer plus `<digest>.blob` logical bytes. It transports P2 state only; no pack IDs, offsets or compression dependency. Import validates graph and every blob before one WAL commit. Failed export can leave incomplete directory; journal marker is last; failed import may leave physical orphans. Requires exclusively controlled empty destination and immutable source during import. Existing readers do not support P2 WAL types; older binaries must not open/write upgraded stores (forward-compatibility guard not implemented). Import limit must also fit one WAL transaction.
+
+### Verification — deferred
+```sh
+zig build
+zig build test
+zig build -Dzstd=true
+zig build test -Dzstd=true
+zig build -Dcrash-hooks=true
+bash scripts/test-crash-boundaries.sh
+bash scripts/test-p1-crash.sh
+bash scripts/test-p2-crash.sh
+```
+Optional codec requires compatible system libzstd. Run platform lock tests and P1 benchmark per previous handoff. P2 tests cover reopen/checkpoint replay, mixed packed and loose revisions, retained history, namespace isolation, explicit/full snapshot, tags, tombstone, diff, journal corruption, import/export identity, all-or-nothing invalid batch and projection divergence. Linux crash script exercises pack/manifest/WAL publication and asserts matching head/history/reachability; all tests are UNVERIFIED. Additional gate: malformed/corrupt bundle and failure-injection import tests, version scale/replay memory benchmark, old-reader compatibility barrier review. Do not mark exit gates passed until evidence exists.
+
+Next: P3 maintenance/GC design and implementation only with explicit retention policy; until P1/P2 tests are run, any new development is unverified. Never auto-delete historical P2 revisions or their blobs.
