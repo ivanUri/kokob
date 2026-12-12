@@ -55,7 +55,7 @@ pub fn run(init: std.process.Init, args: anytype) !void {
             if (i == 0) result = actual else if (!std.mem.eql(u8, &result, &actual)) return error.ContentIntegrityFailed;
         }
         try json(init, .{ .repeats = repeats, .range_bytes = len, .integrity = @tagName(integrity),
-            .sha256 = std.fmt.bytesToHex(result, .lower), .cache = engine.cacheStats() });
+            .sha256 = std.fmt.bytesToHex(result, .lower), .cache = engine.cacheStats(), .wal_io=engine.walIoStats() });
     } else if (eq(command, "version-checkpoint-create")) {
         if (args.len != 5 or !eq(args[4], "--apply")) return error.InvalidArguments;
         if (!Engine.directorySyncSupported()) return error.DirectorySyncUnsupported;

@@ -14,7 +14,13 @@ fn segmentNumber(name: []const u8) !?u64 {
 
 /// Minimal storage contract used by the log engine. Implementations must make
 /// writeAt append-safe, sync durable, and truncate persistent before returning.
+pub const IoCounters=struct{
+    read_calls:u64=0,read_bytes:u64=0,write_calls:u64=0,wal_write_bytes:u64=0,
+    file_sync_calls:u64=0,directory_sync_calls:u64=0,derived_write_bytes:u64=0,
+    atomic_writes:u64=0,truncate_calls:u64=0,
+};
 pub const FileSystem = struct {
+    counters:IoCounters=.{},
     allocator: std.mem.Allocator,
     io: std.Io,
     lock_file: ?std.Io.File = null,
@@ -103,6 +109,7 @@ pub const FileSystem = struct {
         return count;
     }
     pub fn readAll(self: *FileSystem, path: []const u8) !?[]u8 {
+        self.counters.read_calls +|= 1;
         const file = std.Io.Dir.cwd().openFile(self.io, path, .{ .follow_symlinks = false }) catch |err| switch (err) {
             error.FileNotFound => return null,
             else => return err,
@@ -113,6 +120,7 @@ pub const FileSystem = struct {
         const bytes = try self.allocator.alloc(u8, @intCast(size));
         errdefer self.allocator.free(bytes);
         if (try file.readPositionalAll(self.io, bytes, 0) != bytes.len) return error.UnexpectedEndOfFile;
+        self.counters.read_bytes +|= bytes.len;
         return bytes;
     }
     pub fn create(self: *FileSystem, path: []const u8) !void {
@@ -125,28 +133,37 @@ pub const FileSystem = struct {
         if (is_segment) crash_hook.hit("segment-directory-synced");
     }
     pub fn writeAt(self: *FileSystem, path: []const u8, offset: u64, bytes: []const u8) !void {
+        self.counters.write_calls +|= 1;
         if (self.reuse_write_handle and self.lock_file != null) {
             const file = try self.writerHandle(path);
-            return file.writePositionalAll(self.io, bytes, offset);
+            try file.writePositionalAll(self.io, bytes, offset);
+            self.counters.wal_write_bytes +|= bytes.len;
+            return;
         }
         self.write_handle_opens +|= 1;
         const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive, .follow_symlinks = false });
         defer file.close(self.io);
         try file.writePositionalAll(self.io, bytes, offset);
+        self.counters.wal_write_bytes +|= bytes.len;
     }
     pub fn truncate(self: *FileSystem, path: []const u8, length: u64) !void {
+        self.counters.truncate_calls +|= 1;
         self.closeWriteHandle();
         const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive, .follow_symlinks = false });
         defer file.close(self.io);
         try file.setLength(self.io, length);
+        self.counters.file_sync_calls +|= 1;
         try file.sync(self.io);
     }
     pub fn atomicWrite(self: *FileSystem, path: []const u8, bytes: []const u8) !void {
+        self.counters.atomic_writes +|= 1;
         const is_image = std.mem.indexOf(u8, path, "catalog-") != null;
         var atomic = try std.Io.Dir.cwd().createFileAtomic(self.io, path, .{ .replace = true });
         defer atomic.deinit(self.io);
         try atomic.file.writePositionalAll(self.io, bytes, 0);
+        self.counters.derived_write_bytes +|= bytes.len;
         if (is_image) crash_hook.hit("image-temp-written") else crash_hook.hit("checkpoint-temp-written");
+        self.counters.file_sync_calls +|= 1;
         try atomic.file.sync(self.io);
         if (is_image) crash_hook.hit("image-temp-synced") else crash_hook.hit("checkpoint-temp-synced");
         try atomic.replace(self.io);
@@ -155,12 +172,15 @@ pub const FileSystem = struct {
         if (is_image) crash_hook.hit("image-directory-synced") else crash_hook.hit("checkpoint-directory-synced");
     }
     pub fn syncDirectory(self: *FileSystem, path: []const u8) !void {
+        self.counters.directory_sync_calls +|= 1;
         try durability.syncDirectory(self.allocator, path);
     }
     pub fn syncParentDirectory(self: *FileSystem, path: []const u8) !void {
+        self.counters.directory_sync_calls +|= 1;
         try durability.syncParentDirectory(self.allocator, path);
     }
     pub fn sync(self: *FileSystem, path: []const u8) !void {
+        self.counters.file_sync_calls +|= 1;
         if (self.reuse_write_handle and self.lock_file != null) {
             const file = try self.writerHandle(path);
             defer self.closeWriteHandle(); // release segment lock after durable commit/rotation

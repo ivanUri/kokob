@@ -50,6 +50,8 @@ pub const RuntimeStats = struct {
     checkpoint_attempts: u64 = 0, checkpoint_successes: u64 = 0, checkpoint_failures: u64 = 0,
     catalog_clones: u64 = 0, registry_clones: u64 = 0, version_clones: u64 = 0,
     content_validations: u64 = 0, validation_reuses: u64 = 0,
+    version_stage_event_bytes_borrowed:u64=0, catalog_stage_serialized_bytes:u64=0,
+    loose_ingested_bytes:u64=0, packed_ingested_logical_bytes:u64=0,
 };
 
 pub const BatchFile = struct { key: []const u8, path: []const u8 };
@@ -304,6 +306,7 @@ pub const Engine = struct {
                 if (staged_versions == null) {
                     staged_versions = try self.versions.stage();
                     self.stats.version_clones +|= 1;
+                    self.stats.version_stage_event_bytes_borrowed +|= self.versions.journal_bytes;
                 }
                 if (staged_versions) |*state| try state.applyWal(payload);
             }
@@ -318,7 +321,10 @@ pub const Engine = struct {
                 state_operation, put_operation => {
                     if (staged_state == null) {
                         staged_state = if (payload[0] == state_operation) Catalog.init(self.allocator) else try self.catalog.clone();
-                        if (payload[0] == put_operation) self.stats.catalog_clones +|= 1;
+                        if (payload[0] == put_operation) {
+                            self.stats.catalog_clones +|= 1;
+                            self.stats.catalog_stage_serialized_bytes +|= self.catalog.serialized_size;
+                        }
                     }
                     if (staged_state) |*state| try applyCatalogMutation(state, payload);
                     if (payload[0] == put_operation) try self.validateOnce(&validated, payload[payload.len-64..][0..64].*);
@@ -666,6 +672,7 @@ pub const Engine = struct {
         if (!key.isSafeName(logical_key)) return error.InvalidKey;
         if (self.log.poisoned) return error.WriterPoisoned;
         const result = try objects.putFile(self.allocator, self.io, self.root, input_path);
+        self.stats.loose_ingested_bytes +|= result.size;
         try self.transact(&.{.{ .put_reference = .{ .key = logical_key, .digest = result.digest } }});
         std.debug.print("stored {s} ({d} bytes, sha256:{s})\n", .{ logical_key, result.size, &result.digest });
     }
@@ -678,8 +685,16 @@ pub const Engine = struct {
         if (self.log.poisoned) return error.WriterPoisoned;
         const store = try self.contentStore(true);
         const digest = try store.putFileId(input_path, config, policy);
+        self.notePackedIngest(store,digest);
         const hex = std.fmt.bytesToHex(digest.sha256, .lower);
         try self.transact(&.{.{ .put_reference = .{ .key = logical_key, .digest = hex } }});
+    }
+
+    // Optional accounting must not change publication/commit outcomes.
+    fn notePackedIngest(self:*Engine,store:*ContentStore,id:ids.BlobId)void{
+        const data=store.readManifest(id.sha256) catch return;
+        defer self.allocator.free(data.entries);
+        self.stats.packed_ingested_logical_bytes +|= data.size;
     }
 
     /// One durable WAL transaction for multiple files. Content publication
@@ -703,8 +718,13 @@ pub const Engine = struct {
             const digest = if (packed) blk: {
                 const store = try self.contentStore(true);
                 const id = try store.putFileId(entry.path, .{}, null);
+                self.notePackedIngest(store,id);
                 break :blk std.fmt.bytesToHex(id.sha256, .lower);
-            } else (try objects.putFile(self.allocator, self.io, self.root, entry.path)).digest;
+            } else blk: {
+                const result=try objects.putFile(self.allocator,self.io,self.root,entry.path);
+                self.stats.loose_ingested_bytes +|= result.size;
+                break :blk result.digest;
+            };
             mutations[i] = .{ .put_reference = .{ .key = entry.key, .digest = digest } };
         }
         try self.transact(mutations);
@@ -738,9 +758,9 @@ pub const Engine = struct {
         return self.readBlobRange(try ids.BlobId.fromHex(&digest), start, len, integrity);
     }
 
-    pub const WalIoStats = struct { handle_opens: u64, handle_reuses: u64 };
+    pub const WalIoStats = struct { handle_opens: u64, handle_reuses: u64, counters:backend_mod.IoCounters };
     pub fn walIoStats(self: *const Engine) WalIoStats {
-        return .{ .handle_opens = self.log.backend.write_handle_opens, .handle_reuses = self.log.backend.write_handle_reuses };
+        return .{ .handle_opens = self.log.backend.write_handle_opens, .handle_reuses = self.log.backend.write_handle_reuses, .counters = self.log.backend.counters };
     }
 
     pub fn cacheStats(self: *const Engine) @import("storage/read_cache.zig").Stats {

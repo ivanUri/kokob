@@ -109,6 +109,7 @@ fn usage() void {
         \\  kokob verify --json [store]
         \\  kokob perf <store> ingest <checkpoint-every> <batch-size> <loose|packed> <reuse-wal:0|1> <key> <file> ...
         \\  kokob perf <store> read <cache-MiB> <key> <offset> <length> <repeats> <full|chunks>
+        \\  kokob format capabilities | inspect <file> | bundle <directory>
         \\  kokob perf <store> checkpoint
         \\  kokob perf <store> version-checkpoint-create --apply
         \\  kokob perf <store> version-checkpoint-inspect
@@ -157,6 +158,7 @@ fn run(init: std.process.Init) !void {
     }
 
     const command = args[1];
+    if (std.mem.eql(u8, command, "format")) return @import("cli/format.zig").run(init,args);
     if (std.mem.eql(u8, command, "perf")) return @import("cli/performance.zig").run(init, args);
     if (std.mem.eql(u8, command, "maintenance")) return @import("cli/maintenance.zig").run(init, args);
     if (std.mem.eql(u8, command, "version")) return @import("cli/version.zig").run(init, args);
@@ -272,6 +274,7 @@ test {
     _ = @import("storage/checkpoint.zig");
     _ = @import("storage/checkpoint_image.zig");
     _ = @import("storage/version_checkpoint.zig");
+    _ = @import("storage/format_inspector.zig");
     _ = @import("storage/durability.zig");
     _ = @import("storage/fault_simulator.zig");
     _ = @import("storage/backend.zig");
