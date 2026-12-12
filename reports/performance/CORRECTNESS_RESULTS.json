@@ -1,0 +1,44 @@
+{
+  "tested_sha": "80ec5be1418a6dcc1562a95864d36d3a8226353c",
+  "date": "2026-12-12",
+  "platform": "macOS 15.3 arm64",
+  "pass": [
+    "python3 scripts/check-architecture.py",
+    "zig build",
+    "zig build test",
+    "zig build -Doptimize=ReleaseFast",
+    "zig build perf -Doptimize=ReleaseFast",
+    "zig build -Doptimize=ReleaseFast -Dzstd=true",
+    "zig build test -Dzstd=true",
+    "zig build -Dc-abi=true",
+    "zig cc C ABI example and runtime assertions",
+    "(cd bstate && zig build)",
+    "BState unittest: 2 tests",
+    "bash scripts/test-cross-process-lock.sh",
+    "bash scripts/test-process-crash.sh",
+    "python3 scripts/test-a7-bundle.py",
+    "native benchmark integrity checks",
+    "system benchmark restore and verify checks"
+  ],
+  "skip": [
+    {"test": "test-crash-boundaries.sh", "reason": "Linux-only persistence hooks; script now exits 77 on macOS"},
+    {"test": "test-p1-crash.sh", "reason": "Linux-only persistence hooks"},
+    {"test": "test-p2-crash.sh", "reason": "Linux-only persistence hooks"},
+    {"test": "test-p3-crash.sh", "reason": "Linux-only persistence hooks"},
+    {"test": "test-p4-crash.sh", "reason": "Linux-only persistence hooks"},
+    {"test": "test-version-checkpoint-crash.sh", "reason": "Linux-only persistence hooks"}
+  ],
+  "invariants_observed": [
+    "atomic export and restore content equality",
+    "read-only verification healthy with zero missing/corrupt/unexpected objects",
+    "shared packed batch deduplication and reopen success",
+    "cross-process writer exclusion",
+    "BState checkpoint, incremental update, restore and verification workflow"
+  ],
+  "not_proven": [
+    "Linux process-kill persistence-boundary matrix",
+    "sudden power-loss durability",
+    "cross-platform Windows namespace durability",
+    "large-scale RSS/resource limits"
+  ]
+}

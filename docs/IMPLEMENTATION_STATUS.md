@@ -426,3 +426,9 @@ Run P0–P4 regression and crash scripts, optional codec and C linkage, platform
 - `f1edc8c8`: additive Zig SDK Store.tryClose() and active-writer regression test; legacy close remains compatible with caller-owned handle lifetime contract.
 - `30c0a6b5`, `d6460c34`, `73e57530`: add pack_root_synced and content_root_synced crash hooks and extend existing Linux P1 process-kill matrix from 10 to 12 boundaries. These are process-kill tests, not power-loss tests.
 - Authored/unverified; no build, test or CI execution. Remaining exit-gate work: execute P0/P1 recovery and crash suites, validate full replay compatibility and resolve failures. No gate closed.
+
+## Concentrated verification rerun — 2026-12-12
+
+Tested tree: `80ec5be1418a6dcc1562a95864d36d3a8226353c` on macOS 15.3 arm64 with Zig 0.17.1. Architecture guard, root build/unit tests, ReleaseFast, native perf build, Zstd build/tests, C ABI link/runtime, BState build/tests, cross-process lock, portable process-crash recovery, A7 bundle/maintenance regression, native benchmark integrity and system restore/verify all passed. The system workload verified 64 files, 546,443 logical bytes, healthy verification, content-matching restore and ~29.9 MiB child peak RSS.
+
+Linux-only persistence-boundary matrices were explicitly skipped on macOS and remain required for P0–P4 certification. Performance evidence is recorded in [`reports/performance/`](../reports/performance/); high host load, uncontrolled cache and missing macOS RSS samples prevent release-level throughput or memory claims. P1–P4 exit gates remain OPEN.

@@ -1,0 +1,54 @@
+{
+  "tested_sha": "80ec5be1418a6dcc1562a95864d36d3a8226353c",
+  "date": "2026-12-12",
+  "environment": {
+    "os": "macOS 15.3 / Darwin 24.3.0",
+    "arch": "arm64",
+    "logical_cpus": 8,
+    "ram_bytes": 17179869184,
+    "zig": "0.17.1",
+    "filesystem": "APFS",
+    "zstd": "1.6.0",
+    "cache": "uncontrolled",
+    "host_load_note": "load average approximately 22-25 during system run"
+  },
+  "native": [
+    {"files": 16, "bytes": 8192, "duplicate_percent": 0, "ingest_s": 0.3046240830, "reopen_s": 0.0206956660, "export_s": 0.0283588330, "plan_s": 0.0074496670, "logical_bytes": 131072, "store_bytes": 137632, "packed_new_bytes": 131888, "validation_reuses": 0, "status": "pass"},
+    {"files": 16, "bytes": 8192, "duplicate_percent": 90, "ingest_s": 0.0172469170, "reopen_s": 0.0051499580, "export_s": 0.0154244170, "plan_s": 0.0059314170, "logical_bytes": 131072, "store_bytes": 20760, "packed_new_bytes": 16528, "validation_reuses": 14, "status": "pass"},
+    {"files": 64, "bytes": 8192, "duplicate_percent": 0, "ingest_s": 0.0387284170, "reopen_s": 0.0061813330, "export_s": 0.0298154170, "plan_s": 0.0102656250, "logical_bytes": 524288, "store_bytes": 547504, "packed_new_bytes": 527408, "validation_reuses": 0, "status": "pass"}
+  ],
+  "p1_summary": {
+    "raw_1_mib_put_fixed_ingest_mib_s": 7.5827885717,
+    "raw_1_mib_put_fixed_restore_mib_s": 10.0655527144,
+    "raw_1_mib_put_chunked_ingest_mib_s": 9.1375719808,
+    "raw_1_mib_put_chunked_restore_mib_s": 12.8926958446,
+    "zstd_1_mib_put_zstd_ingest_mib_s": 30.1556307987,
+    "zstd_1_mib_put_zstd_restore_mib_s": 62.2643367469,
+    "zstd_compression_ratio": 1.9493943826,
+    "all_verify_status": "healthy"
+  },
+  "p4_summary": {
+    "objects": 8,
+    "object_kib": 8,
+    "rounds": 1,
+    "readers": 2,
+    "best_observed_loose_batch16_checkpoint16_reuse_wal_ingest_s": 0.038798666999,
+    "best_observed_packed_batch16_checkpoint16_ingest_s": 0.055983791999,
+    "all_verify_status": "healthy"
+  },
+  "system_summary": {
+    "files": 64,
+    "directories": 24,
+    "logical_bytes": 546443,
+    "checkpoint_seconds": [5.2126921250, 0.5881779580, 0.4135194160],
+    "restore_seconds": 5.4157768749,
+    "verify_status": "healthy",
+    "child_peak_rss_bytes": 31326208,
+    "final_store_bytes": 593276
+  },
+  "interpretation": [
+    "Shared packed ingestion reduced new pack bytes from 131888 to 16528 in the 90-percent duplicate case.",
+    "P1/P4 RSS fields were null on macOS; no memory ceiling claim is made from those harnesses.",
+    "Timings are not a clean comparison because the host was heavily loaded and filesystem cache was uncontrolled."
+  ]
+}

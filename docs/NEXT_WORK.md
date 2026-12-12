@@ -155,3 +155,9 @@ PE2 multi-blob ingestion now shares a bounded chunk batch (4096 blobs, 262144 ag
 
 ### PE7 consolidation estimate
 Read-only authenticated canonical-live-record packing estimate exposed through SDK and separate native benchmark plan phase. Existing inventory requires contiguous pack ordinals; estimate is not an executable retirement plan. No pack deletion or format change. PE6 remains pending: staged projection already borrows immutable event bytes but clones maps; incremental publication must preserve allocation-free post-WAL adoption. No build/test/CI run.
+
+## Verification update — 2026-12-12
+
+Concentrated verification completed on `80ec5be1418a6dcc1562a95864d36d3a8226353c`: architecture guard, builds, unit tests, optional Zstd, C ABI, BState, lock/process recovery, A7 regressions, native performance paths and system restore/verify passed on macOS. The native duplicate workload observed 14 validation reuses and reduced new packed bytes from 131,888 to 16,528.
+
+The Linux-only P0–P4 persistence crash matrices remain unexecuted on this host. Clean Linux measurements with RSS, scale, replay, amplification and full workload sizes are the next verification step; no PE1–PE10 performance gate is closed by the macOS smoke results. Detailed evidence is in [`reports/performance/`](../reports/performance/).
