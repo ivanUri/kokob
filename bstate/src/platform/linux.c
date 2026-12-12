@@ -160,3 +160,38 @@ int bstate_mount_experimental(const char *backing, const char *mountpoint, const
     close(rootfd); rootfd = -1; runtime_ctx = NULL; journal_path = NULL;
     return rc;
 }
+
+/* Validate existing directories before opening the store or mounting. */
+static int contains_path(const char *a, const char *b) {
+    size_t n = strlen(a);
+    return !strcmp(a,b) || (!strncmp(a,b,n) && (n == 1 || b[n] == '/'));
+}
+int bstate_validate_layout(const char *backing, const char *mountpoint, const char *store, const char *journal) {
+    const char *input[] = { backing, mountpoint, store, journal };
+    char *paths[4] = {0};
+    int result = -EINVAL;
+    for (int i=0;i<4;i++) {
+        if (!input[i]) continue;
+        paths[i] = realpath(input[i], NULL);
+        if (!paths[i] || strcmp(paths[i], input[i])) goto done;
+        struct stat st;
+        if (stat(paths[i], &st) || !S_ISDIR(st.st_mode)) goto done;
+        for (int j=0;j<i;j++) {
+            if (paths[j] && (contains_path(paths[j],paths[i]) || contains_path(paths[i],paths[j]))) goto done;
+        }
+    }
+    DIR *d = opendir(mountpoint);
+    if (!d) goto done;
+    result = 0;
+    struct dirent *e;
+    for (;;) {
+        errno = 0;
+        e = readdir(d);
+        if (!e) { if (errno) result = -errno; break; }
+        if (strcmp(e->d_name,".") && strcmp(e->d_name,"..")) { result = -ENOTEMPTY; break; }
+    }
+    closedir(d);
+done:
+    for (int i=0;i<4;i++) free(paths[i]);
+    return result;
+}
