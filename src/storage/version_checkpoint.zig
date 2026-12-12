@@ -38,7 +38,7 @@ pub const Report = struct {
 };
 
 fn validateAnchor(anchor: Anchor) !void {
-    if (anchor.generation == 0 or anchor.transactions > anchor.operations) return error.InvalidVersionCheckpoint;
+    if (anchor.generation == 0) return error.InvalidVersionCheckpoint;
     if (anchor.sequence == 0) {
         if (anchor.transactions != 0 or anchor.operations != 0 or !std.mem.eql(u8, &anchor.digest, &@as([32]u8, @splat(0)))) return error.InvalidVersionCheckpoint;
     } else if (anchor.operations > anchor.sequence or anchor.transactions > (anchor.sequence-anchor.operations)/2) {
@@ -109,4 +109,36 @@ test "version checkpoint roundtrip, bounded framing and corruption" {
     bytes[header_size+12] ^= 1;
     bytes[4] = 99;
     try std.testing.expectError(error.UnsupportedVersionCheckpoint, decode(bytes));
+}
+
+
+test "checkpoint preserves revision ordinals, snapshot heads, tags and pins" {
+    const a = std.testing.allocator;
+    const ev = @import("version_event.zig");
+    var state = version.State.init(a); defer state.deinit();
+    const ns = ev.namespaceId("demo");
+    const first = try ev.namespaceEvent(a, "demo"); defer a.free(first);
+    try state.apply(first);
+    const rev_event = try ev.revisionEvent(a, ns, "item", null, .{ .sha256 = @splat(5) }, "meta"); defer a.free(rev_event);
+    try state.apply(rev_event);
+    const rev = state.head(ns, "item").?;
+    const items = try state.capture(a, ns); defer a.free(items);
+    const snap = try ev.snapshotEvent(a, ns, "saved", true, items, "snapshot"); defer a.free(snap);
+    try state.apply(snap);
+    const tag = try ev.tagEvent(a, ns, "tag", .{ .revision = rev.id }); defer a.free(tag);
+    try state.apply(tag);
+    const pin = try ev.pinEvent(a, .{ .sha256 = @splat(5) }, true); defer a.free(pin);
+    try state.apply(pin);
+    const deleted = try ev.revisionEvent(a, ns, "item", rev.id, null, "deleted"); defer a.free(deleted);
+    try state.apply(deleted);
+    const restore = try ev.restoreEvent(a, ev.snapshotId(ns, "saved")); defer a.free(restore);
+    try state.apply(restore);
+    const anchor: Anchor = .{ .generation = 7, .sequence = 21, .transactions = 7, .operations = 7, .digest = @splat(2) };
+    const bytes = try encode(a, anchor, &state); defer a.free(bytes);
+    const image = try decode(bytes);
+    var restored = try version.State.decode(a, image.journal); defer restored.deinit();
+    try std.testing.expect(state.equivalent(&restored));
+    try std.testing.expectEqual(rev.id, restored.head(ns, "item").?.id);
+    try std.testing.expectEqual(@as(usize, 1), restored.pins.count());
+    try std.testing.expect(restored.last(ns, "item") != null);
 }

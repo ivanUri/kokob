@@ -2281,3 +2281,87 @@ test "strict range detects corruption outside returned interval" {
     try std.testing.expectError(error.IntegrityCheckFailed, writer.readBlobRange(id, 1, 2, .full_blob));
     try std.testing.expectError(error.IntegrityCheckFailed, writer.readBlobRange(id, 0, 0, .full_blob));
 }
+
+
+test "shadow version checkpoint compares prefix and suffix without altering live recovery" {
+    if (!durability.directorySyncSupported()) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path}); defer a.free(root);
+    const path = try a.print("{s}/state/{s}", .{ root, version_checkpoint.filename }); defer a.free(path);
+    var anchor: version_checkpoint.Anchor = undefined;
+    {
+        var writer = try Engine.openWithOptions(a, std.testing.io, root, .{ .checkpoint_every_transactions = 0 });
+        defer writer.deinit();
+        try std.testing.expectEqual(version_checkpoint.Status.no_anchor, (try writer.inspectVersionCheckpoint()).status);
+        _ = try writer.createNamespace("base");
+        const before = writer.log.committed_transactions;
+        const created = try writer.createVersionCheckpoint();
+        try std.testing.expectEqual(version_checkpoint.Status.matched, created.status);
+        try std.testing.expectEqual(before, writer.log.committed_transactions);
+        anchor = created.anchor.?;
+        _ = try writer.createNamespace("suffix");
+        const compared = try writer.inspectVersionCheckpoint();
+        try std.testing.expectEqual(version_checkpoint.Status.matched, compared.status);
+        try std.testing.expectEqual(@as(u64, 1), compared.suffix_operations);
+        try std.testing.expectEqual(@as(usize, 2), compared.final_events);
+        try std.testing.expectEqual(@as(usize, 2), writer.versions.namespaces.count());
+        try std.testing.expectEqual(@as(u64, 2), writer.log.committed_transactions);
+    }
+    {
+        var reader = try Engine.openReadOnly(a, std.testing.io, root); defer reader.deinit();
+        try std.testing.expectEqual(version_checkpoint.Status.matched, (try reader.inspectVersionCheckpoint()).status);
+        try std.testing.expectEqual(@as(usize, 2), reader.versions.namespaces.count());
+        try std.testing.expectEqual(@as(usize, 0), (try reader.verifyInventory()).unexpected_entries);
+        try std.testing.expectError(error.ReadOnly, reader.createVersionCheckpoint());
+    }
+    // A self-consistent image with the correct WAL anchor but wrong projection
+    // must not be trusted, even if its hashes and event counts are valid.
+    {
+        var wrong = version.State.init(a); defer wrong.deinit();
+        const event = try version_event.namespaceEvent(a, "wrong"); defer a.free(event);
+        try wrong.apply(event);
+        const bytes = try version_checkpoint.encode(a, anchor, &wrong); defer a.free(bytes);
+        try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = bytes });
+        var reader = try Engine.openReadOnly(a, std.testing.io, root); defer reader.deinit();
+        try std.testing.expectEqual(version_checkpoint.Status.prefix_mismatch, (try reader.inspectVersionCheckpoint()).status);
+        try std.testing.expect(reader.versions.namespaces.contains(version_event.namespaceId("base").bytes));
+        try std.testing.expect(!reader.versions.namespaces.contains(version_event.namespaceId("wrong").bytes));
+    }
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = path, .data = "truncated" });
+    {
+        var reader = try Engine.openReadOnly(a, std.testing.io, root); defer reader.deinit();
+        try std.testing.expectEqual(version_checkpoint.Status.invalid, (try reader.inspectVersionCheckpoint()).status);
+        try std.testing.expectEqual(@as(usize, 2), reader.versions.namespaces.count());
+    }
+    try std.Io.Dir.cwd().deleteFile(std.testing.io, path);
+    {
+        var reader = try Engine.openReadOnly(a, std.testing.io, root); defer reader.deinit();
+        try std.testing.expectEqual(version_checkpoint.Status.missing, (try reader.inspectVersionCheckpoint()).status);
+        try std.testing.expectEqual(@as(usize, 2), reader.versions.namespaces.count());
+    }
+    {
+        var writer = try Engine.open(a, std.testing.io, root); defer writer.deinit();
+        _ = try writer.createVersionCheckpoint();
+        _ = try writer.createNamespace("new-anchor");
+        try std.testing.expectEqual(version_checkpoint.Status.stale, (try writer.inspectVersionCheckpoint()).status);
+    }
+    var reader = try Engine.openReadOnly(a, std.testing.io, root); defer reader.deinit();
+    try std.testing.expectEqual(@as(usize, 3), reader.versions.namespaces.count());
+}
+
+test "empty WAL anchor can shadow replay first version transaction" {
+    if (!durability.directorySyncSupported()) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path}); defer a.free(root);
+    var writer = try Engine.openWithOptions(a, std.testing.io, root, .{ .checkpoint_every_transactions = 0 });
+    defer writer.deinit();
+    const first = try writer.createVersionCheckpoint();
+    try std.testing.expectEqual(version_checkpoint.Status.matched, first.status);
+    try std.testing.expectEqual(@as(u64, 0), first.anchor.?.sequence);
+    _ = try writer.createNamespace("first");
+    const second = try writer.inspectVersionCheckpoint();
+    try std.testing.expectEqual(version_checkpoint.Status.matched, second.status);
+    try std.testing.expectEqual(@as(u64, 1), second.suffix_operations);
+}

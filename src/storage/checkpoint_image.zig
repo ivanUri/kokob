@@ -78,3 +78,18 @@ test "checkpoint image roundtrip and detects corruption" {
     corrupted[header_size] ^= 1;
     try std.testing.expectError(error.CheckpointImageChecksumMismatch, decode(corrupted));
 }
+
+
+test "legacy v1 catalog checkpoint remains decodable without version sidecar" {
+    const a = std.testing.allocator;
+    const bytes = try encode(a, .{
+        .generation = 1, .last_sequence = 3, .committed_transactions = 1,
+        .committed_operations = 1, .log_digest = @splat(1), .state = "catalog",
+    });
+    defer a.free(bytes);
+    std.mem.writeInt(u16, bytes[4..6], 1, .little);
+    std.mem.writeInt(u32, bytes[bytes.len-4..][0..4], std.hash.Crc32.hash(bytes[0..bytes.len-4]), .little);
+    const image = try decode(bytes);
+    try std.testing.expectEqualStrings("catalog", image.state);
+    try std.testing.expect(image.registry == null);
+}
