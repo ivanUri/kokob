@@ -9,7 +9,10 @@ pub const RangeIntegrity = core.Engine.RangeIntegrity;
 pub const IntegrityReport = core.Engine.IntegrityReport;
 pub const Item = core.version_event.Item;
 pub const Target = core.version_event.Target;
-pub const Revision = core.version.Revision;
+pub const Revision = core.version.Revision; // Legacy borrowed representation; prefer OwnedRevision.
+pub const OwnedRevision = query.Revision;
+pub const max_metadata_bytes = core.version_event.max_metadata;
+pub const max_snapshot_items = core.version_event.max_snapshot_items;
 pub const SnapshotDiff = core.version.SnapshotDiff;
 pub const Diff = core.version.Diff;
 pub const MaintenanceMode = @import("storage/maintenance.zig").Mode;
@@ -63,6 +66,8 @@ pub const Store = struct {
     pub fn verify(self: *Store) !IntegrityReport { return self.engine.verifyInventory(); }
     pub fn namespace(self: *Store, name: []const u8) !ids.NamespaceId { return self.engine.createNamespace(name); }
     pub fn namespaceId(name: []const u8) ids.NamespaceId { return core.version_event.namespaceId(name); }
+    pub fn snapshotId(ns: ids.NamespaceId, name: []const u8) ids.SnapshotId { return core.version_event.snapshotId(ns, name); }
+    pub fn objectId(ns: ids.NamespaceId, name: []const u8) ids.ObjectId { return core.version_event.objectId(ns, name); }
     pub fn putRevision(self: *Store, ns: ids.NamespaceId, key: []const u8, path: []const u8, metadata: []const u8, packed: bool) !ids.RevisionId {
         return self.engine.putRevisionFile(ns, key, path, metadata, packed);
     }
