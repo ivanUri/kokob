@@ -25,6 +25,8 @@ pub const changes = @import("sdk/changes.zig");
 pub const RevisionFile = struct { key: []const u8, path: []const u8, metadata: []const u8 = "" };
 pub const RevisionExport = struct { id: ids.RevisionId, path: []const u8 };
 pub const max_revision_batch = 4096;
+pub const ChunkConfig = @import("storage/chunker.zig").Config;
+pub const CompressionPolicy = @import("storage/compression.zig").Policy;
 pub const sdk_version = "0.1.0";
 
 /// Owns Engine and its lock. Close before moving to another owner; methods
@@ -76,7 +78,10 @@ pub const Store = struct {
     }
     /// One atomic publication for distinct keys. Failed ingestion may leave orphan content.
     pub fn putRevisionBatch(self: *Store, ns: ids.NamespaceId, files: []const RevisionFile, is_packed: bool) ![]ids.RevisionId {
-        return @import("storage/revision_batch.zig").put(&self.engine, ns, files, is_packed);
+        return @import("storage/revision_batch.zig").put(&self.engine, ns, files, is_packed, .{}, null);
+    }
+    pub fn putPackedRevisionBatch(self: *Store, ns: ids.NamespaceId, files: []const RevisionFile, config: ChunkConfig, policy: ?CompressionPolicy) ![]ids.RevisionId {
+        return @import("storage/revision_batch.zig").put(&self.engine, ns, files, true, config, policy);
     }
     /// Outputs are individually verified, not an atomic filesystem transaction.
     pub fn exportRevisionBatch(self: *Store, files: []const RevisionExport) !void {
