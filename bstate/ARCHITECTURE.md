@@ -65,3 +65,12 @@ Keep existing Python files and native helper until replacement has verified pari
 Use disposable workspaces. Test empty trees, binary files, duplicate content, deletion, rename as delete/add, invalid paths, symlinks, concurrent edits, bounds, disk errors, interrupted capture and every rollback journal boundary. Compare restored bytes against independent reference manifests. Measure native versus Python latency, RSS and physical store bytes on matched corpora. Linux durability verification remains distinct from application tests. Existing user-supplied 9413e41 report verifies BState build and 2/2 tests only; it does not establish rollback safety or full architecture completion.
 
 No implementation or tests performed for this architecture document. Keep Core unchanged.
+
+## Capture-first implementation update
+
+- P0 capture: Python bounded streaming, source identity checks and final inventory revalidation integrated. Consistency is quiescent-validated, never atomic. Native full capture remains pending.
+- P0 manifest: duplicate JSON keys, object identity and exact membership validation added. Existing v1 manifests retained.
+- P0 recovery: read-only recover command classifies interrupted rollback entries. Durable progress, resume and fault verification remain open.
+- P0 before-image: managed.py cooperative replacement prototype checkpoints the workspace before replacing one existing file. Not wired into CLI; not an OS interceptor, not incremental, not safe against external concurrent writers. No directory durability guarantee.
+- P1 session/reference work and P2 integrations/UI remain pending. Existing session wrapper unchanged.
+- Capture unit tests authored; no execution/build/CI performed. No Core changes.
