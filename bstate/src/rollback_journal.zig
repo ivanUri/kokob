@@ -31,3 +31,30 @@ pub fn load(a: std.mem.Allocator, io: std.Io, path: []const u8) !std.json.Parsed
     try parsed.value.validate();
     return parsed;
 }
+
+fn sameIdentity(a: tx.Record, b: tx.Record) bool {
+    return a.version == b.version and std.mem.eql(u8, a.workspace, b.workspace) and
+        std.mem.eql(u8, a.original, b.original) and std.mem.eql(u8, a.replacement, b.replacement) and
+        std.mem.eql(u8, a.expected, b.expected) and std.mem.eql(u8, a.target, b.target);
+}
+
+pub fn latest(a: std.mem.Allocator, io: std.Io, directory: []const u8) !std.json.Parsed(tx.Record) {
+    var result: ?std.json.Parsed(tx.Record) = null;
+    errdefer if (result) |p| p.deinit();
+    var gap = false;
+    for (std.meta.tags(tx.Phase)) |phase| {
+        const path = try std.fmt.allocPrint(a, "{s}/{s}.json", .{directory, @tagName(phase)});
+        defer a.free(path);
+        const parsed = load(a, io, path) catch |err| switch (err) {
+            error.FileNotFound => { gap = true; continue; },
+            else => return err,
+        };
+        if (gap or parsed.value.phase != phase or (result != null and !sameIdentity(result.?.value, parsed.value))) {
+            parsed.deinit();
+            return error.InvalidJournalChain;
+        }
+        if (result) |old| old.deinit();
+        result = parsed;
+    }
+    return result orelse error.MissingJournal;
+}
