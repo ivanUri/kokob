@@ -95,6 +95,9 @@ pub const Store = struct {
             };
             try self.batch.finish();
             try self.store.publishManifest(manifest);
+            // A successful standalone put must also make newly created
+            // pack/manifest directory entries durable in the store root.
+            try self.store.syncPublicationDirectories();
             self.store.ingested_logical_bytes +|= self.size;
             return digest;
         }
