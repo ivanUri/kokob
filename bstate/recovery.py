@@ -12,7 +12,9 @@ def inspect(store, safe_path, digest):
             root = Path(record["workspace"])
             before = store.manifest(record["before"])
             after = store.manifest(record["after"])
-            store.manifest(record["backup"])
+            backup = store.manifest(record["backup"])
+            if any(backup.get(k, {}).get("sha256") != v["sha256"] for k, v in after.items()):
+                raise ValueError("backup does not match expected state")
             entries = []
             for key in sorted(before.keys() | after.keys()):
                 old = before.get(key, {}).get("sha256")
@@ -25,7 +27,11 @@ def inspect(store, safe_path, digest):
                 else:
                     actual = digest(path) if path.is_file() else None
                     state = "restored" if actual == old else "pending" if actual == expected else "conflict"
-                entries.append({"path": key, "state": state})
+                quarantine = journal / "quarantine" / safe_path(key)
+                evidence = None
+                if old is None:
+                    evidence = quarantine.is_file() and not any(p.is_symlink() for p in (quarantine, *quarantine.parents)) and digest(quarantine) == expected
+                entries.append({"path": key, "state": state, "quarantine_verified": evidence})
             result.append({"journal": str(journal), "backup": record["backup"],
                            "complete_marker": (journal / "complete").is_file(), "entries": entries})
         except Exception as exc:
