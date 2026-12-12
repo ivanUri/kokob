@@ -1,8 +1,11 @@
 const std = @import("std");
 const kokob = @import("kokob");
 
-pub const Mutation = enum { write, truncate, unlink, rename_overwrite, metadata };
-pub const Phase = enum { prepared, applied, durable, uncertain };
+pub const dispatcher = @import("dispatcher.zig");
+pub const Mutation = dispatcher.Kind;
+pub const Phase = dispatcher.Phase;
+
+test { _ = dispatcher; }
 
 pub const Runtime = struct {
     store: kokob.Store,
