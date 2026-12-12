@@ -10,6 +10,8 @@
         "src",
         "docs",
         "scripts",
+        "examples",
+        "include",
         "README.md",
         "LICENSE",
     },

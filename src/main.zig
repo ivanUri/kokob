@@ -107,6 +107,9 @@ fn usage() void {
         \\  kokob restore <snapshot> [store]
         \\  kokob verify [store]
         \\  kokob verify --json [store]
+        \\  kokob perf <store> ingest <checkpoint-every> <batch-size> <loose|packed> <reuse-wal:0|1> <key> <file> ...
+        \\  kokob perf <store> read <cache-MiB> <key> <offset> <length> <repeats> <full|chunks>
+        \\  kokob perf <store> checkpoint
         \\  kokob maintenance <store> <command> [arguments...]
         \\  kokob version <store> <command> [arguments...]
         \\  version commands: namespace, namespaces, put, put-loose, delete, objects,
@@ -152,6 +155,7 @@ fn run(init: std.process.Init) !void {
     }
 
     const command = args[1];
+    if (std.mem.eql(u8, command, "perf")) return @import("cli/performance.zig").run(init, args);
     if (std.mem.eql(u8, command, "maintenance")) return @import("cli/maintenance.zig").run(init, args);
     if (std.mem.eql(u8, command, "version")) return @import("cli/version.zig").run(init, args);
     const verify_json = std.mem.eql(u8, command, "verify") and args.len > 2 and std.mem.eql(u8, args[2], "--json");
@@ -256,6 +260,9 @@ test {
     _ = @import("storage/version_state.zig");
     _ = @import("storage/compaction.zig");
     _ = @import("storage/maintenance.zig");
+    _ = @import("storage/read_cache.zig");
+    _ = @import("kokob.zig");
+    _ = @import("c_api.zig");
     _ = @import("storage/snapshot_registry.zig");
     _ = @import("storage/segment.zig");
     _ = @import("storage/transaction.zig");

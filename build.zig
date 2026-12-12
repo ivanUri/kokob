@@ -8,6 +8,35 @@ pub fn build(b: *std.Build) void {
     options.addOption(bool, "zstd", zstd);
     options.addOption(bool, "crash_hooks", b.option(bool, "crash-hooks", "Enable Linux test-only crash hooks") orelse false);
 
+    const sdk = b.addModule("kokob", .{
+        .root_source_file = b.path("src/kokob.zig"),
+        .target = target, .optimize = optimize,
+        .link_libc = target.result.os.tag == .linux or target.result.os.tag == .macos or target.result.os.tag == .freebsd,
+    });
+    sdk.addOptions("build_options", options);
+    if (zstd) sdk.linkSystemLibrary("zstd", .{});
+    if (b.option(bool, "c-abi", "Build optional static identity helper C ABI") orelse false) {
+        const lib = b.addLibrary(.{
+            .name = "kokob_identity",
+            .linkage = .static,
+            .root_module = b.createModule(.{
+                .root_source_file = b.path("src/c_api.zig"),
+                .target = target, .optimize = optimize,
+                .link_libc = true,
+            }),
+        });
+        b.installArtifact(lib);
+        b.installFile("include/kokob.h", "include/kokob.h");
+    }
+    const example = b.addExecutable(.{
+        .name = "kokob-example",
+        .root_module = b.createModule(.{ .root_source_file = b.path("examples/basic.zig"), .target = target, .optimize = optimize }),
+    });
+    example.root_module.addImport("kokob", sdk);
+    const example_run = b.addRunArtifact(example);
+    example_run.addPassthruArgs();
+    b.step("example", "Run Zig SDK example").dependOn(&example_run.step);
+
     const exe = b.addExecutable(.{
         .name = "kokob",
         .root_module = b.createModule(.{

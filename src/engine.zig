@@ -403,8 +403,8 @@ pub const Engine = struct {
         if (self.checkpoint_image_pending) return true;
         const tx = self.options.checkpoint_every_transactions;
         const ops = self.options.checkpoint_every_operations;
-        return (tx != 0 and self.log.committed_transactions -| self.log.checkpoint_transactions >= tx) or
-            (ops != 0 and self.log.committed_operations -| self.log.checkpoint_operations >= ops);
+        return (tx != 0 and (self.log.committed_transactions -| self.log.checkpoint_transactions) >= tx) or
+            (ops != 0 and (self.log.committed_operations -| self.log.checkpoint_operations) >= ops);
     }
 
     /// Failure affects derived checkpoint availability only, never an already

@@ -163,6 +163,7 @@ pub const FileSystem = struct {
     pub fn sync(self: *FileSystem, path: []const u8) !void {
         if (self.reuse_write_handle and self.lock_file != null) {
             const file = try self.writerHandle(path);
+            defer self.closeWriteHandle(); // release segment lock after durable commit/rotation
             return file.sync(self.io);
         }
         self.write_handle_opens +|= 1;
