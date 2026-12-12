@@ -132,3 +132,20 @@ Apply the normative [foundational architectural invariant](ARCHITECTURE.md#11-fo
 ## Architecture boundary implementation (AR1–AR6)
 
 Code-first, unverified. AR1 static import guard and AR2 separate BState build implemented; run guard and validate Zig package manifest before declaring complete. AR3 version CLI mutations and point reads use SDK; listing paths still access engine internals, other CLI modules unchanged. AR4 additive identity helpers and owned revision alias; legacy aliases retained, no ABI stability claim. AR5 revision ingestion extracted; Engine still owns publication and WAL, further decomposition requires concrete coupling evidence. AR6 SDK test covers independent namespaces, opaque binary metadata, shared blob identity and reopen; not a physical dedup benchmark. No storage format change intended. Build, tests and CI not run. Continue with paginated CLI listings preserving output ordering, public ownership contracts and representative independent workloads; do not prioritize application-specific requirements.
+
+## Performance engineering PE1–PE10 (code-first)
+
+User system report at f075f59: 64 initial files, 491837 logical bytes, initial checkpoint 2.557s, restore 3.676s, 64 packs / 64 chunks, healthy verification. This is an application-level baseline, not a native throughput measurement.
+
+- PE1 native SDK benchmark executable and Python driver implemented, unrun.
+- PE2 source-confirmed per-blob Writer.finish seals chunk batch; multi-blob pack publication remains pending. Preserve pack durability before manifest and WAL publication.
+- PE3 bounded distinct-key atomic revision batch implemented; failed ingestion may leave orphan content. Test failure paths before relying on it.
+- PE4 single-handle verified export batch implemented; filesystem outputs are not atomic as a group.
+- PE5 reopen timing mode implemented; includes process startup and all open work, not isolated WAL replay.
+- PE6 batch publication reduces staging frequency; incremental projection remains pending, no new persistent index selected.
+- PE7 cross-pack consolidation remains gated on recovery and crash verification; no automatic deletion.
+- PE8 benchmark reports existing WAL and runtime counters; not OS write amplification or isolated fsync latency.
+- PE9 configurable deterministic native workload (up to 1000 files and 1 GiB logical input); not yet executed, revision-intensive matrix pending.
+- PE10 compression and CDC tuning pending measured comparison; raw/default policies unchanged.
+
+Build: zig build perf -Doptimize=ReleaseFast. Run: python3 scripts/benchmark-native.py --files 64 --bytes 8192. Repeat with duplicate-percent 90 and larger bounded workloads. No build, tests, CI or benchmarks run for these changes.
