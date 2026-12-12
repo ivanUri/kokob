@@ -80,3 +80,54 @@ test "compaction retains canonical live chunk and drops dead bytes" {
     try std.testing.expectEqualStrings("live", decoded);
     try std.testing.expectEqual(b.end, b.start + first.len);
 }
+
+/// Read-only estimate for repacking canonical live records in ordinal order.
+/// Does not authorize retirement: current inventory requires contiguous IDs.
+pub const ConsolidationEstimate = struct {
+    current_packs: u64 = 0,
+    target_packs: u64 = 0,
+    current_bytes: u64 = 0,
+    target_bytes: u64 = 0,
+    live_records: u64 = 0,
+    temporary_bytes_upper_bound: u64 = 0,
+};
+pub fn estimate(store: *ChunkStore, live: *const Live) !ConsolidationEstimate {
+    var out: ConsolidationEstimate = .{};
+    var used: usize = 0;
+    const overhead = pack.seal_header.len + pack.seal_size;
+    const limit = @import("chunk_store.zig").max_pack_bytes;
+    var id: u64 = 1;
+    while (id < store.next_id) : (id += 1) {
+        const path = try store.path(.{ .number = id }); defer store.allocator.free(path);
+        const bytes = try store.readPack(path); defer store.allocator.free(bytes);
+        out.current_packs += 1;
+        out.current_bytes += bytes.len;
+        const b = try pack.bounds(bytes);
+        var offset = b.start;
+        while (offset < b.end) {
+            const h = try pack.parseHeader(bytes[offset..b.end]);
+            const logical = try pack.decodeOwned(store.allocator, bytes[0..b.end], offset); defer store.allocator.free(logical);
+            const n = h.size + @as(usize, h.stored);
+            if (n > b.end-offset) return error.InvalidPackInventory;
+            if (live.contains(h.digest)) {
+                const loc = store.index.find(h.digest) orelse return error.MissingChunk;
+                if (loc.pack_id == id and loc.offset == offset) {
+                    if (n + overhead > limit) return error.InvalidChunkLength;
+                    if (used == 0 or used+n > limit) {
+                        out.target_packs += 1;
+                        out.target_bytes += overhead;
+                        used = overhead;
+                    }
+                    used += n;
+                    out.target_bytes += n;
+                    out.live_records += 1;
+                }
+            }
+            offset += n;
+        }
+        if (offset != b.end) return error.InvalidPackInventory;
+    }
+    if (out.live_records != live.count()) return error.MissingChunk;
+    out.temporary_bytes_upper_bound = out.target_bytes;
+    return out;
+}
