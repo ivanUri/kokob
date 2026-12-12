@@ -398,3 +398,10 @@ Run P0–P4 regression and crash scripts, optional codec and C linkage, platform
 - `0cc62d1c`: reject writable content store access when WAL is poisoned.
 - `abaa90b3`: packed file ingestion independently hashes source again before manifest publication to detect same-length changes; not a filesystem snapshot guarantee; extra read cost.
 - GC retention roots and maintenance plan revalidation inspected; no change made to these paths in this batch. No build, CI evaluation or tests executed per current user direction. All new changes implemented/unverified; no exit gate closed. Next: checkpoint suffix failure fallback, streaming handle lifecycle, pack publication fault tests, then targeted verification.
+
+
+## P0/P1 logic audit batch 3 (2026-12-12)
+- `dd3a9528`: supersedes batch 2 checkpoint suffix path; always reconstruct authoritative state from full WAL replay, never apply suffix to an untrusted derived image. Checkpoint acceleration deliberately disabled on this path; stale image semantic diagnostics are limited to tip checkpoints. Legacy migration remains separate.
+- `c9a7f4b0`: standalone packed put now syncs publication directories and store root before reporting success.
+- `13fb1af8`, `7c6c193d`: closed batch/writer cleanup uses captured allocator instead of dereferencing potentially destroyed store; regression test authored. Active writers still require live store.
+- Static review only; build/test/CI not executed. No exit gate closed. Next: validate full replay compatibility and existing checkpoint performance tests, review manifest/compression bounds and active writer ownership, execute persistence fault matrix when requested.
