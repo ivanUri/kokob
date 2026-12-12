@@ -108,7 +108,12 @@ int bstate_open_journal(const char *path) {
     if (!d) { close(fd); return -EIO; }
     struct dirent *e;
     int dirty = 0;
-    while ((e = readdir(d))) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) { dirty = 1; break; }
+    for (;;) {
+        errno = 0;
+        e = readdir(d);
+        if (!e) { if (errno) dirty = 1; break; }
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) { dirty = 1; break; }
+    }
     closedir(d);
     if (dirty) { close(fd); return -EBUSY; }
     return fd;
@@ -127,20 +132,27 @@ static int mutate(const char *path, int fd, const char *data, size_t len, off_t 
     return rc;
 }
 static int rw_open(const char *path, struct fuse_file_info *fi) {
-    if (fi->flags & (O_TRUNC | O_CREAT | O_APPEND)) return -EOPNOTSUPP;
+    if (fi->flags & (O_CREAT | O_APPEND)) return -EOPNOTSUPP;
+    if ((fi->flags & O_TRUNC) && (fi->flags & O_ACCMODE) == O_RDONLY) return -EINVAL;
     int fd = resolve(path, (fi->flags & O_ACCMODE) == O_RDONLY ? O_RDONLY : O_RDWR);
     if (fd < 0) return fd;
     struct stat st;
     if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1) { close(fd); return -EOPNOTSUPP; }
     fi->fh = (uint64_t)fd;
+    if (fi->flags & O_TRUNC) {
+        int rc = mutate(path, fd, NULL, 0, 0, 1);
+        if (rc < 0) { close(fd); return rc; }
+    }
     fi->direct_io = 1;
     return 0;
 }
 static int rw_write(const char *path, const char *buf, size_t len, off_t off, struct fuse_file_info *fi) {
     if ((fi->flags & O_ACCMODE) == O_RDONLY) return -EBADF;
+    if (!len) return 0;
     return mutate(path, (int)fi->fh, buf, len, off, 0);
 }
 static int rw_truncate(const char *path, off_t size, struct fuse_file_info *fi) {
+    if (fi && (fi->flags & O_ACCMODE) == O_RDONLY) return -EBADF;
     int fd = fi ? (int)fi->fh : resolve(path, O_RDWR);
     if (fd < 0) return fd;
     int rc = mutate(path, fd, NULL, 0, size, 1);
