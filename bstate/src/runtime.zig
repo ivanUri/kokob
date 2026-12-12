@@ -18,6 +18,11 @@ pub const Runtime = struct {
         return .{ .store = store, .namespace = ns };
     }
 
+    pub fn openReadOnly(a: std.mem.Allocator, io: std.Io, path: []const u8) !Runtime {
+        const store = try kokob.Store.openReadOnly(a, io, path, .{});
+        return .{ .store = store, .namespace = kokob.Store.namespaceId("bstate") };
+    }
+
     pub fn close(self: *Runtime) void {
         self.store.close();
     }
