@@ -14,6 +14,7 @@ Native tests: `zig build test`.
 ```text
 bstate capture-staged STORE KEY FILE
 bstate checkpoint-staged STORE NAME JSON --immutable-staging
+bstate checkpoint STORE NAME SOURCE STAGING --trusted-quiescent
 bstate verify-revision STORE KEY REVISION SHA256
 bstate export-revision STORE KEY REVISION SHA256 OUTPUT
 bstate history STORE KEY
@@ -35,7 +36,7 @@ must be caller-controlled; exclusive publication is not yet guaranteed.
 
 ## Migration gates
 
-- Native regular-file enumeration and quiescent capture implemented as library source; CLI integration and private staging remain pending. Source must be trusted, stationary and disjoint from store. No atomic filesystem snapshot.
+- Native quiescent filesystem checkpoint CLI uses exclusive staging files, a fresh staging directory and a 1 GiB aggregate budget. All three paths must be canonical absolute POSIX paths under trusted private parents, with no symlink aliases or concurrent writers. Layout checks are lexical, not an alias or mount security boundary. No atomic filesystem snapshot. Cleanup is best effort.
 - Fresh-directory restore CLI implemented for trusted destinations; hostile path races, durable publication, rollback/recovery remain pending. Failed restore retains partial output.
 - Native snapshot references use SDK tags with expected-target guards. Legacy sidecar history is not migrated; native reference history is pending.
 - Native sessions, benchmark and test parity: pending.
