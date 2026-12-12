@@ -16,6 +16,16 @@ pub const Manifest = struct {
         for (self.entries) |entry| {
             try runtime.validateKey(entry.key);
             if (previous) |p| if (std.mem.order(u8, p, entry.key) != .lt) return error.UnsortedOrDuplicateKey;
+            var components = std.mem.splitScalar(u8, entry.key, '/');
+            var prefix_len: usize = 0;
+            while (components.next()) |part| {
+                prefix_len += part.len;
+                if (prefix_len == entry.key.len) break;
+                for (self.entries) |candidate| {
+                    if (std.mem.eql(u8, candidate.key, entry.key[0..prefix_len])) return error.PathConflict;
+                }
+                prefix_len += 1;
+            }
             previous = entry.key;
             var revision: [16]u8 = undefined;
             var digest: [32]u8 = undefined;
