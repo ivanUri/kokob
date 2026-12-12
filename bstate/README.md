@@ -38,3 +38,16 @@ KOKOB_BIN=/absolute/path/to/zig-out/bin/kokob python3 -m unittest -v
 3. Move capture to a single Zig SDK process, avoiding per-file CLI startup and argument limits.
 4. Measure real workspace latency, storage reuse, memory and recovery.
 5. Add guarded in-place rollback only after restore and conflict safety are verified; then agent hooks.
+
+## BS1–BS8 code-first update
+
+- BS1: CLI capture/rollback lock directory and workspace path binding sidecar. Stale locks require manual inspection; direct Python API bypasses lock. Store parent must exist.
+- BS2: file glob exclusions and default 500-file/1 GiB capture bounds. Not a full gitignore parser or hard streaming byte cap.
+- BS3: opt-in `zig build bstate` native revision ingest helper; not yet connected to Python capture or snapshot publication.
+- BS4: per-path revision history; existing checkpoint diff remains file-level, no textual patch.
+- BS5: rollback preview compares expected after-state hashes with current files and rejects symlink paths.
+- BS6: explicit --apply backs up current state and restores changed/deleted baseline files. Newly added files are reported for manual removal, never automatically deleted. Multi-file operation is not atomic; trusted quiescent workspace only. Not production-ready.
+- BS7: session.py wraps an explicitly supplied agent command with before/after checkpoints; not native Codex hooks.
+- BS8: session capture elapsed times only; full benchmark and storage metrics pending.
+
+All changes unverified: no build, tests, CI inspection or benchmark execution. Do not use in-place apply on valuable data until verification. No core storage format change.
