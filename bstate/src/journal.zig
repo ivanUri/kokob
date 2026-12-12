@@ -55,3 +55,27 @@ test "journal names are single safe components" {
     try validateName("operation-123.json");
     try std.testing.expectError(error.InvalidJournalName, validateName("../escape"));
 }
+
+fn hexValid(s: []const u8, n: usize) bool {
+    if (s.len != n) return false;
+    for (s) |c| if (!((c >= '0' and c <= '9') or (c >= 'a' and c <= 'f'))) return false;
+    return true;
+}
+
+/// Only completed, structurally valid records are eligible for restart.
+/// Prepared records require explicit reconciliation; never infer completion.
+pub fn validateCompleted(a: std.mem.Allocator, name: []const u8, bytes: []const u8) !void {
+    if (bytes.len > 65536 or name.len != 37 or !std.mem.endsWith(u8, name, ".json")) return error.InvalidRecord;
+    const parsed = try std.json.parseFromSlice(Record, a, bytes, .{});
+    defer parsed.deinit();
+    const r = parsed.value;
+    if (r.version != 1 or r.phase != .completed or !hexValid(r.id, 32) or
+        !std.mem.eql(u8, r.id, name[0..32]) or !hexValid(r.before_sha256, 64) or
+        !hexValid(r.revision, 32)) return error.InvalidRecord;
+    try @import("runtime.zig").validateKey(r.path);
+}
+
+export fn bstate_validate_completed(name: [*:0]const u8, data: [*]const u8, len: usize) c_int {
+    validateCompleted(std.heap.page_allocator, std.mem.span(name), data[0..len]) catch return -1;
+    return 0;
+}
