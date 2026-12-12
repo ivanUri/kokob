@@ -594,18 +594,19 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
             const checkpoint_mod = @import("checkpoint.zig");
             if (self.poisoned) return error.WriterPoisoned;
             if (self.active_transaction) return error.TransactionAlreadyActive;
-            self.generation += 1;
+            const generation = std.math.add(u64, self.generation, 1) catch return error.CheckpointGenerationLimit;
             const value = checkpoint_mod.Checkpoint{
-                .generation = self.generation,
+                .generation = generation,
                 .last_sequence = self.next_sequence - 1,
                 .committed_transactions = self.committed_transactions,
                 .committed_operations = self.committed_operations,
                 .log_digest = self.previous_digest,
             };
-            const path = try self.allocator.print("{s}/state/checkpoint-{d}.bin", .{ self.root, self.generation % 2 });
+            const path = try self.allocator.print("{s}/state/checkpoint-{d}.bin", .{ self.root, generation % 2 });
             defer self.allocator.free(path);
             const bytes = checkpoint_mod.encode(value);
             try self.backend.atomicWrite(path, &bytes);
+            self.generation = generation;
             self.checkpoint_valid = true;
             self.checkpoint_sequence = value.last_sequence;
             self.checkpoint_transactions = value.committed_transactions;
