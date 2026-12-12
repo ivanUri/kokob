@@ -514,3 +514,10 @@ python3 scripts/test-a7-bundle.py --crash
 bash scripts/test-version-checkpoint-crash.sh
 ```
 Run P0–P4 regression and crash scripts, optional codec and C linkage, platform locks, resource and throughput benchmarks from earlier handoffs too. Scripts and tests are authored, unrun. Next: concentrated verification only when requested; fix findings before enabling recovery or destructive features. No unverified speedup claim.
+
+
+## Logic audit — loose reference durability (2026-12-12)
+- Production commits `fb584acc72c7516e1761ded15da7cc8340c3e5c5`, `ccda3e09856a6e1c6411484ff49c622e8d370d32` on main.
+- Fixed asymmetric commit validation: loose objects previously only hashed, while packed references re-established directory durability. A loose orphan left after a failed namespace sync could be referenced by a subsequent durable WAL transaction. Commit validation now verifies and syncs the same file, then syncs shard, objects and root directories before WAL publication. Windows retains documented directory-sync exclusion. Loose verification also rejects a changed file length.
+- Regression test authored for intact orphan and corrupt loose content. Build/tests/CI deliberately not run or evaluated in this batch at user request. Invariant statically reviewed, not experimentally verified. P0 integrated exit gate remains OPEN.
+- Next: review checkpoint trust/fallback, maintenance retention and pack publication, then run targeted durability fault injection when verification resumes. No claim of complete audit.
