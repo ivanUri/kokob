@@ -75,7 +75,10 @@ pub fn validateCompleted(a: std.mem.Allocator, name: []const u8, bytes: []const 
     try @import("runtime.zig").validateKey(r.path);
 }
 
-export fn bstate_validate_completed(name: [*:0]const u8, data: [*]const u8, len: usize) c_int {
-    validateCompleted(std.heap.page_allocator, std.mem.span(name), data[0..len]) catch return -1;
-    return 0;
+pub fn verifyCompleted(rt: *@import("runtime.zig").Runtime, a: std.mem.Allocator, name: []const u8, bytes: []const u8) !void {
+    try validateCompleted(a, name, bytes);
+    const parsed = try std.json.parseFromSlice(Record, a, bytes, .{});
+    defer parsed.deinit();
+    const record = parsed.value;
+    try rt.verifyRevision(a, record.path, record.revision, record.before_sha256);
 }
