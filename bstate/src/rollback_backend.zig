@@ -3,6 +3,7 @@ const tx = @import("rollback_transaction.zig");
 const runtime = @import("runtime.zig");
 const rollback = @import("rollback.zig");
 const loader = @import("state_load.zig");
+extern fn bstate_rb_sync_file([*:0]const u8) c_int;
 extern fn bstate_rb_rename([*:0]const u8, [*:0]const u8) c_int;
 extern fn bstate_rb_sync([*:0]const u8) c_int;
 extern fn bstate_rb_lock([*:0]const u8) c_int;
@@ -33,6 +34,26 @@ pub const Backend = struct {
         defer self.a.free(t);
         if (bstate_rb_rename(f, t) != 0) return error.RenameFailed;
     }
+    fn syncTree(self: Backend, path: []const u8, depth: usize) !void {
+        if (depth > 64) return error.TreeTooDeep;
+        var dir = try std.Io.Dir.cwd().openDir(self.io, path, .{ .iterate = true, .follow_symlinks = false });
+        defer dir.close(self.io);
+        var it = dir.iterate();
+        while (try it.next(self.io)) |entry| {
+            const child = try std.fs.path.join(self.a, &.{path, entry.name});
+            defer self.a.free(child);
+            switch (entry.kind) {
+                .directory => try self.syncTree(child, depth + 1),
+                .file => {
+                    const z = try self.a.dupeZ(u8, child);
+                    defer self.a.free(z);
+                    if (bstate_rb_sync_file(z) != 0) return error.FileSyncFailed;
+                },
+                else => return error.UnsupportedFileType,
+            }
+        }
+        try self.syncJournal(path);
+    }
     pub fn preflight(self: Backend, state: tx.Record) !void {
         const before = try loader.load(self.a, self.rt, state.expected);
         defer before.deinit();
@@ -40,6 +61,9 @@ pub const Backend = struct {
         defer after.deinit();
         try rollback.verifyWorkspace(self.a, self.io, state.workspace, before.value);
         try rollback.verifyWorkspace(self.a, self.io, state.replacement, after.value);
+        try self.syncTree(state.replacement, 0);
+        try self.syncTree(state.workspace, 0);
+        try self.syncParents(state);
     }
     pub fn saveOriginal(self: Backend, state: tx.Record) !void { try self.rename(state.workspace, state.original); }
     pub fn installTarget(self: Backend, state: tx.Record) !void { try self.rename(state.replacement, state.workspace); }
