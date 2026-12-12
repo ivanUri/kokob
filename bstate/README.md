@@ -43,7 +43,7 @@ KOKOB_BIN=/absolute/path/to/zig-out/bin/kokob python3 -m unittest -v
 
 - BS1: CLI capture/rollback lock directory and workspace path binding sidecar. Stale locks require manual inspection; direct Python API bypasses lock. Store parent must exist.
 - BS2: file glob exclusions and default 500-file/1 GiB capture bounds. Not a full gitignore parser or hard streaming byte cap.
-- BS3: opt-in `zig build bstate` native revision ingest helper; not yet connected to Python capture or snapshot publication.
+- BS3: opt-in `(cd bstate && zig build)` native revision ingest helper; not yet connected to Python capture or snapshot publication.
 - BS4: per-path revision history; existing checkpoint diff remains file-level, no textual patch.
 - BS5: rollback preview compares expected after-state hashes with current files and rejects symlink paths.
 - BS6: explicit --apply backs up current state and restores changed/deleted baseline files. Newly added files are reported for manual removal, never automatically deleted. Multi-file operation is not atomic; trusted quiescent workspace only. Not production-ready.
@@ -54,7 +54,7 @@ All changes unverified: no build, tests, CI inspection or benchmark execution. D
 
 ## Incremental batch update
 
-- Optional native ingestion: build with `zig build bstate`, pass `--native ./zig-out/bin/bstate-native` before the checkpoint subcommand. Changed files are staged and ingested in batches of 32. Manifest and snapshot publication still use CLI. Maximum 500 files; staging uses temporary disk.
+- Optional native ingestion: build with `(cd bstate && zig build)`, pass `--native ./bstate/zig-out/bin/bstate-native` before the checkpoint subcommand. Changed files are staged and ingested in batches of 32. Manifest and snapshot publication still use CLI. Maximum 500 files; staging uses temporary disk.
 - Rollback apply now writes a plan sidecar and copies agent-created files to a quarantine before unlinking the originals. This supersedes the earlier manual-removal behavior. Backup checkpoint remains available. No automatic resume, directory fsync guarantee, or multi-file atomicity; do not apply on valuable data before verification.
 - `python3 bstate/benchmark.py --bin ./zig-out/bin/kokob --files 100 --rounds 3` measures incremental capture, revision reuse, store file bytes and restore time on a disposable synthetic workspace. Optional --native enables comparison. File bytes are not allocated disk blocks or write amplification. No results yet.
 
