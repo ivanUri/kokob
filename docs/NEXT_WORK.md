@@ -288,6 +288,24 @@ SHA-256 comparison passed, as did the 32-file/two-round native-helper benchmark
 Native session lifecycle, mount crash verification, filesystem fidelity and
 Linux durability remain pending; no claim of full BState completion is made.
 
+## BATCH 1 metadata staging audit — 2026-12-13
+
+Commit `a6d9089` adds an isolated `kokob-metadata-bench` target and
+`scripts/benchmark-metadata.py`. The benchmark uses the public `Store.putBatch`
+path, unique metadata keys and batch size 1024; it does not alter Core
+publication or enable the research prototypes.
+
+The 1k/10k/100k cases all reconstructed and verified healthy. Wall time/RSS
+were 1.216 s/11.9 MiB, 16.954 s/108.1 MiB and 598.364 s/922.4 MiB. The 100k
+case accumulated 388,332,010 catalog-stage bytes over 98 clones. This is a
+correctness **PASS** for the benchmark but a production optimization
+**PARTIAL/BLOCKED** result: whole-map metadata staging is too expensive at
+100k objects. Keep SE14 and any incremental metadata implementation outside
+Core until randomized equivalence, failure atomicity, allocation-failure,
+reopen/replay and performance evidence are complete. See
+[`PHASE_03_METADATA_AUDIT.md`](../reports/verification/PHASE_03_METADATA_AUDIT.md)
+and its JSON report.
+
 ## BATCH 0 current HEAD baseline — 2026-12-13
 
 HEAD `f899dd8` was rerun after the previous batches. Core debug/ReleaseFast/unit,

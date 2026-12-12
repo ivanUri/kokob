@@ -1,0 +1,55 @@
+{
+  "schema": "kokob.verification.v1",
+  "phase": "PHASE_03_METADATA_AUDIT",
+  "status": "PARTIAL",
+  "commit": "a6d9089",
+  "benchmark": {
+    "status": "PASS",
+    "binary": "kokob-metadata-bench",
+    "batch_size": 1024,
+    "payload_bytes": 70,
+    "cases": [
+      {
+        "objects": 1000,
+        "wall_seconds": 1.216313625,
+        "child_peak_rss_bytes": 11878400,
+        "commits": 1,
+        "catalog_clones": 1,
+        "catalog_stage_serialized_bytes": 0,
+        "current_references": 1000,
+        "verify": "healthy"
+      },
+      {
+        "objects": 10000,
+        "wall_seconds": 16.953698835,
+        "child_peak_rss_bytes": 108052480,
+        "commits": 10,
+        "catalog_clones": 10,
+        "catalog_stage_serialized_bytes": 3630330,
+        "current_references": 10000,
+        "verify": "healthy"
+      },
+      {
+        "objects": 100000,
+        "wall_seconds": 598.363982875,
+        "child_peak_rss_bytes": 922419200,
+        "commits": 98,
+        "catalog_clones": 98,
+        "catalog_stage_serialized_bytes": 388332010,
+        "current_references": 100000,
+        "verify": "healthy"
+      }
+    ]
+  },
+  "checks": {
+    "architecture_guard": "PASS",
+    "debug_build": "PASS",
+    "unit_tests": "PASS",
+    "release_fast_build": "PASS",
+    "benchmark_build": "PASS",
+    "production_incremental_metadata_integration": "NOT_RUN"
+  },
+  "production_decision": "NOT_INTEGRATED",
+  "linux_verification": "NOT_RUN",
+  "power_loss_verification": "NOT_RUN"
+}
