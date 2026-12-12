@@ -261,3 +261,17 @@ Execution order: SE11/12 and SE13 can proceed independently; SE14 depends on met
 The current head `3f8662a` was rerun on macOS 15.3 arm64. Core, BState, research prototypes, examples, C stateless helpers and local benchmark/regression harnesses passed. The result is **PARTIAL** because all Linux persistence-boundary and crash scripts returned their documented skip code 77 on macOS. The manual Ubuntu workflow remains the required path for those gates. See [`reports/verification/PHASE_00_BASELINE.md`](../reports/verification/PHASE_00_BASELINE.md) and [`PHASE_00_BASELINE.json`](../reports/verification/PHASE_00_BASELINE.json).
 
 This evidence does not promote SE11–SE17 into Core, change WAL authority, enable KOVC recovery, retire packs, prune revisions, truncate WAL or expand the C ABI.
+
+## Research hardening batch — 2026-12-13
+
+Commit `018df84bff34a0b162a508af7c77dfa079174aa0` hardens the independent
+SE13/SE14/SE16/SE17 prototypes. It adds bounded reference-map/reclamation tests,
+tombstone snapshot isolation, exact-byte similarity verification with
+false-positive rejection, and dependency missing/depth tests. It also moves
+SE14 version publication after root-list append so an allocation failure cannot
+publish a phantom version. Full Core tests, filtered prototype tests, ReleaseFast,
+Zstd tests, architecture guard, native SE smoke and BState native tests passed.
+See [`PHASE_01_RESEARCH_HARDENING.md`](../reports/verification/PHASE_01_RESEARCH_HARDENING.md).
+
+The prototypes remain outside production imports and do not change the accepted
+WAL/KOVC, retention, pack, C ABI or experimental-format safety boundaries.

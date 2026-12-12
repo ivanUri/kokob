@@ -1,0 +1,28 @@
+{
+  "schema": "kokob.verification.v1",
+  "phase": "PHASE_01_RESEARCH_HARDENING",
+  "status": "PASS",
+  "scope": "isolated research prototypes only",
+  "commit": "018df84bff34a0b162a508af7c77dfa079174aa0",
+  "environment": {"platform": "macOS 15.3 arm64", "zig": "0.17.1"},
+  "changes": [
+    {"id": "SE13", "status": "PASS", "evidence": ["bounded reference-walk equivalence", "cycle/missing-root tests"]},
+    {"id": "SE14", "status": "PASS", "evidence": ["128-update reference-map equivalence", "tombstone snapshot isolation", "post-append version publication"]},
+    {"id": "SE16", "status": "PASS", "evidence": ["queryVerified exact-byte check", "false-positive rejection", "candidate limit"]},
+    {"id": "SE17", "status": "PASS", "evidence": ["shared dependency closure", "cycle rejection", "missing dependency rejection", "depth limit rejection"]}
+  ],
+  "verification": [
+    {"command": "zig build test", "status": "PASS"},
+    {"command": "zig build test -- --test-filter reclamation", "status": "PASS"},
+    {"command": "zig build test -- --test-filter incremental", "status": "PASS"},
+    {"command": "zig build test -- --test-filter similarity", "status": "PASS"},
+    {"command": "zig build test -- --test-filter 'dependency closure'", "status": "PASS"},
+    {"command": "zig build -Doptimize=ReleaseFast", "status": "PASS"},
+    {"command": "python3 scripts/check-architecture.py", "status": "PASS", "detail": "0 violations"},
+    {"command": "zig build -Dzstd=true && zig build test -Dzstd=true", "status": "PASS"},
+    {"command": "zig build se-bench; 64 KiB smoke", "status": "PASS", "detail": "all_reconstructed=true"},
+    {"command": "cd bstate && zig build && zig build test", "status": "PASS"}
+  ],
+  "production_promotion": "DISABLED",
+  "safety_invariants_preserved": ["WAL authoritative", "KOVC opt-in only", "preserve-all retention", "no pack retirement", "stateless C ABI"]
+}
