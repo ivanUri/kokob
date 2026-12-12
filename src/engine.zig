@@ -206,6 +206,16 @@ pub const Engine = struct {
         return self;
     }
 
+    /// Checked shutdown for callers that may have outstanding streaming handles.
+    /// On WriterBusy the engine remains open and retains its lock.
+    pub fn close(self: *Engine) !void {
+        if (self.content) |*content| {
+            if (content.chunks.active_batch) return error.WriterBusy;
+        }
+        self.deinit();
+    }
+
+    /// All active streaming handles must be closed before destruction.
     pub fn deinit(self: *Engine) void {
         if (self.content) |*content| content.deinit();
         self.log.deinit();
