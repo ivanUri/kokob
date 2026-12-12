@@ -306,6 +306,17 @@ reopen/replay and performance evidence are complete. See
 [`PHASE_03_METADATA_AUDIT.md`](../reports/verification/PHASE_03_METADATA_AUDIT.md)
 and its JSON report.
 
+## BATCH 6 SE11/SE12 efficiency evidence — 2026-12-13
+
+The native 256 KiB/31-version corpus reconstructed all prefix and wire deltas:
+raw 8,126,464 bytes, fixed CDC 2,228,224, gear CDC 4,097,165, prefix delta
+5,400 and wire delta 6,307. The optional Zstd path also verified healthy
+(Zstd 1.5.6), but its 1 MiB workload is not byte-for-byte matched to the native
+corpus. Therefore the batch is **PARTIAL** evidence, not a format winner; all
+experimental formats remain disabled in Core. See
+[`PHASE_06_SE11_SE12.md`](../reports/verification/PHASE_06_SE11_SE12.md)
+and its JSON report.
+
 ## BATCH 0 current HEAD baseline — 2026-12-13
 
 HEAD `f899dd8` was rerun after the previous batches. Core debug/ReleaseFast/unit,

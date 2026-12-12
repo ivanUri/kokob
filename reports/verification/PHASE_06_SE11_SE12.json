@@ -1,0 +1,37 @@
+{
+  "schema": "kokob.verification.v1",
+  "phase": "PHASE_06_SE11_SE12",
+  "status": "PARTIAL",
+  "commit": "ef12871",
+  "native": {
+    "status": "PASS",
+    "bytes_per_version": 262144,
+    "versions": 31,
+    "edited_bytes_per_version": 100,
+    "logical_bytes": 8126464,
+    "raw_bytes": 8126464,
+    "fixed_unique_payload_bytes": 2228224,
+    "gear_unique_payload_bytes": 4097165,
+    "prefix_delta_bytes": 5400,
+    "wire_delta_bytes": 6307,
+    "prefix_delta_encode_ns": 114392043,
+    "wire_delta_encode_ns": 320934710,
+    "all_reconstructed": true
+  },
+  "zstd": {
+    "status": "PASS",
+    "version": 10600,
+    "workload_matched_to_native": false,
+    "ingest_median_seconds": 0.078184625,
+    "restore_median_seconds": 0.056995375,
+    "packed_logical_bytes": 3145808,
+    "stored_chunk_bytes": 1104245,
+    "compression_ratio": 1.9493943826,
+    "dedup_ratio": 1.4613931281,
+    "verify_status": "healthy",
+    "missing_objects": 0,
+    "corrupt_objects": 0
+  },
+  "production_formats_enabled": false,
+  "production_decision": "NO_FORMAT_SELECTION_FROM_UNMATCHED_EVIDENCE"
+}
