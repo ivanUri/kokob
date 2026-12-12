@@ -149,3 +149,6 @@ User system report at f075f59: 64 initial files, 491837 logical bytes, initial c
 - PE10 compression and CDC tuning pending measured comparison; raw/default policies unchanged.
 
 Build: zig build perf -Doptimize=ReleaseFast. Run: python3 scripts/benchmark-native.py --files 64 --bytes 8192. Repeat with duplicate-percent 90 and larger bounded workloads. No build, tests, CI or benchmarks run for these changes.
+
+### Shared pack follow-up
+PE2 multi-blob ingestion now shares a bounded chunk batch (4096 blobs, 262144 aggregate manifest entries); all packs finish before manifest publication and WAL commit. Source rehash retained. PE10 explicit packed batch chunk/compression policies added, default unchanged. Regression test checks shared pack, duplicate identity and reopen. Code unverified; failure injection, rollover and batch atomicity tests remain required. PE6 incremental projection and PE7 consolidation remain gated; no old pack retirement. Benchmark and policy tuning not yet measured.
