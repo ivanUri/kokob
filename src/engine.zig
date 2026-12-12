@@ -154,35 +154,35 @@ pub const Engine = struct {
                 self.checkpoint_image_fallback = true;
             }
         }
-        // Derived images are not authoritative: their checksum is not a proof
-        // that the catalog and registry are the WAL projection. Replay the WAL
-        // independently and reject a divergent image before exposing any state.
-        if (restored_checkpoint and restored_registry) {
-            _ = try self.log.replayAfterCheckpoint(&self, Engine.applyRecoveredOperation);
-        } else if (restored_checkpoint) {
-            _ = try self.log.replay(&self, Engine.recoverSnapshotOnly);
-            _ = try self.log.replayAfterCheckpoint(&self, Engine.recoverCatalogOnly);
-        } else {
-            self.catalog.deinit();
-            self.catalog = Catalog.init(allocator);
-            _ = try self.log.replay(&self, Engine.applyRecoveredFull);
+        // WAL is authoritative. Until checkpoint acceleration has a verified
+        // prefix proof, never apply a suffix to an untrusted derived image.
+        // Full replay also handles semantically invalid checkpoint suffixes.
+        var replayed = ReplayState{
+            .catalog = Catalog.init(allocator),
+            .registry = SnapshotRegistry.init(allocator),
+            .versions = version.State.init(allocator),
+        };
+        defer replayed.catalog.deinit();
+        defer replayed.registry.deinit();
+        defer replayed.versions.deinit();
+        _ = try self.log.replay(&replayed, ReplayState.apply);
+        if (restored_checkpoint and self.log.checkpoint_sequence == self.log.next_sequence - 1) {
+            const expected = try replayed.catalog.encode();
+            defer allocator.free(expected);
+            const actual = try self.catalog.encode();
+            defer allocator.free(actual);
+            if (!std.mem.eql(u8, expected, actual)) self.checkpoint_image_fallback = true;
+            if (restored_registry) {
+                const expected_registry = try replayed.registry.encode();
+                defer allocator.free(expected_registry);
+                const actual_registry = try self.registry.encode();
+                defer allocator.free(actual_registry);
+                if (!std.mem.eql(u8, expected_registry, actual_registry)) self.checkpoint_image_fallback = true;
+            }
         }
-        if (restored_checkpoint) {
-            _ = try self.log.replay(&self.versions, recoverVersionOnly);
-            self.verifyReplayEquivalence() catch |err| switch (err) {
-                error.CatalogReplayMismatch, error.SnapshotReplayMismatch, error.VersionReplayMismatch => {
-                    self.checkpoint_image_fallback = true;
-                    self.catalog.deinit();
-                    self.catalog = Catalog.init(allocator);
-                    self.registry.deinit();
-                    self.registry = SnapshotRegistry.init(allocator);
-                    self.versions.deinit();
-                    self.versions = version.State.init(allocator);
-                    _ = try self.log.replay(&self, Engine.applyRecoveredFull);
-                },
-                else => return err,
-            };
-        }
+        std.mem.swap(Catalog, &self.catalog, &replayed.catalog);
+        std.mem.swap(SnapshotRegistry, &self.registry, &replayed.registry);
+        std.mem.swap(version.State, &self.versions, &replayed.versions);
 
         // One-time migration: the old text manifest is read only when the WAL
         // contains no committed transactions. It is never written by new code.
