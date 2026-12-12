@@ -60,6 +60,7 @@ pub const Runtime = struct {
 
     pub fn verifyRevision(self: *Runtime, a: std.mem.Allocator, key: []const u8, revision: []const u8, digest: []const u8) !void {
         try validateKey(key);
+        if (revision.len != 32 or digest.len != 64) return error.InvalidIdentity;
         var id: kokob.ids.RevisionId = undefined;
         _ = try std.fmt.hexToBytes(&id.bytes, revision);
         var record = try self.store.getRevision(id);
