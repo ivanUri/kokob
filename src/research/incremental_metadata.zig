@@ -35,8 +35,8 @@ pub const Engine = struct {
         const changes = try self.allocator.dupe(Entry, &[_]Entry{});
         errdefer self.allocator.free(changes);
         root.* = .{ .version = self.next_version, .parent = null, .changes = changes };
-        self.next_version += 1;
         try self.roots.append(self.allocator, root);
+        self.next_version += 1;
         return root;
     }
 
@@ -53,8 +53,8 @@ pub const Engine = struct {
         const owned = try self.allocator.dupe(Entry, updates);
         errdefer self.allocator.free(owned);
         root.* = .{ .version = self.next_version, .parent = parent, .changes = owned };
-        self.next_version += 1;
         try self.roots.append(self.allocator, root);
+        self.next_version += 1;
         return root;
     }
 
@@ -85,4 +85,37 @@ test "incremental batches reject duplicate keys before publication" {
     const empty = try engine.empty();
     try std.testing.expectError(error.DuplicateKey, engine.apply(empty, &.{ .{ .key = 1, .value = 1 }, .{ .key = 1, .value = 2 } }));
     try std.testing.expect(Engine.get(empty, 1) == null);
+}
+
+test "incremental roots match a bounded reference map" {
+    var engine = Engine.init(std.testing.allocator);
+    defer engine.deinit();
+    var root = try engine.empty();
+    var expected = [_]?u64{null} ** 17;
+
+    for (0..128) |i| {
+        const key: u64 = @intCast(i % expected.len);
+        const value: u64 = @intCast(1000 + i);
+        const update = [_]Entry{.{ .key = key, .value = value }};
+        root = try engine.apply(root, &update);
+        expected[key] = value;
+        for (expected, 0..) |want, check_key| {
+            const got = Engine.get(root, @intCast(check_key));
+            if (want) |value_expected| {
+                try std.testing.expectEqual(value_expected, got.?.value);
+            } else {
+                try std.testing.expect(got == null);
+            }
+        }
+    }
+}
+
+test "incremental tombstones hide values without changing older roots" {
+    var engine = Engine.init(std.testing.allocator);
+    defer engine.deinit();
+    const empty = try engine.empty();
+    const live = try engine.apply(empty, &.{.{ .key = 9, .value = 42 }});
+    const deleted = try engine.apply(live, &.{.{ .key = 9, .value = 0, .tombstone = true }});
+    try std.testing.expectEqual(@as(u64, 42), Engine.get(live, 9).?.value);
+    try std.testing.expect(Engine.get(deleted, 9) == null);
 }

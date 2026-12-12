@@ -64,3 +64,18 @@ test "dependency closure rejects cycles" {
     const records = [_]Record{ .{ .id = a, .dependencies = &.{b} }, .{ .id = b, .dependencies = &.{a} } };
     try std.testing.expectError(error.DependencyCycle, closure(std.testing.allocator, &records, &.{a}));
 }
+
+test "dependency closure rejects missing and over-depth dependencies" {
+    const root: Digest = @splat(1);
+    const missing: Digest = @splat(2);
+    const records = [_]Record{.{ .id = root, .dependencies = &.{missing} }};
+    try std.testing.expectError(error.MissingDependency, closure(std.testing.allocator, &records, &.{root}));
+
+    var deep: [max_depth + 2]Digest = undefined;
+    var deep_records: [max_depth + 2]Record = undefined;
+    for (&deep, 0..) |*id, i| {
+        id.* = @splat(@intCast(i + 10));
+        deep_records[i] = .{ .id = id.*, .dependencies = if (i + 1 < deep.len) deep[i + 1 .. i + 2] else &.{} };
+    }
+    try std.testing.expectError(error.DependencyDepthLimit, closure(std.testing.allocator, &deep_records, &.{deep[0]}));
+}

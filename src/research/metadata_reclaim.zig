@@ -80,3 +80,40 @@ test "reclamation rejects cycles and missing roots" {
     const one = [_]Generation{.{ .id = 1, .bytes = 1 }};
     try std.testing.expectError(error.MissingGeneration, plan(std.testing.allocator, &one, &.{9}));
 }
+
+test "reclamation agrees with a bounded reference walk" {
+    var generations: [256]Generation = undefined;
+    for (&generations, 0..) |*generation, i| {
+        generation.* = .{
+            .id = @intCast(i),
+            .parent = if (i == 0 or i % 16 == 0) null else @intCast(i - 1),
+            .bytes = @intCast(i + 1),
+        };
+    }
+
+    var expected_live = [_]bool{false} ** generations.len;
+    for ([_]u64{ 200, 255 }) |root| {
+        var current = root;
+        while (true) {
+            expected_live[current] = true;
+            const parent = generations[current].parent orelse break;
+            current = parent;
+        }
+    }
+    var expected_live_count: u64 = 0;
+    var expected_reclaim_count: u64 = 0;
+    var expected_reclaim_bytes: u64 = 0;
+    for (expected_live, 0..) |is_live, i| {
+        if (is_live) {
+            expected_live_count += 1;
+        } else {
+            expected_reclaim_count += 1;
+            expected_reclaim_bytes += i + 1;
+        }
+    }
+
+    const result = try plan(std.testing.allocator, &generations, &.{ 200, 255 });
+    try std.testing.expectEqual(expected_live_count, result.live_generations);
+    try std.testing.expectEqual(expected_reclaim_count, result.reclaimable_generations);
+    try std.testing.expectEqual(expected_reclaim_bytes, result.reclaimable_bytes);
+}
