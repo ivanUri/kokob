@@ -10,9 +10,38 @@ pub fn main(init: std.process.Init) !void {
     const history = args.len == 4 and std.mem.eql(u8, args[1], "history");
     const head = args.len == 4 and std.mem.eql(u8, args[1], "head");
     const diff = args.len == 5 and std.mem.eql(u8, args[1], "diff");
-    if (!capture and !verify and !export_revision and !history and !head and !diff) return error.InvalidArguments;
-    var rt = if (capture) try runtime.Runtime.open(init.gpa, init.io, args[2]) else try runtime.Runtime.openReadOnly(init.gpa, init.io, args[2]);
+    const checkpoint = args.len == 6 and std.mem.eql(u8, args[1], "checkpoint-staged");
+    const list = args.len == 3 and std.mem.eql(u8, args[1], "list");
+    if (!capture and !verify and !export_revision and !history and !head and !diff and !checkpoint and !list) return error.InvalidArguments;
+    var rt = if (capture or checkpoint) try runtime.Runtime.open(init.gpa, init.io, args[2]) else try runtime.Runtime.openReadOnly(init.gpa, init.io, args[2]);
     defer rt.close();
+    if (checkpoint) {
+        // JSON input is explicit and bounded; staging is owned by the caller.
+        const source = @import("state_capture.zig");
+        if (args[4].len > 65536 or !std.mem.eql(u8, args[5], "--immutable-staging")) return error.InvalidArguments;
+        const parsed = try std.json.parseFromSlice([]source.Source, init.gpa, args[4], .{});
+        defer parsed.deinit();
+        const id = try source.capture(init.gpa, &rt, args[3], parsed.value);
+        const hex = std.fmt.bytesToHex(id.bytes, .lower);
+        try std.Io.File.stdout().writeStreamingAll(init.io, &hex);
+        try std.Io.File.stdout().writeStreamingAll(init.io, "\n");
+        return;
+    }
+    if (list) {
+        var req: @import("kokob").query.Request = .{};
+        while (true) {
+            var page = try rt.store.listVersionSnapshots(rt.namespace, req);
+            defer page.deinit(init.gpa);
+            for (page.items) |item| {
+                const json = try std.json.Stringify.valueAlloc(init.gpa, .{ .name = item.name.slice(), .count = item.count, .id = std.fmt.bytesToHex(item.id.bytes, .lower) }, .{});
+                defer init.gpa.free(json);
+                try std.Io.File.stdout().writeStreamingAll(init.io, json);
+                try std.Io.File.stdout().writeStreamingAll(init.io, "\n");
+            }
+            req.cursor = page.next orelse break;
+        }
+        return;
+    }
     if (diff) {
         const loader = @import("state_load.zig");
         const before = try loader.load(init.gpa, &rt, args[3]);
