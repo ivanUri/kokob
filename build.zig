@@ -47,6 +47,14 @@ pub fn build(b: *std.Build) void {
         b.step(item.step,"Run application SDK example").dependOn(&run.step);
     }
 
+    const bstate_native = b.addExecutable(.{
+        .name = "bstate-native",
+        .root_module = b.createModule(.{ .root_source_file = b.path("bstate/native.zig"), .target = target, .optimize = optimize }),
+    });
+    bstate_native.root_module.addImport("kokob", sdk);
+    const bstate_install = b.addInstallArtifact(bstate_native, .{});
+    b.step("bstate", "Build experimental BState native helper").dependOn(&bstate_install.step);
+
     const exe = b.addExecutable(.{
         .name = "kokob",
         .root_module = b.createModule(.{
