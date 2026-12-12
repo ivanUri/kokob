@@ -93,6 +93,28 @@ int bstate_mount_ro(const char *backing, const char *mountpoint) {
 
 #include <stdio.h>
 #include <sys/random.h>
+#include <sys/file.h>
+extern int bstate_validate_completed(const char *, const unsigned char *, size_t);
+static int completed_record(int dir, const char *name) {
+    int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return -1;
+    struct stat st;
+    unsigned char buf[65537];
+    size_t used = 0;
+    int rc = -1;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_size < 1 || st.st_size > 65536) goto done;
+    while (used < sizeof(buf)) {
+        ssize_t n = read(fd, buf + used, sizeof(buf) - used);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) goto done;
+        if (!n) break;
+        used += (size_t)n;
+    }
+    if (used == (size_t)st.st_size) rc = bstate_validate_completed(name, buf, used);
+done:
+    close(fd);
+    return rc;
+}
 #include <stdint.h>
 static void *runtime_ctx;
 static const char *journal_path;
@@ -103,7 +125,8 @@ int bstate_open_journal(const char *path) {
     if (fd < 0) return -errno;
     struct stat st;
     if (fstat(fd, &st) || st.st_uid != geteuid() || (st.st_mode & 077)) { close(fd); return -EPERM; }
-    /* Until recovery exists, refuse any nonempty journal at startup. */
+    if (flock(fd, LOCK_EX | LOCK_NB)) { close(fd); return -EBUSY; }
+    /* Only validated completed records permit restart. */
     DIR *d = fdopendir(dup(fd));
     if (!d) { close(fd); return -EIO; }
     struct dirent *e;
@@ -112,7 +135,7 @@ int bstate_open_journal(const char *path) {
         errno = 0;
         e = readdir(d);
         if (!e) { if (errno) dirty = 1; break; }
-        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) { dirty = 1; break; }
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..") && completed_record(fd, e->d_name)) { dirty = 1; break; }
     }
     closedir(d);
     if (dirty) { close(fd); return -EBUSY; }
