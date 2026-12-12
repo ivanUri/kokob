@@ -4,6 +4,7 @@ const bridge = @import("mount_runtime.zig");
 extern fn bstate_validate_layout(backing: [*:0]const u8, mountpoint: [*:0]const u8, store: ?[*:0]const u8, journal: ?[*:0]const u8) c_int;
 extern fn bstate_mount_ro(backing: [*:0]const u8, mountpoint: [*:0]const u8) c_int;
 extern fn bstate_mount_experimental(backing: [*:0]const u8, mountpoint: [*:0]const u8, journal: [*:0]const u8, ctx: *bridge.Context) c_int;
+extern fn bstate_verify_journal(ctx: *bridge.Context, fd: c_int) c_int;
 extern fn bstate_open_journal(path: [*:0]const u8) c_int;
 extern "c" fn close(c_int) c_int;
 
@@ -31,5 +32,6 @@ pub fn main(init: std.process.Init) !void {
         .journal_fd = fd,
     };
     defer ctx.rt.close();
+    if (bstate_verify_journal(&ctx, fd) != 0) return error.JournalRequiresRecovery;
     if (bstate_mount_experimental(backing.ptr, mountpoint.ptr, journal.ptr, &ctx) != 0) return error.MountFailed;
 }
