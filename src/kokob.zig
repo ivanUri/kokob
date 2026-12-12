@@ -16,6 +16,8 @@ pub const MaintenanceMode = @import("storage/maintenance.zig").Mode;
 pub const MaintenancePlan = @import("storage/maintenance.zig").Plan;
 pub const MaintenanceResult = @import("storage/maintenance.zig").Result;
 pub const VersionCheckpointReport = core.version_checkpoint.Report;
+pub const query = @import("sdk/query.zig");
+pub const changes = @import("sdk/changes.zig");
 pub const sdk_version = "0.1.0";
 
 /// Owns Engine and its lock. Close before moving to another owner; methods
@@ -94,6 +96,21 @@ pub const Store = struct {
     pub fn migrateBlob(self: *Store, id: ids.BlobId, retire: bool) !void {
         try @import("storage/maintenance.zig").migrateLoose(&self.engine, id, retire);
     }
+    fn queryReady(self: *const Store) !void {
+        if (self.engine.log.poisoned or self.engine.log.active_transaction) return error.WriterBusy;
+    }
+    pub fn listNamespaces(self:*const Store,req:query.Request)!query.Page(query.Namespace){try self.queryReady();return query.namespaces(&self.engine.versions,self.engine.allocator,req);}
+    pub fn listObjects(self:*const Store,ns:ids.NamespaceId,req:query.Request)!query.Page(query.Object){try self.queryReady();return query.objects(&self.engine.versions,self.engine.allocator,ns,req);}
+    pub fn listVersionSnapshots(self:*const Store,ns:ids.NamespaceId,req:query.Request)!query.Page(query.Snapshot){try self.queryReady();return query.snapshots(&self.engine.versions,self.engine.allocator,ns,req);}
+    pub fn listTags(self:*const Store,ns:ids.NamespaceId,req:query.Request)!query.Page(query.Tag){try self.queryReady();return query.tags(&self.engine.versions,self.engine.allocator,ns,req);}
+    pub fn snapshotMembers(self:*const Store,id:ids.SnapshotId,req:query.Request)!query.Page(Item){try self.queryReady();return query.members(&self.engine.versions,self.engine.allocator,id,req);}
+    pub fn getRevision(self:*const Store,id:ids.RevisionId)!query.Revision{try self.queryReady();return query.revision(&self.engine.versions,self.engine.allocator,id);}
+    pub fn getHead(self:*const Store,ns:ids.NamespaceId,name:[]const u8)!query.Revision{try self.queryReady();return query.head(&self.engine.versions,self.engine.allocator,ns,name);}
+    pub fn getSnapshotMetadata(self:*const Store,id:ids.SnapshotId)![]u8{try self.queryReady();return query.snapshotMetadata(&self.engine.versions,self.engine.allocator,id);}
+    pub fn resolveTag(self:*const Store,ns:ids.NamespaceId,name:[]const u8)!?Target{try self.queryReady();return self.engine.versions.resolveTag(ns,name);}
+    pub fn detailedDiff(self:*const Store,before:ids.SnapshotId,after:ids.SnapshotId)![]changes.Change{try self.queryReady();return changes.compare(&self.engine.versions,self.engine.allocator,before,after);}
+    pub fn previewRestore(self:*const Store,id:ids.SnapshotId)![]changes.Change{try self.queryReady();return changes.preview(&self.engine.versions,self.engine.allocator,id);}
+    pub fn freeChanges(self:*const Store,rows:[]changes.Change)void{self.engine.allocator.free(rows);}
     pub fn exportBundle(self: *Store, path: []const u8) !void { try self.engine.exportVersionBundle(path); }
     pub fn importBundle(self: *Store, path: []const u8) !void { try self.engine.importVersionBundle(path); }
 };
