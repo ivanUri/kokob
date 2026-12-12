@@ -14,4 +14,19 @@ pub fn build(b: *std.Build) void {
     });
     exe.root_module.addImport("kokob", dep.module("kokob"));
     b.installArtifact(exe);
+    const runtime = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    runtime.addImport("kokob", dep.module("kokob"));
+    b.installArtifact(b.addExecutable(.{ .name = "bstate", .root_module = runtime }));
+    const test_module = b.createModule(.{
+        .root_source_file = b.path("src/runtime.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    test_module.addImport("kokob", dep.module("kokob"));
+    const tests = b.addTest(.{ .root_module = test_module });
+    b.step("test", "Run native runtime tests").dependOn(&b.addRunArtifact(tests).step);
 }
