@@ -29,8 +29,9 @@ def safe_path(name):
     return Path(*parts)
 
 class Store:
-    def __init__(self, binary, root):
+    def __init__(self, binary, root, native=None):
         self.binary = binary
+        self.native = native
         self.root = root.resolve()
     def call(self, *args):
         result = subprocess.run([self.binary, "version", str(self.root), *args],
@@ -100,6 +101,8 @@ def scan(root, ignore=()):
 def checkpoint(store, root, name, base, ignore=(), max_files=500, max_bytes=1024**3):
     if not root.is_dir() or store.root == root or root in store.root.parents or store.root in root.parents:
         raise ValueError("workspace and store must be disjoint directories")
+    if not 1 <= max_files <= 500 or max_bytes < 0:
+        raise ValueError("invalid capture limits")
     store.ensure()
     if any(x["name"] == name for x in store.snapshots()):
         raise ValueError("checkpoint already exists")
@@ -107,6 +110,7 @@ def checkpoint(store, root, name, base, ignore=(), max_files=500, max_bytes=1024
     rows = {}
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp) / "payload"
+        pending = []
         total = 0
         for path, source in scan(root, ignore):
             if len(rows) >= max_files:
@@ -116,7 +120,10 @@ def checkpoint(store, root, name, base, ignore=(), max_files=500, max_bytes=1024
                 raise ValueError("byte limit exceeded")
             safe_path(path)
             before = source.stat()
+            stage = Path(tmp) / ("payload-" + str(len(rows)))
             shutil.copyfile(source, stage)
+            if stage.stat().st_size != before.st_size:
+                raise ValueError("file size changed during capture: " + path)
             after = source.stat()
             if (before.st_size, before.st_mtime_ns, before.st_ino) != (after.st_size, after.st_mtime_ns, after.st_ino):
                 raise ValueError("file changed during capture: " + path)
@@ -125,8 +132,28 @@ def checkpoint(store, root, name, base, ignore=(), max_files=500, max_bytes=1024
                 rows[path] = old[path]
             else:
                 key = "file-" + hashlib.sha256(path.encode()).hexdigest()
-                rev = store.call("put", NS, key, str(stage))["revision"]
-                rows[path] = {"revision": rev, "sha256": sha}
+                if store.native:
+                    pending.append((path, key, stage))
+                    rows[path] = {"sha256": sha}
+                else:
+                    rev = store.call("put", NS, key, str(stage))["revision"]
+                    rows[path] = {"revision": rev, "sha256": sha}
+                    stage.unlink()
+            if path in old and old[path]["sha256"] == sha:
+                stage.unlink()
+        if pending:
+            # Bound argv and retain one SDK handle per batch.
+            for start in range(0, len(pending), 32):
+                batch = pending[start:start+32]
+                args = [str(v) for _, key, file in batch for v in (key, file)]
+                result = subprocess.run([store.native, str(store.root), *args], check=True, stdout=subprocess.PIPE, text=True)
+                ids = result.stdout.splitlines()
+                if len(ids) != len(batch) or not all(HEX.fullmatch(v) for v in ids):
+                    raise ValueError("invalid native response")
+                for (path, _, file), rev in zip(batch, ids):
+                    rows[path]["revision"] = rev
+                    file.unlink()
+        stage = Path(tmp) / "manifest.json"
         stage.write_text(json.dumps({"version": 1, "name": name, "files": rows}, sort_keys=True), encoding="utf-8")
         manifest = store.call("put", NS, MANIFEST, str(stage))["revision"]
         # Explicit membership prevents failed or older captures leaking into a checkpoint.
@@ -195,6 +222,7 @@ def rollback(store, root, before, after, apply=False):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--bin", default="kokob")
+    p.add_argument("--native", help="optional bstate-native executable")
     p.add_argument("--store", required=True, type=Path)
     sub = p.add_subparsers(dest="command", required=True)
     c = sub.add_parser("checkpoint")
@@ -219,7 +247,7 @@ def main():
     e.add_argument("name")
     e.add_argument("output", type=Path)
     a = p.parse_args()
-    s = Store(a.bin, a.store)
+    s = Store(a.bin, a.store, a.native)
     if a.command == "checkpoint":
         root = a.workspace.resolve()
         if root == s.root or root in s.root.parents or s.root in root.parents:
