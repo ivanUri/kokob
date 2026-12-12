@@ -16,9 +16,23 @@ pub fn main(init: std.process.Init) !void {
     const refs = args.len == 3 and std.mem.eql(u8, args[1], "refs");
     const ref_set = args.len == 6 and std.mem.eql(u8, args[1], "ref-set");
     const restore = args.len == 5 and std.mem.eql(u8, args[1], "restore");
-    if (!restore and !refs and !ref_set and !inspect and !capture and !verify and !export_revision and !history and !head and !diff and !checkpoint and !list) return error.InvalidArguments;
-    var rt = if (capture or checkpoint or ref_set) try runtime.Runtime.open(init.gpa, init.io, args[2]) else try runtime.Runtime.openReadOnly(init.gpa, init.io, args[2]);
+    const automatic = args.len == 7 and std.mem.eql(u8, args[1], "checkpoint");
+    if (!automatic and !restore and !refs and !ref_set and !inspect and !capture and !verify and !export_revision and !history and !head and !diff and !checkpoint and !list) return error.InvalidArguments;
+    if (automatic) {
+        if (!std.mem.eql(u8, args[6], "--trusted-quiescent")) return error.InvalidArguments;
+        try @import("filesystem.zig").validateLayout(args[2], args[4], args[5]);
+        try std.Io.Dir.cwd().createDir(init.io, args[5], .default_dir);
+    }
+    defer if (automatic) { std.Io.Dir.cwd().deleteDir(init.io, args[5]) catch {}; };
+    var rt = if (capture or checkpoint or ref_set or automatic) try runtime.Runtime.open(init.gpa, init.io, args[2]) else try runtime.Runtime.openReadOnly(init.gpa, init.io, args[2]);
     defer rt.close();
+    if (automatic) {
+        const id = try @import("filesystem.zig").captureQuiescent(init.gpa, init.io, &rt, args[3], args[4], args[5]);
+        const hex = std.fmt.bytesToHex(id.bytes, .lower);
+        try std.Io.File.stdout().writeStreamingAll(init.io, &hex);
+        try std.Io.File.stdout().writeStreamingAll(init.io, "\n");
+        return;
+    }
     if (restore) return @import("filesystem.zig").restoreFresh(init.gpa, init.io, &rt, args[3], args[4]);
     if (ref_set) {
         var expected: ?@import("kokob").ids.SnapshotId = null;
