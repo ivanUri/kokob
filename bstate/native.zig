@@ -10,7 +10,10 @@ pub fn main(init: std.process.Init) !void {
     }
     var store = try kokob.Store.open(init.gpa, init.io, args[1], .{});
     defer store.close();
-    const ns = try store.namespace("bstate");
+    const ns = store.namespace("bstate") catch |err| switch (err) {
+        error.NamespaceExists => kokob.Store.namespaceId("bstate"),
+        else => return err,
+    };
     const revisions = try store.putRevisionBatch(ns, files, true);
     defer store.freeHistory(revisions);
     for (revisions) |rev| {
