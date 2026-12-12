@@ -38,8 +38,10 @@ pub const Store = struct {
         return std.fmt.allocPrint(self.allocator, "{s}/manifests/{s}.kobm", .{ self.root, &hex });
     }
 
-    /// A caller owns this writer until deinit. Failed or aborted writes never
-    /// publish a manifest; already durable chunks are retained as potential orphans.
+    /// A caller owns this writer until deinit. Aborted writes before finish
+    /// never publish a manifest. A failed finish can leave an orphan manifest
+    /// if publication took effect before a durability error was reported.
+    /// Already durable chunks are retained as potential orphans.
     pub const Writer = struct {
         store: *Store,
         allocator: std.mem.Allocator,
@@ -242,6 +244,11 @@ pub const Store = struct {
     const Destination = union(enum) { memory: []u8, file: std.Io.File, discard };
 
     fn reconstruct(self: *Store, manifest: manifest_mod.Manifest, destination: Destination, cached: bool) !void {
+        try manifest.validate();
+        switch (destination) {
+            .memory => |output| if (output.len != manifest.size) return error.InvalidManifest,
+            else => {},
+        }
         var offset: u64 = 0;
         var hasher = std.crypto.hash.sha2.Sha256.init(.{});
         for (manifest.entries) |entry| {
