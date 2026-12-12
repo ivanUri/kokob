@@ -80,3 +80,10 @@ No implementation or tests performed for this architecture document. Keep Core u
 Added durable.py: atomic JSON replacement with file and parent directory fsync, durable directory creation, verified staged file replacement. Existing rollback now syncs intent before mutations, quarantine before unlink, parent directories after mutation, and verifies final expected file bytes before publishing completion. Recovery diagnostics compare backup manifest hashes and quarantine payload hashes. Added test_durable.py; not executed.
 
 Limitations: POSIX-oriented directory fsync; unsupported platforms fail rather than claim durability. No automatic resume, stale-lock recovery, adversarial path-race protection, permission fidelity, or multi-file atomicity. Backup comparison is manifest-level, not a full payload verification. Full fault matrix and native capture remain P0. P1/P2 unchanged. No Core changes.
+
+## Resume and session follow-up
+
+- Explicit resume command selects an incomplete journal and bound workspace; verifies backup and baseline payloads through restore, checks current hashes against before/after, preserves verified quarantine and publishes completion after final verification. Conflicts stop execution. Partial/corrupt quarantine requires manual intervention.
+- Added synthetic partial rollback and conflict test (not executed).
+- Session wrapper now holds application lock across command execution and persists phase/exit status via durable JSON. Sessions command lists records. Hard process kill leaves last phase and potentially stale lock; manual lock inspection still required. No automatic rollback on command failure.
+- POSIX-oriented, trusted quiescent workspace only; no adversarial path race or power-loss proof. Resume covers manifest paths only. Native capture, incremental before-image, filesystem fidelity, references, P2 adapters/UI and fault testing remain pending. No Core changes.
