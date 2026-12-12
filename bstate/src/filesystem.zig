@@ -40,3 +40,48 @@ pub fn restoreFresh(a: std.mem.Allocator, io: std.Io, rt: *runtime.Runtime, name
         if (!std.ascii.eqlIgnoreCase(&hex, entry.sha256)) return error.RestoreDigestMismatch;
     }
 }
+
+pub fn inventory(a: std.mem.Allocator, io: std.Io, root: []const u8) ![][]const u8 {
+    var dir = try std.Io.Dir.cwd().openDir(io, root, .{ .iterate = true, .follow_symlinks = false });
+    defer dir.close(io);
+    var rows: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (rows.items) |key| a.free(key);
+        rows.deinit(a);
+    }
+    try walk(a, io, dir, "", 0, &rows);
+    const Sort = struct {
+        fn less(_: void, lhs: []const u8, rhs: []const u8) bool { return std.mem.order(u8, lhs, rhs) == .lt; }
+    };
+    std.mem.sort([]const u8, rows.items, {}, Sort.less);
+    return rows.toOwnedSlice(a);
+}
+
+fn walk(a: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, prefix: []const u8, depth: usize, rows: *std.ArrayList([]const u8)) !void {
+    if (depth > 64) return error.TreeTooDeep;
+    var it = dir.iterate();
+    while (try it.next(io)) |entry| {
+        const key = if (prefix.len == 0) try a.dupe(u8, entry.name) else try std.fmt.allocPrint(a, "{s}/{s}", .{ prefix, entry.name });
+        defer a.free(key);
+        try runtime.validateKey(key);
+        switch (entry.kind) {
+            .directory => {
+                var sub = try dir.openDir(io, entry.name, .{ .iterate = true, .follow_symlinks = false });
+                defer sub.close(io);
+                try walk(a, io, sub, key, depth + 1, rows);
+            },
+            .file => {
+                if (rows.items.len >= 500) return error.TooManyEntries;
+                const owned = try a.dupe(u8, key);
+                errdefer a.free(owned);
+                try rows.append(a, owned);
+            },
+            else => return error.UnsupportedFileType,
+        }
+    }
+}
+
+pub fn freeInventory(a: std.mem.Allocator, keys: [][]const u8) void {
+    for (keys) |key| a.free(key);
+    a.free(keys);
+}
