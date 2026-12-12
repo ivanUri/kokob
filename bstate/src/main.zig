@@ -9,9 +9,24 @@ pub fn main(init: std.process.Init) !void {
     const export_revision = args.len == 7 and std.mem.eql(u8, args[1], "export-revision");
     const history = args.len == 4 and std.mem.eql(u8, args[1], "history");
     const head = args.len == 4 and std.mem.eql(u8, args[1], "head");
-    if (!capture and !verify and !export_revision and !history and !head) return error.InvalidArguments;
+    const diff = args.len == 5 and std.mem.eql(u8, args[1], "diff");
+    if (!capture and !verify and !export_revision and !history and !head and !diff) return error.InvalidArguments;
     var rt = try runtime.Runtime.open(init.gpa, init.io, args[2]);
     defer rt.close();
+    if (diff) {
+        const loader = @import("state_load.zig");
+        const before = try loader.load(init.gpa, &rt, args[3]);
+        defer before.deinit();
+        const after = try loader.load(init.gpa, &rt, args[4]);
+        defer after.deinit();
+        const rows = try @import("diff.zig").compare(init.gpa, before.value, after.value);
+        defer init.gpa.free(rows);
+        const json = try std.json.Stringify.valueAlloc(init.gpa, rows, .{});
+        defer init.gpa.free(json);
+        try std.Io.File.stdout().writeStreamingAll(init.io, json);
+        try std.Io.File.stdout().writeStreamingAll(init.io, "\n");
+        return;
+    }
     if (history) {
         const revisions = try rt.history(args[3]);
         defer rt.freeHistory(revisions);
