@@ -18,7 +18,9 @@ pub fn main(init: std.process.Init) !void {
     const restore = args.len == 5 and std.mem.eql(u8, args[1], "restore");
     const automatic = args.len == 7 and std.mem.eql(u8, args[1], "checkpoint");
     const preview = args.len == 6 and std.mem.eql(u8, args[1], "rollback-preview");
-    if (!preview and !automatic and !restore and !refs and !ref_set and !inspect and !capture and !verify and !export_revision and !history and !head and !diff and !checkpoint and !list) return error.InvalidArguments;
+    const prepare = args.len == 8 and std.mem.eql(u8, args[1], "rollback-prepare");
+    const recover = args.len == 6 and std.mem.eql(u8, args[1], "recover-inspect");
+    if (!prepare and !recover and !preview and !automatic and !restore and !refs and !ref_set and !inspect and !capture and !verify and !export_revision and !history and !head and !diff and !checkpoint and !list) return error.InvalidArguments;
     if (automatic) {
         if (!std.mem.eql(u8, args[6], "--trusted-quiescent")) return error.InvalidArguments;
         try @import("filesystem.zig").validateLayout(args[2], args[4], args[5]);
@@ -31,6 +33,23 @@ pub fn main(init: std.process.Init) !void {
         const id = try @import("filesystem.zig").captureQuiescent(init.gpa, init.io, &rt, args[3], args[4], args[5]);
         const hex = std.fmt.bytesToHex(id.bytes, .lower);
         try std.Io.File.stdout().writeStreamingAll(init.io, &hex);
+        try std.Io.File.stdout().writeStreamingAll(init.io, "\n");
+        return;
+    }
+    if (prepare) {
+        const fs = @import("filesystem.zig");
+        try fs.validateLayout(args[2], args[3], args[6]);
+        try fs.validateLayout(args[2], args[3], args[7]);
+        return @import("rollback.zig").prepare(init.gpa, init.io, &rt, args[3], args[4], args[5], args[6], args[7]);
+    }
+    if (recover) {
+        const loader = @import("state_load.zig");
+        const before = try loader.load(init.gpa, &rt, args[4]);
+        defer before.deinit();
+        const after = try loader.load(init.gpa, &rt, args[5]);
+        defer after.deinit();
+        const state = try @import("recovery_state.zig").classify(init.gpa, init.io, args[3], before.value, after.value);
+        try std.Io.File.stdout().writeStreamingAll(init.io, @tagName(state));
         try std.Io.File.stdout().writeStreamingAll(init.io, "\n");
         return;
     }
