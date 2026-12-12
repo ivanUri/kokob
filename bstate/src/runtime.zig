@@ -27,7 +27,9 @@ pub const Runtime = struct {
         var digest: [hash.digest_length]u8 = undefined;
         hash.hash(key, &digest, .{});
         const hex = std.fmt.bytesToHex(digest, .lower);
-        const object = "file-" ++ hex;
+        var object: [69]u8 = undefined;
+        @memcpy(object[0..5], "file-");
+        @memcpy(object[5..], &hex);
         return self.store.putRevision(self.namespace, &object, staged, "", true);
     }
 };
