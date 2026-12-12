@@ -174,3 +174,46 @@ Run `zig test src/research/persistent_map.zig`, `zig test src/research/delta.zig
 
 ### SE copy/insert follow-up
 Experimental KOD1 wire codec uses bounded 32-byte aligned base block index, verified matches, copy/insert instructions, SHA256 base/target and bounded output. Adaptive policy compares actual wire size with raw and caller-supplied compressed cost; at most eight full candidates. Retention closure validates canonical inventory uniqueness and reachable depth-one dependencies; no physical deletion. No persistent similarity index, production codec registration, durable dependency graph, pack retirement or recovery integration yet. Tests authored, unrun. Run zig test src/research/delta_wire.zig and zig test src/research/delta_policy.zig. KOD1 is experimental and not a supported store format.
+
+## Confirmed safety boundary — 2026-12-12
+
+The current phase is governed by the following accepted decisions:
+
+```json
+{
+  "checkpoint": "WAL authoritative; KOVC opt-in only",
+  "pack_consolidation": "read-only planner; no pack retirement yet",
+  "retention": "preserve-all; no revision pruning or WAL truncation yet",
+  "c_abi": "stateless helpers for now; full runtime ABI deferred to SDK_ROADMAP.md",
+  "linux_verification": "GitHub Actions Ubuntu Linux runner",
+  "production_formats": "experimental formats disabled by default",
+  "core_architecture": "embedded, domain-neutral, Zig-first"
+}
+```
+
+These are phase safety limits, not permanent architecture limits. Prototypes may proceed outside Core with bounded tests and benchmarks. No prototype may become a production format, recovery source, GC root policy or destructive operation without a separate promotion decision and durability evidence.
+
+## SE11–SE17 implementation queue
+
+1. **SE11** — native Zig delta benchmark with deterministic version corpus and authenticated reconstruction.
+2. **SE12** — raw/Zstd/fixed/gear CDC/delta comparison; report logical, unique, stored and encoded bytes separately.
+3. **SE13** — persistent metadata reclamation prototype using explicit roots and arena generations; no Core deletion.
+4. **SE14** — incremental metadata engine prototype with immutable roots and bounded update batches; no new on-disk authority.
+5. **SE16** — bounded similarity-index prototype with deterministic candidate ranking and no production dependency.
+6. **SE17** — dependency-graph prototype with depth/cycle/retention validation; no pack retirement.
+7. **Recovery optimization** — measure and test derived replay/checkpoint work while keeping WAL authoritative and fallback conservative.
+8. **Linux crash infrastructure** — add manual Ubuntu workflow dispatch; do not run it automatically in this phase.
+
+Completed implementation batches must update this file with exact commit/test/benchmark evidence. Production integration remains disabled by default.
+
+## Implementation update — 2026-12-12
+
+- SE11/SE12: added standalone `zig build se-bench` (`zig-out/bin/kokob-se-bench`) and `scripts/benchmark-se12.py`. The native benchmark reports raw logical bytes, cumulative fixed/gear chunk payload, authenticated prefix delta and KOD1 wire delta, and verifies every reconstruction. The optional `--zstd` path delegates only to the existing production Zstd benchmark; no experimental format is enabled.
+- SE13: added read-only explicit-root metadata reclamation planning in `src/research/metadata_reclaim.zig`, including duplicate/missing/cycle/limit validation. It performs no deletion.
+- SE14: added immutable-root bounded update prototype in `src/research/incremental_metadata.zig`; old roots remain readable and failed duplicate batches publish nothing.
+- SE16: added bounded deterministic block-fingerprint candidates in `src/research/similarity_index.zig`; indexed fingerprints are queried directly and the module has a hard candidate limit.
+- SE17: added bounded dependency closure in `src/research/dependency_graph.zig` with shared-node deduplication, missing dependency, cycle and depth checks. It has no pack-retirement authority.
+- Recovery: `replayAfterCheckpoint` now binary-searches the already validated record sequence to locate the suffix, while retaining complete WAL scanning and fallback replay.
+- Linux verification: added `.github/workflows/linux-crash-matrix.yml`, `workflow_dispatch` only, using Ubuntu and Zig 0.17.1. It has not been run from this work session.
+
+Local verification for this batch: the four SE13–SE17 modules each passed their two unit tests; `zig build se-bench` passed; the native SE12 smoke run passed with 64 KiB × 5 versions and all reconstructions verified; `zig build test` passed; macOS is not Linux crash evidence. The exact commit is recorded by Git history after push.

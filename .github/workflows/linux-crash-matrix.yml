@@ -1,0 +1,74 @@
+name: Linux Crash Matrix (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref to verify
+        required: false
+        default: main
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  crash-matrix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Verify toolchain and revision
+        shell: bash
+        run: |
+          test "$(zig version)" = "0.17.1"
+          git rev-parse HEAD
+
+      - name: Build and unit test
+        run: |
+          zig build
+          zig build test
+
+      - name: Cross-process writer lock
+        shell: bash
+        run: bash scripts/test-cross-process-lock.sh
+
+      - name: Process-kill crash and reopen
+        shell: bash
+        run: bash scripts/test-process-crash.sh
+
+      - name: Deterministic persistence-boundary matrix
+        shell: bash
+        run: |
+          zig build -Dcrash-hooks=true
+          bash scripts/test-crash-boundaries.sh
+
+      - name: P1 crash matrix
+        shell: bash
+        run: bash scripts/test-p1-crash.sh
+
+      - name: P2 crash matrix
+        shell: bash
+        run: bash scripts/test-p2-crash.sh
+
+      - name: P3 crash matrix
+        shell: bash
+        run: bash scripts/test-p3-crash.sh
+
+      - name: P4 crash matrix
+        shell: bash
+        run: bash scripts/test-p4-crash.sh
+
+      - name: Version checkpoint crash matrix
+        shell: bash
+        run: bash scripts/test-version-checkpoint-crash.sh
+
+      - name: A7 crash bundle matrix
+        shell: bash
+        run: python3 scripts/test-a7-bundle.py --crash --bin ./zig-out/bin/kokob

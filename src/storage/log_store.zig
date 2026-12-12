@@ -3,7 +3,20 @@ const format = @import("../core/format.zig");
 const segment = @import("segment.zig");
 
 pub const segment_limit: usize = 64 * 1024 * 1024;
-pub const ManagerError = error{NoActiveSegment, TransactionAlreadyActive, TransactionNotActive, TransactionTooLarge, SegmentSequenceGap, SegmentChainMismatch, CorruptSegment, CheckpointAheadOfLog};
+pub const ManagerError = error{ NoActiveSegment, TransactionAlreadyActive, TransactionNotActive, TransactionTooLarge, SegmentSequenceGap, SegmentChainMismatch, CorruptSegment, CheckpointAheadOfLog };
+
+/// Record scans remain mandatory for hash-chain integrity. This helper only
+/// avoids re-walking the already validated prefix when selecting the suffix
+/// that may be decoded/applied after a derived checkpoint.
+fn firstRecordAtOrAfter(records: []const segment.RecordView, sequence: u64) usize {
+    var low: usize = 0;
+    var high: usize = records.len;
+    while (low < high) {
+        const middle = low + (high - low) / 2;
+        if (records[middle].header.sequence <= sequence) low = middle + 1 else high = middle;
+    }
+    return low;
+}
 
 pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
     return struct {
@@ -248,8 +261,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                     return err;
                 };
                 defer scan.deinit(self.allocator);
-                var first_suffix: usize = 0;
-                while (first_suffix < scan.records.len and scan.records[first_suffix].header.sequence <= self.checkpoint_sequence) : (first_suffix += 1) {}
+                const first_suffix = firstRecordAtOrAfter(scan.records, self.checkpoint_sequence);
                 if (first_suffix < scan.records.len) {
                     var suffix = scan;
                     suffix.records = scan.records[first_suffix..];
@@ -309,7 +321,7 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
                         if (result.ignored_incomplete_transactions != 0) return error.InvalidVersionCheckpointAnchor;
                         prefix_tx += result.committed_transactions;
                         prefix_ops += result.committed_operations;
-                        const last = scan.records[split-1];
+                        const last = scan.records[split - 1];
                         if (last.header.sequence == self.checkpoint_sequence) {
                             if ((last.header.record_type != .transaction_commit and last.header.record_type != .segment_footer) or
                                 !std.mem.eql(u8, &last.digest, &self.checkpoint_digest) or
@@ -616,7 +628,6 @@ pub fn LogStore(comptime Backend: type, comptime max_bytes: usize) type {
     };
 }
 
-
 test "multi-segment log commits replay after reopen and crash" {
     const backend_mod = @import("backend.zig");
     const a = std.testing.allocator;
@@ -671,7 +682,6 @@ test "fault injected sync failure does not report a durable commit" {
     try std.testing.expect(log.poisoned);
 }
 
-
 test "recovery truncates a complete but uncommitted transaction before new writes" {
     const backend_mod = @import("backend.zig");
     const a = std.testing.allocator;
@@ -689,7 +699,12 @@ test "recovery truncates a complete but uncommitted transaction before new write
     try backend.crash();
     {
         var recovered = try TestLog.init(a, &backend, "incomplete-store");
-        const Context = struct { count: usize = 0, pub fn apply(self: *@This(), _: [16]u8, _: []const u8) !void { self.count += 1; } };
+        const Context = struct {
+            count: usize = 0,
+            pub fn apply(self: *@This(), _: [16]u8, _: []const u8) !void {
+                self.count += 1;
+            }
+        };
         var ctx: Context = .{};
         const summary = try recovered.replay(&ctx, Context.apply);
         try std.testing.expectEqual(@as(u64, 0), summary.committed_transactions);
@@ -702,7 +717,12 @@ test "recovery truncates a complete but uncommitted transaction before new write
     try backend.crash();
     {
         var reopened = try TestLog.init(a, &backend, "incomplete-store");
-        const Context = struct { count: usize = 0, pub fn apply(self: *@This(), _: [16]u8, _: []const u8) !void { self.count += 1; } };
+        const Context = struct {
+            count: usize = 0,
+            pub fn apply(self: *@This(), _: [16]u8, _: []const u8) !void {
+                self.count += 1;
+            }
+        };
         var ctx: Context = .{};
         const summary = try reopened.replay(&ctx, Context.apply);
         try std.testing.expectEqual(@as(u64, 1), summary.committed_transactions);
@@ -710,7 +730,6 @@ test "recovery truncates a complete but uncommitted transaction before new write
         reopened.deinit();
     }
 }
-
 
 test "write failure injected beneath LogStore poisons writer" {
     const backend_mod = @import("backend.zig");
@@ -724,7 +743,6 @@ test "write failure injected beneath LogStore poisons writer" {
     try std.testing.expectError(error.InjectedWriteFailure, log.beginReserved(@splat(4), "failure".len));
     try std.testing.expect(log.poisoned);
 }
-
 
 test "every transaction write cut preserves the previous durable commit" {
     const backend_mod = @import("backend.zig");
@@ -766,7 +784,6 @@ test "every transaction write cut preserves the previous durable commit" {
     }
 }
 
-
 test "validated checkpoint restores prefix and replays only committed suffix" {
     const backend_mod = @import("backend.zig");
     const a = std.testing.allocator;
@@ -803,7 +820,6 @@ test "validated checkpoint restores prefix and replays only committed suffix" {
         reopened.deinit();
     }
 }
-
 
 test "seeded fault matrix preserves committed prefix across reopen" {
     const backend_mod = @import("backend.zig");
@@ -847,7 +863,6 @@ test "seeded fault matrix preserves committed prefix across reopen" {
         }
     }
 }
-
 
 test "bounded batch transaction commits multiple operations atomically" {
     const backend_mod = @import("backend.zig");
@@ -907,7 +922,6 @@ test "batch reservation rejects missing and excess operations" {
     try std.testing.expectError(error.TransactionReservationExceeded, clean_log.operation("two"));
     clean_log.abort();
 }
-
 
 test "directory sync failure during segment creation fails closed" {
     const backend_mod = @import("backend.zig");
@@ -975,7 +989,6 @@ test "invalid newest checkpoint falls back to older committed anchor" {
     try std.testing.expectEqual(@as(u64, 1), reopened.generation);
 }
 
-
 test "failed checkpoint publication preserves generation and retry slot" {
     const a = std.testing.allocator;
     const backend_mod = @import("backend.zig");
@@ -999,7 +1012,6 @@ test "failed checkpoint publication preserves generation and retry slot" {
     try std.testing.expectEqual(log.next_sequence - 1, log.checkpoint_sequence);
 }
 
-
 test "checkpoint rename after effect does not advance in-memory generation" {
     const a = std.testing.allocator;
     const backend_mod = @import("backend.zig");
@@ -1018,4 +1030,16 @@ test "checkpoint rename after effect does not advance in-memory generation" {
     backend.fail_rename_after_effect = false;
     try log.checkpoint();
     try std.testing.expectEqual(generation + 1, log.generation);
+}
+
+test "checkpoint suffix selection uses the first sequence after the anchor" {
+    const records = [_]segment.RecordView{
+        .{ .header = .{ .record_type = .blob, .sequence = 3, .payload_length = 0, .checksum = 0 }, .payload = "", .digest = @splat(0), .offset = 0 },
+        .{ .header = .{ .record_type = .blob, .sequence = 7, .payload_length = 0, .checksum = 0 }, .payload = "", .digest = @splat(0), .offset = 0 },
+        .{ .header = .{ .record_type = .blob, .sequence = 11, .payload_length = 0, .checksum = 0 }, .payload = "", .digest = @splat(0), .offset = 0 },
+    };
+    try std.testing.expectEqual(@as(usize, 0), firstRecordAtOrAfter(&records, 1));
+    try std.testing.expectEqual(@as(usize, 1), firstRecordAtOrAfter(&records, 3));
+    try std.testing.expectEqual(@as(usize, 2), firstRecordAtOrAfter(&records, 7));
+    try std.testing.expectEqual(@as(usize, 3), firstRecordAtOrAfter(&records, 99));
 }

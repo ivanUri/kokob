@@ -1,0 +1,66 @@
+const std = @import("std");
+
+/// SE17 prototype: bounded dependency closure for immutable records. The
+/// closure is read-only and has no authority to retire physical storage.
+pub const Digest = [32]u8;
+pub const Record = struct { id: Digest, dependencies: []const Digest };
+pub const max_depth = 8;
+
+const Context = struct {
+    allocator: std.mem.Allocator,
+    records: []const Record,
+    index: *const std.AutoHashMap(Digest, usize),
+    colors: *std.AutoHashMap(Digest, u8),
+    live: *std.ArrayList(Digest),
+};
+
+fn visit(ctx: *Context, id: Digest, depth: usize) !void {
+    if (depth > max_depth) return error.DependencyDepthLimit;
+    const state = ctx.colors.get(id) orelse 0;
+    if (state == 1) return error.DependencyCycle;
+    if (state == 2) return;
+    const index = ctx.index.get(id) orelse return error.MissingDependency;
+    try ctx.colors.put(id, 1);
+    for (ctx.records[index].dependencies) |dependency| try visit(ctx, dependency, depth + 1);
+    try ctx.colors.put(id, 2);
+    try ctx.live.append(ctx.allocator, id);
+}
+
+pub fn closure(a: std.mem.Allocator, records: []const Record, roots: []const Digest) ![]Digest {
+    if (records.len > 65_536 or roots.len > 65_536) return error.Limit;
+    var index = std.AutoHashMap(Digest, usize).init(a);
+    defer index.deinit();
+    for (records, 0..) |record, i| {
+        const entry = try index.getOrPut(record.id);
+        if (entry.found_existing) return error.DuplicateRecord;
+        entry.value_ptr.* = i;
+    }
+    var colors = std.AutoHashMap(Digest, u8).init(a);
+    defer colors.deinit();
+    var live: std.ArrayList(Digest) = .empty;
+    errdefer live.deinit(a);
+    var ctx = Context{ .allocator = a, .records = records, .index = &index, .colors = &colors, .live = &live };
+    for (roots) |root| try visit(&ctx, root, 0);
+    return live.toOwnedSlice(a);
+}
+
+test "dependency closure retains full bases and shared dependencies once" {
+    const base: Digest = @splat(1);
+    const left: Digest = @splat(2);
+    const right: Digest = @splat(3);
+    const records = [_]Record{
+        .{ .id = base, .dependencies = &.{} },
+        .{ .id = left, .dependencies = &.{base} },
+        .{ .id = right, .dependencies = &.{base} },
+    };
+    const result = try closure(std.testing.allocator, &records, &.{ left, right });
+    defer std.testing.allocator.free(result);
+    try std.testing.expectEqual(@as(usize, 3), result.len);
+}
+
+test "dependency closure rejects cycles" {
+    const a: Digest = @splat(1);
+    const b: Digest = @splat(2);
+    const records = [_]Record{ .{ .id = a, .dependencies = &.{b} }, .{ .id = b, .dependencies = &.{a} } };
+    try std.testing.expectError(error.DependencyCycle, closure(std.testing.allocator, &records, &.{a}));
+}

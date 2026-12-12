@@ -10,7 +10,8 @@ pub fn build(b: *std.Build) void {
 
     const sdk = b.addModule("kokob", .{
         .root_source_file = b.path("src/kokob.zig"),
-        .target = target, .optimize = optimize,
+        .target = target,
+        .optimize = optimize,
         .link_libc = target.result.os.tag == .linux or target.result.os.tag == .macos or target.result.os.tag == .freebsd,
     });
     sdk.addOptions("build_options", options);
@@ -21,7 +22,8 @@ pub fn build(b: *std.Build) void {
             .linkage = .static,
             .root_module = b.createModule(.{
                 .root_source_file = b.path("src/c_api.zig"),
-                .target = target, .optimize = optimize,
+                .target = target,
+                .optimize = optimize,
                 .link_libc = true,
             }),
         });
@@ -38,19 +40,37 @@ pub fn build(b: *std.Build) void {
     b.step("example", "Run Zig SDK example").dependOn(&example_run.step);
 
     for ([_]struct { name: []const u8, path: []const u8, step: []const u8 }{
-        .{ .name="kokob-artifact-example", .path="examples/artifact.zig", .step="example-artifact" },
-        .{ .name="kokob-state-example", .path="examples/state.zig", .step="example-state" },
+        .{ .name = "kokob-artifact-example", .path = "examples/artifact.zig", .step = "example-artifact" },
+        .{ .name = "kokob-state-example", .path = "examples/state.zig", .step = "example-state" },
     }) |item| {
-        const app=b.addExecutable(.{ .name=item.name,.root_module=b.createModule(.{.root_source_file=b.path(item.path),.target=target,.optimize=optimize}) });
-        app.root_module.addImport("kokob",sdk);
-        const run=b.addRunArtifact(app);run.addPassthruArgs();
-        b.step(item.step,"Run application SDK example").dependOn(&run.step);
+        const app = b.addExecutable(.{ .name = item.name, .root_module = b.createModule(.{ .root_source_file = b.path(item.path), .target = target, .optimize = optimize }) });
+        app.root_module.addImport("kokob", sdk);
+        const run = b.addRunArtifact(app);
+        run.addPassthruArgs();
+        b.step(item.step, "Run application SDK example").dependOn(&run.step);
     }
 
     const perf = b.addExecutable(.{ .name = "kokob-perf", .root_module = b.createModule(.{ .root_source_file = b.path("examples/performance.zig"), .target = target, .optimize = optimize }) });
     perf.root_module.addImport("kokob", sdk);
     const perf_install = b.addInstallArtifact(perf, .{});
     b.step("perf", "Build native SDK benchmark").dependOn(&perf_install.step);
+
+    const research_bench_module = b.createModule(.{
+        .root_source_file = b.path("src/research/delta_benchmark.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    research_bench_module.addImport("chunker", b.createModule(.{
+        .root_source_file = b.path("src/storage/chunker.zig"),
+        .target = target,
+        .optimize = optimize,
+    }));
+    const research_bench = b.addExecutable(.{
+        .name = "kokob-se-bench",
+        .root_module = research_bench_module,
+    });
+    const research_bench_install = b.addInstallArtifact(research_bench, .{});
+    b.step("se-bench", "Build standalone SE11/SE12 research benchmark").dependOn(&research_bench_install.step);
 
     const exe = b.addExecutable(.{
         .name = "kokob",

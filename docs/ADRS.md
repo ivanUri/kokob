@@ -477,3 +477,33 @@ The read-only verifier emits one of five statuses:
 - Offline format inspection uses bounded existing decoders; local validation cannot prove global WAL equivalence. No old-writer barrier retrofit claim.
 - Session accounting counts completed publication and backend work; no relaxed sync or measured device amplification claim. Prototype layouts/indexes stay outside production.
 - Application path manifests remain opaque blobs; retention explicitly through existing roots. ABI additions are stateless and additive. Store handle design is gated by verified Zig runtime/lifecycle. See C_ABI_CONTRACT.md.
+
+## ADR-047 — Current safety boundary and prototype isolation
+**Status:** Accepted by product decision on 2026-12-12.
+
+The following choices are the safety boundary for the current implementation phase. They are not permanent architectural limitations:
+
+- WAL remains authoritative for committed state. KOVC/version checkpoint artifacts are opt-in candidates only and are never consumed by default recovery.
+- Pack consolidation is read-only planning/estimation. No pack retirement, cross-pack replacement or automatic deletion is enabled.
+- Retention is preserve-all. Revision pruning and WAL truncation are not implemented or authorized.
+- The C ABI remains stateless identity/hash helpers. A full runtime/store ABI is deferred to `SDK_ROADMAP.md` and requires a separate lifecycle/ownership review.
+- Linux crash and persistence-boundary verification is performed on a GitHub Actions Ubuntu runner through manual workflow dispatch; local macOS results cannot be promoted to Linux durability evidence.
+- Experimental formats and research codecs remain disabled by default and outside Core persistence/recovery paths.
+- Core remains embedded, domain-neutral and Zig-first; application semantics belong in adapters.
+
+Research prototypes may be implemented, tested and benchmarked independently. Prototype results do not authorize production integration, format registration, durability-policy changes or destructive maintenance.
+
+## ADR-048 — SE research and recovery workstream isolation
+**Status:** Accepted.
+
+- SE11–SE17 prototypes live under `src/research` or standalone benchmark tooling and must not be imported by the production SDK/Engine unless a later ADR explicitly promotes them.
+- Native delta, raw/Zstd/CDC/delta comparisons, persistent metadata reclamation, incremental metadata maps, similarity indexes and dependency graphs must expose bounded inputs, deterministic outputs, authenticated identities where applicable and corruption/limit tests.
+- Recovery optimization may reduce derived work only after independent WAL equivalence, fallback behavior and crash evidence; it must not remove WAL scans or weaken sync/checksum ordering by default.
+- Linux crash infrastructure is test-only, manual and reproducible. It must report the exact SHA, toolchain, seed and boundary; skipped local runs are not PASS.
+
+## ADR-049 — Conservative recovery suffix selection optimization
+**Status:** Accepted and implemented on 2026-12-12.
+
+- `replayAfterCheckpoint` continues to scan every WAL segment and validate sequence/hash-chain integrity before any state is applied. WAL remains authoritative and the normal full replay fallback is unchanged.
+- After a scan has completed, suffix selection uses a bounded binary search over the validated in-memory record sequence instead of linearly re-walking the prefix. This changes only derived replay work, not the recovery boundary or committed-state semantics.
+- No checkpoint, KOVC artifact, WAL truncation, sync ordering, corruption handling or retention policy is changed by this optimization. Linux crash evidence remains required before further recovery acceleration.
