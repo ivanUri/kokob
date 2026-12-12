@@ -405,3 +405,11 @@ Run P0–P4 regression and crash scripts, optional codec and C linkage, platform
 - `c9a7f4b0`: standalone packed put now syncs publication directories and store root before reporting success.
 - `13fb1af8`, `7c6c193d`: closed batch/writer cleanup uses captured allocator instead of dereferencing potentially destroyed store; regression test authored. Active writers still require live store.
 - Static review only; build/test/CI not executed. No exit gate closed. Next: validate full replay compatibility and existing checkpoint performance tests, review manifest/compression bounds and active writer ownership, execute persistence fault matrix when requested.
+
+
+## P0/P1 logic audit batch 4
+- `2ac6053e`: validate direct manifest reconstruction inputs and memory destination length; document uncertain publication.
+- `0d776841`: cache clearing preserves active streaming batch backing store; engine destruction still requires callers to close active writers.
+- `77007e5d`: regression tests for truncated and concatenated zstd frames.
+- `6fc86015`: regression test for checkpoint rename after effect and retry.
+- All implemented/unverified. No build or CI evaluation performed. Remaining: pack publication fault matrix, full recovery compatibility, active handle shutdown contract and exit-gate verification. P0/P1 remain open.
