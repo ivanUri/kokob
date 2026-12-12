@@ -52,3 +52,18 @@ test "zstd exact length and incompressible fallback" {
     try std.testing.expectError(error.InvalidChunkLength, decompress(a, encoded, max_chunk + 1));
     try std.testing.expect((try compress(a, "small", .{})) == null);
 }
+
+
+test "zstd rejects truncated and concatenated frames" {
+    if (comptime !enabled) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    const input: [8192]u8 = @splat(42);
+    const encoded = (try compress(a, &input, .{})).?;
+    defer a.free(encoded);
+    try std.testing.expectError(error.InvalidCompressedFrame, decompress(a, encoded[0..encoded.len - 1], input.len));
+    const joined = try a.alloc(u8, encoded.len * 2);
+    defer a.free(joined);
+    @memcpy(joined[0..encoded.len], encoded);
+    @memcpy(joined[encoded.len..], encoded);
+    try std.testing.expectError(error.InvalidCompressedFrame, decompress(a, joined, input.len));
+}
