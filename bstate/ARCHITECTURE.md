@@ -111,3 +111,10 @@ P1-T7: macOS backend feasibility (macFUSE/FSKit) and Windows backend feasibility
 P2-T8: GUI, optional application adapters and agent integration.
 
 Existing Python implementation is a prototype/reference, not the final transparent runtime. Prefer Zig dispatcher and public KokoB SDK; platform bindings may use C ABI. Linux first is an implementation choice, not a claim of cross-platform support. No build/test performed for this documentation change.
+
+
+## Native runtime boundary
+
+BState is application-neutral state versioning infrastructure. No IDE, agent, source-control or application-specific behavior belongs in its runtime. Filesystem is the first state adapter, not the universal state model. Zig owns state semantics and repository integration; C is limited to native OS/ABI bindings. Python is reference and test tooling only.
+
+Experimental Linux mount now has existing-file write and truncate callbacks, descriptor staging, native revision capture and durable intent publication. Canonical existing backing, mountpoint, store and journal directories must be pairwise disjoint; mountpoint must be empty. This is startup validation, not protection against hostile concurrent directory changes or bind-mount aliases. Direct backing mutations remain unsupported. Nonempty journals currently block restart. Create, unlink, rename, append, truncate-on-open, metadata fidelity, recovery and crash verification remain open. No build or mount verification has been performed for this batch.
