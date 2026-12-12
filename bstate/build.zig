@@ -30,6 +30,8 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
         });
         mount.addCSourceFile(.{ .file = b.path("src/platform/linux.c"), .flags = &.{"-D_FILE_OFFSET_BITS=64"} });
+        mount.addCSourceFile(.{ .file = b.path("src/platform/staging.c"), .flags = &.{"-D_FILE_OFFSET_BITS=64"} });
+        mount.addImport("kokob", dep.module("kokob"));
         mount.linkSystemLibrary("fuse3", .{});
         b.installArtifact(b.addExecutable(.{ .name = "bstate-mount", .root_module = mount }));
     }
