@@ -64,7 +64,7 @@ pub fn bounds(bytes: []const u8) !Bounds {
         if (bytes.len < seal_header.len + seal_size or !std.mem.startsWith(u8, bytes, seal_header)) return error.InvalidPackSeal;
         const end = bytes.len - seal_size;
         const expected = seal(bytes[0..end]);
-        if (!std.mem.eql(u8, &expected, bytes[end..]) or end == seal_header.len) return error.InvalidPackSeal;
+        if (!std.mem.eql(u8, &expected, bytes[end..])) return error.InvalidPackSeal;
         return .{ .start = seal_header.len, .end = end };
     }
     if (bytes.len == 0) return error.InvalidPackHeader;
@@ -126,4 +126,14 @@ test "sealed pack rejects missing or modified footer" {
     try std.testing.expectError(error.InvalidPackSeal, bounds(bytes[0..bytes.len-1]));
     bytes[seal_header.len] ^= 1;
     try std.testing.expectError(error.InvalidPackSeal, bounds(bytes));
+}
+
+test "sealed empty pack preserves ordinal after compaction" {
+    const a = std.testing.allocator;
+    const footer = seal(seal_header);
+    const bytes = try std.mem.concat(a, u8, &.{ seal_header, &footer });
+    defer a.free(bytes);
+    const b = try bounds(bytes);
+    try std.testing.expectEqual(b.start, b.end);
+    try std.testing.expectError(error.InvalidPackHeader, bounds(""));
 }

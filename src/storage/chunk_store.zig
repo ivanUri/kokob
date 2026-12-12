@@ -19,7 +19,7 @@ pub const Store = struct {
     read_only: bool = false,
     physical_bytes: u64 = 0,
 
-    fn path(self: *const Store, id: ids.PackId) ![]u8 {
+    pub fn path(self: *const Store, id: ids.PackId) ![]u8 {
         return std.fmt.allocPrint(self.allocator, "{s}/packs/pack-{d:0>8}.bin", .{self.root, id.number});
     }
 
@@ -78,14 +78,14 @@ pub const Store = struct {
         return dir.openFile(self.io, p[slash+1..], .{ .allow_directory = false, .follow_symlinks = false });
     }
 
-    fn readPack(self: *Store, p: []const u8) ![]u8 {
+    pub fn readPack(self: *Store, p: []const u8) ![]u8 {
         const file = try self.openPack(p);
         defer file.close(self.io);
         const size = (try file.stat(self.io)).size;
         if (size == 0 or size > max_pack_bytes) return error.InvalidPackInventory;
         const bytes = try self.allocator.alloc(u8, @intCast(size));
         errdefer self.allocator.free(bytes);
-        if (try file.readPositionalAll(self.io, bytes, 0) != bytes.len) return error.InvalidPackInventory;
+        if (try file.readPositionalAll(self.io, bytes, 0) != bytes.len or (try file.stat(self.io)).size != size) return error.InvalidPackInventory;
         return bytes;
     }
 

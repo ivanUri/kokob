@@ -415,3 +415,23 @@ The read-only verifier emits one of five statuses:
 - Export canonical KOVJ v1 event journal with SHA-256 footer and distinct logical blobs named by digest. Publish journal last in empty caller-controlled directory.
 - Import validates graph and content IDs and publishes a single WAL operation into an empty P2 graph. Copy content into loose representation independent of source pack/codec. Failure may leave orphan bytes, never partial committed metadata.
 - Bundle is not signed, not a whole-store backup, does not merge graphs. Exclusively controlled source and destination required. One WAL transaction size limit applies.
+
+
+## ADR-037 — Conservative retention and token-gated mark-and-sweep
+**Status:** Implemented; verification pending.
+- Share one root enumeration between verify and maintenance: legacy heads/snapshots, every immutable non-tombstone P2 revision, explicit global BlobId pins. Pin/unpin use version WAL events; include pins in bundles.
+- Separate read-only dry-run from explicit apply. Token covers WAL anchor, mode, path, sorted actions and file fingerprints. Recompute under exclusive lock; reject invalid integrity or active writer. Bound plan to 65,536 actions.
+- Sweep canonical unrooted loose objects/manifests only; cleanup recognized atomic temporary files separately. Sync each directory unlink. No automatic pruning of revision history or physical deletion from diagnostics.
+- Destructive operations require directory sync support; read-only planning available on Windows.
+
+## ADR-038 — Ordinal-preserving atomic pack compaction
+**Status:** Implemented; verification pending.
+- Mark every surviving manifest, including unswept orphans. Sync manifest directory/root before freeing unreferenced chunks. Keep canonical first locator of each live chunk in its original ordinal.
+- Rewrite sealed replacement via file sync, atomic replace, directory sync. Each prefix is independently safe; invalidates cached locators. Empty sealed pack (48 bytes) preserves contiguous numbering.
+- No cross-pack merging or removal of pack files. Legacy full packs unable to fit seal remain unchanged. Evaluate generation-based repack separately. Old readers may reject empty sealed packs.
+
+## ADR-039 — Explicit repair and representation migration
+**Status:** Implemented; verification pending.
+- Derived checkpoint/image repair replays verified WAL and regenerates both slots, never alters authoritative bytes. Supported final-tail recovery remains existing writable-open semantics.
+- Loose repair requires caller-supplied bytes matching expected SHA-256 before and during atomic publication; no guessing or salvage of corrupt packs/manifests/WAL.
+- Loose-to-packed migration is explicit and copy-only by default. Optional retire-loose only after destination verification, file and directory durability. Logical identity and WAL references unchanged. Backups and compatible binaries required; no automatic downgrade/migration.

@@ -383,3 +383,12 @@ Directory-entry durability and power-loss guarantees still require platform-spec
 - Full snapshots capture sorted live head references; selected snapshots restore only explicit items. Tags are mutable references to immutable targets.
 - Bounds: 32 MiB event journal, 65,536 events, 65,536 snapshot items, 64 KiB opaque metadata. Stage copies full event projection on version mutations; immutable blobs are shared. No new B-tree/MVCC/metadata database.
 - Bundle exports canonical journal and logical blob bytes; import validates before one WAL commit. Older binaries unsupported with P2 WAL. No automatic GC or history pruning.
+
+
+### P3 maintenance path (implemented, unverified)
+`verified WAL + catalog + revisions + pins → mark → deterministic dry-run plan → exclusive replan → apply → verify`
+- Root enumeration is shared with integrity verifier; every P2 non-tombstone revision is retained. Explicit pins are version journal events (kinds 7/8) in existing WAL op 4.
+- GC sweeps only canonical unrooted loose objects and manifests. Cleanup is separate and token-gated. Each unlink syncs parent. Compaction marks every surviving manifest (including unswept orphan manifests) and syncs manifest namespace before freeing chunks.
+- Compaction rewrites the same ordinal atomically, retaining canonical live records, removing dead/duplicate bytes, and preserving empty sealed pack files. Rebuild index after offset changes. No cross-pack consolidation; old pack envelope v1 readers may reject empty seals.
+- Repair regenerates derived checkpoints from verified WAL and can restore a loose object from a digest-matching source. Authoritative corruption is not silently repaired. Migration copies loose data to packed representation and optionally retires loose only after verification/sync.
+- Maintenance destructive apply requires directory-sync support, exclusive Engine lock, no live batch or transaction, and clean integrity preflight. No auto-GC or history pruning. All tests pending.

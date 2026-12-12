@@ -463,3 +463,34 @@ Other commands: `namespaces`, `objects <namespace>`, `put-loose <namespace> <key
 IDs printed as lowercase hex; metadata returned as hex to preserve opaque bytes. History retained after deletion/restore. Full namespace restore clears unlisted heads; explicit-set restore overlays selected objects. Bundle exports P2 graph and logical blobs, not legacy catalog or whole store. Import requires empty P2 graph and exclusively controlled bundle directory. No GC or history pruning.
 
 P1/P2 build, tests, benchmarks and crash matrices have not been run in this batch. See implementation handoff and `scripts/test-p2-crash.sh`.
+
+
+## Maintenance Engine (P3, unverified implementation)
+
+Always inspect a dry-run before applying destructive changes. Use a compatible binary and backup first. The token must match the recomputed plan under the exclusive writer lock.
+
+```sh
+# Read-only plan; emits JSON token and action list
+kokob maintenance .kokob gc
+kokob maintenance .kokob gc --apply <token>
+# Separate chunk compaction after manifest sweep
+kokob maintenance .kokob compact
+kokob maintenance .kokob compact --apply <token>
+# Recognized stale temp cleanup
+kokob maintenance .kokob cleanup
+kokob maintenance .kokob cleanup --apply <token>
+# Keep a blob independently of an object
+kokob maintenance .kokob pin <sha256>
+kokob maintenance .kokob pins
+kokob maintenance .kokob unpin <sha256>
+# Explicit repair (verify first)
+kokob verify --json .kokob
+kokob maintenance .kokob recover-tail --apply
+kokob maintenance .kokob repair-checkpoints --apply
+kokob maintenance .kokob repair-blob <sha256> source.bin --apply
+# Representation migration (copy-only default)
+kokob maintenance .kokob migrate-blob <sha256> --apply
+kokob maintenance .kokob migrate-blob <sha256> --apply --retire-loose
+```
+
+GC preserves all P2 historical revisions, current legacy state/snapshots and pins. Compaction marks every surviving manifest, rewrites individual packs atomically and preserves ordinals, including empty packs. It does not consolidate pack files across ordinals. Repair does not salvage corrupted authoritative WAL/packs/manifests. Destructive commands require supported directory sync; Windows can plan but not apply. A failed or interrupted operation can require re-open and a fresh plan. No automatic GC, no retention pruning. See `scripts/test-p3-crash.sh` and implementation handoff. No P3 tests, benchmarks, or CI checks were run in this batch.

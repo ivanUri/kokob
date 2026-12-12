@@ -31,7 +31,7 @@ pub const Store = struct {
 
     pub fn deinit(self: *Store) void { self.chunks.deinit(); }
 
-    fn manifestPath(self: *const Store, digest: [32]u8) ![]u8 {
+    pub fn manifestPath(self: *const Store, digest: [32]u8) ![]u8 {
         const hex = std.fmt.bytesToHex(digest, .lower);
         return std.fmt.allocPrint(self.allocator, "{s}/manifests/{s}.kobm", .{ self.root, &hex });
     }
@@ -123,6 +123,10 @@ pub const Store = struct {
     pub fn putFileWithCompression(self: *Store, input_path: []const u8, config: chunker.Config, policy: ?compression.Policy) ![32]u8 {
         const file = try std.Io.Dir.cwd().openFile(self.io, input_path, .{ .allow_directory = false });
         defer file.close(self.io);
+        return self.putHandle(file, config, policy);
+    }
+
+    pub fn putHandle(self: *Store, file: std.Io.File, config: chunker.Config, policy: ?compression.Policy) ![32]u8 {
         const size = (try file.stat(self.io)).size;
         if (size > manifest_mod.max_blob_bytes) return error.ManifestLimit;
         var writer = try self.beginWriteWithCompression(config, policy);

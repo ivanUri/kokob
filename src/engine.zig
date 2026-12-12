@@ -213,7 +213,7 @@ pub const Engine = struct {
         }
     }
 
-    fn contentStore(self: *Engine, writable: bool) !*ContentStore {
+    pub fn contentStore(self: *Engine, writable: bool) !*ContentStore {
         if (writable and self.read_only) return error.ReadOnly;
         if (self.content) |*content| {
             if (!writable or !content.chunks.read_only) return content;
@@ -227,7 +227,7 @@ pub const Engine = struct {
         return &self.content.?;
     }
 
-    fn verifyBlob(self: *Engine, digest: []const u8, for_commit: bool) !void {
+    pub fn verifyBlob(self: *Engine, digest: []const u8, for_commit: bool) !void {
         objects.verify(self.allocator, self.io, self.root, digest) catch |err| switch (err) {
             error.FileNotFound => {
                 const id = try ids.BlobId.fromHex(digest);
@@ -295,6 +295,14 @@ pub const Engine = struct {
                 }
             }
         }
+        if (staged_versions) |*state| {
+            var pins = state.pins.keyIterator();
+            while (pins.next()) |digest| {
+                if (self.versions.pins.contains(digest.*)) continue;
+                const hex = std.fmt.bytesToHex(digest.*, .lower);
+                try self.verifyBlob(&hex, true);
+            }
+        }
         const id = self.transactionIdForOperations(operations);
         try self.log.beginReservedBatch(id, operations.len, total_bytes);
         errdefer self.log.abort();
@@ -320,16 +328,20 @@ pub const Engine = struct {
         }
 
         @import("storage/crash_hook.zig").hit("catalog-published");
-        self.log.checkpoint() catch |err| {
-            std.debug.print("kokob: checkpoint deferred: {s}\n", .{@errorName(err)});
-            return;
+        self.writeDerivedCheckpoint() catch |err| {
+            std.debug.print("kokob: checkpoint/image deferred: {s}\n", .{@errorName(err)});
         };
+    }
+
+    fn writeDerivedCheckpoint(self: *Engine) !void {
+        if (self.log.generation == std.math.maxInt(u64)) return error.CheckpointGenerationLimit;
+        try self.log.checkpoint();
         @import("storage/crash_hook.zig").hit("checkpoint-published");
-        const serialized = self.catalog.encode() catch return;
+        const serialized = try self.catalog.encode();
         defer self.allocator.free(serialized);
-        const registry_bytes = self.registry.encode() catch return;
+        const registry_bytes = try self.registry.encode();
         defer self.allocator.free(registry_bytes);
-        const image = checkpoint_image.encode(self.allocator, .{
+        const image = try checkpoint_image.encode(self.allocator, .{
             .generation = self.log.generation,
             .last_sequence = self.log.checkpoint_sequence,
             .committed_transactions = self.log.checkpoint_transactions,
@@ -337,21 +349,38 @@ pub const Engine = struct {
             .log_digest = self.log.checkpoint_digest,
             .state = serialized,
             .registry = registry_bytes,
-        }) catch |err| {
-            std.debug.print("kokob: catalog checkpoint image deferred: {s}\n", .{@errorName(err)});
-            return;
-        };
+        });
         defer self.allocator.free(image);
-        const image_path = self.allocator.print("{s}/state/catalog-{d}.bin", .{ self.root, self.log.generation % 2 }) catch |err| {
-            std.debug.print("kokob: catalog checkpoint path deferred: {s}\n", .{@errorName(err)});
-            return;
-        };
+        const image_path = try self.allocator.print("{s}/state/catalog-{d}.bin", .{ self.root, self.log.generation % 2 });
         defer self.allocator.free(image_path);
-        self.log.backend.atomicWrite(image_path, image) catch |err| {
-            std.debug.print("kokob: catalog checkpoint image deferred: {s}\n", .{@errorName(err)});
-            return;
-        };
+        try self.log.backend.atomicWrite(image_path, image);
         @import("storage/crash_hook.zig").hit("image-published");
+    }
+
+    /// Regenerate both derived slots from independently verified WAL state.
+    /// Never repair authoritative bytes or silently discard corruption.
+    pub fn rebuildDerivedCheckpoints(self: *Engine) !void {
+        try self.requireMaintenanceWriter();
+        try self.log.verifyIntegrity();
+        if (self.log.needs_recovery) return error.RecoveryRequired;
+        try self.verifyReplayEquivalence();
+        if (self.log.generation > std.math.maxInt(u64)-2) return error.CheckpointGenerationLimit;
+        const folder = try self.allocator.print("{s}/state", .{self.root});
+        defer self.allocator.free(folder);
+        var dir = try std.Io.Dir.cwd().openDir(self.io, folder, .{ .follow_symlinks = false });
+        defer dir.close(self.io);
+        for ([_][]const u8{ "checkpoint-0.bin", "checkpoint-1.bin", "catalog-0.bin", "catalog-1.bin" }) |name| {
+            const file = dir.openFile(self.io, name, .{ .allow_directory = false, .follow_symlinks = false }) catch |err| switch (err) {
+                error.FileNotFound => continue,
+                else => return err,
+            };
+            file.close(self.io);
+        }
+        try self.writeDerivedCheckpoint();
+        try self.writeDerivedCheckpoint();
+        try self.log.validateCheckpoint();
+        if (!self.log.checkpoint_valid or self.log.invalid_checkpoint_slots != 0) return error.CheckpointRepairFailed;
+        self.checkpoint_image_fallback = false;
     }
 
     pub fn transact(self: *Engine, mutations: []const Mutation) !void {
@@ -478,7 +507,7 @@ pub const Engine = struct {
         try self.exportBlob(digest, output_path);
     }
 
-    fn exportBlob(self: *Engine, digest: [64]u8, output_path: []const u8) !void {
+    pub fn exportBlob(self: *Engine, digest: [64]u8, output_path: []const u8) !void {
         if (self.log.poisoned) return error.WriterPoisoned;
         objects.exportFile(self.allocator, self.io, self.root, &digest, output_path) catch |err| switch (err) {
             error.FileNotFound => {
@@ -498,7 +527,7 @@ pub const Engine = struct {
         };
     }
 
-    fn requireVersionWriter(self: *Engine) !void {
+    pub fn requireVersionWriter(self: *Engine) !void {
         if (self.read_only) return error.ReadOnly;
         if (self.log.poisoned) return error.WriterPoisoned;
     }
@@ -631,6 +660,15 @@ pub const Engine = struct {
             defer self.allocator.free(path);
             try self.exportBlob(hex, path);
         };
+        var pins = self.versions.pins.keyIterator();
+        while (pins.next()) |digest| {
+            const entry = try seen.getOrPut(digest.*);
+            if (entry.found_existing) continue;
+            const hex = std.fmt.bytesToHex(digest.*, .lower);
+            const path = try self.allocator.print("{s}/{s}.blob", .{ destination, &hex });
+            defer self.allocator.free(path);
+            try self.exportBlob(hex, path);
+        }
         const path = try self.allocator.print("{s}/versions.kovj", .{destination});
         defer self.allocator.free(path);
         var atomic = try cwd.createFileAtomic(self.io, path, .{ .replace = false });
@@ -671,13 +709,30 @@ pub const Engine = struct {
             // The caller controls the source directory for the duration of
             // import. Hash verification remains mandatory after ingestion.
             const check = try dir.openFile(self.io, filename, .{ .allow_directory = false, .follow_symlinks = false });
-            check.close(self.io);
-            const path = try self.allocator.print("{s}/{s}", .{ source, filename });
-            defer self.allocator.free(path);
-            const result = try objects.putFile(self.allocator, self.io, self.root, path);
+            defer check.close(self.io);
+            const result = try objects.putHandle(self.allocator, self.io, self.root, check);
             if (!std.mem.eql(u8, &result.digest, &hex)) return error.BundleContentMismatch;
         };
+        var pins = imported.pins.keyIterator();
+        while (pins.next()) |digest| {
+            const entry = try seen.getOrPut(digest.*);
+            if (entry.found_existing) continue;
+            const hex = std.fmt.bytesToHex(digest.*, .lower);
+            const filename = try self.allocator.print("{s}.blob", .{&hex});
+            defer self.allocator.free(filename);
+            const check = try dir.openFile(self.io, filename, .{ .allow_directory = false, .follow_symlinks = false });
+            defer check.close(self.io);
+            const result = try objects.putHandle(self.allocator, self.io, self.root, check);
+            if (!std.mem.eql(u8, &result.digest, &hex)) return error.BundleContentMismatch;
+        }
         try self.importVersionJournal(journal);
+    }
+
+    pub fn setBlobPin(self: *Engine, blob: ids.BlobId, retain: bool) !void {
+        try self.requireVersionWriter();
+        const event = try version_event.pinEvent(self.allocator, blob, retain);
+        defer self.allocator.free(event);
+        try self.commitVersion(event);
     }
 
     pub fn importVersionJournal(self: *Engine, journal: []const u8) !void {
@@ -771,6 +826,11 @@ pub const Engine = struct {
             const hex = std.fmt.bytesToHex(blob.sha256, .lower);
             try self.verifyBlob(&hex, false);
         };
+        var pins = self.versions.pins.keyIterator();
+        while (pins.next()) |digest| {
+            const hex = std.fmt.bytesToHex(digest.*, .lower);
+            try self.verifyBlob(&hex, false);
+        }
         return checked;
     }
 
@@ -790,6 +850,7 @@ pub const Engine = struct {
         version_revisions: usize = 0,
         version_snapshots: usize = 0,
         version_tags: usize = 0,
+        pinned_blobs: usize = 0,
         unique_reachable: usize = 0,
         physical_objects: usize = 0,
         packed_objects: usize = 0,
@@ -834,7 +895,7 @@ pub const Engine = struct {
         report.diagnostic_count += 1;
     }
 
-    fn isAtomicTemporaryName(name: []const u8) bool {
+    pub fn isAtomicTemporaryName(name: []const u8) bool {
         if (std.mem.endsWith(u8, name, ".atomic-tmp") or std.mem.indexOf(u8, name, ".atomic-tmp-") != null) return true;
         // Zig File.Atomic fallback uses a same-directory temporary basename
         // made from a random u64 rendered as 16 lowercase hexadecimal digits.
@@ -895,9 +956,8 @@ pub const Engine = struct {
         }
     }
 
-    /// Orphans are relative to current catalog and named snapshots only.
-    /// Historical WAL references are not a deletion authorization.
-    fn isHex(value: []const u8) bool {
+    /// Canonical lowercase hex check used by physical inventory.
+    pub fn isHex(value: []const u8) bool {
         for (value) |c| if (!(c >= '0' and c <= '9') and !(c >= 'a' and c <= 'f')) return false;
         return true;
     }
@@ -1012,31 +1072,28 @@ pub const Engine = struct {
             err == error.SymLinkLoop or err == error.IsDir;
     }
 
-    pub fn verifyInventory(self: *Engine) !IntegrityReport {
-        if (self.log.poisoned) return error.WriterPoisoned;
-        // WAL and independent replay remain authoritative. Missing/corrupt
-        // objects are diagnostics and must not abort the rest of the inventory.
-        try self.log.verifyIntegrity();
-        try self.verifyReplayEquivalence();
+    /// Owned canonical digests, including legacy heads/snapshots, all P2
+    /// revisions and explicit pins. Single root definition shared with GC.
+    /// Call only under the owning Engine lock. Maintenance cannot overlap a
+    /// WAL transaction or a live streaming batch, and must invalidate cached locators.
+    pub fn requireMaintenanceWriter(self: *Engine) !void {
+        try self.requireVersionWriter();
+        if (self.log.active_transaction) return error.TransactionAlreadyActive;
+        if (self.content) |*content| {
+            if (content.chunks.active_batch) return error.WriterBusy;
+            if (content.chunks.poisoned) return error.WriterPoisoned;
+        }
+        if (!durability.directorySyncSupported()) return error.DirectorySyncUnsupported;
+    }
 
-        var report: IntegrityReport = .{
-            .current_references = self.catalog.entries.count(),
-            .version_namespaces = self.versions.namespaces.count(),
-            .version_objects = self.versions.objects.count(),
-            .version_revisions = self.versions.revisions.count(),
-            .version_snapshots = self.versions.snapshots.count(),
-            .version_tags = self.versions.tags.count(),
-            .invalid_checkpoint_slots = self.log.invalid_checkpoint_slots,
-            .recovery_required = self.log.needs_recovery,
-            .incomplete_transactions = self.log.incomplete_transactions,
-            .checkpoint_image_fallback = self.checkpoint_image_fallback,
-            .directory_sync_supported = durability.directorySyncSupported(),
-        };
-        if ((self.log.invalid_checkpoint_slot_mask & 1) != 0) addIntegrityDiagnostic(&report, .invalid_checkpoint_slot, "state/checkpoint-0.bin");
-        if ((self.log.invalid_checkpoint_slot_mask & 2) != 0) addIntegrityDiagnostic(&report, .invalid_checkpoint_slot, "state/checkpoint-1.bin");
+    pub fn clearContentCache(self: *Engine) void {
+        if (self.content) |*content| content.deinit();
+        self.content = null;
+    }
 
+    pub fn collectRetentionRoots(self: *Engine) !std.StringHashMap(bool) {
         var reachable = std.StringHashMap(bool).init(self.allocator);
-        defer {
+        errdefer {
             var keys = reachable.keyIterator();
             while (keys.next()) |k| self.allocator.free(k.*);
             reachable.deinit();
@@ -1059,6 +1116,50 @@ pub const Engine = struct {
             errdefer self.allocator.free(owned);
             try reachable.put(owned, false);
         };
+        var pins = self.versions.pins.keyIterator();
+        while (pins.next()) |digest| {
+            const hex = std.fmt.bytesToHex(digest.*, .lower);
+            if (reachable.contains(&hex)) continue;
+            if (reachable.count() >= 1024 * 1024) return error.IntegrityResourceLimit;
+            const owned = try self.allocator.dupe(u8, &hex);
+            errdefer self.allocator.free(owned);
+            try reachable.put(owned, false);
+        }
+        return reachable;
+    }
+
+    pub fn freeRetentionRoots(self: *Engine, roots: *std.StringHashMap(bool)) void {
+        var keys = roots.keyIterator();
+        while (keys.next()) |k| self.allocator.free(k.*);
+        roots.deinit();
+    }
+
+    pub fn verifyInventory(self: *Engine) !IntegrityReport {
+        if (self.log.poisoned) return error.WriterPoisoned;
+        // WAL and independent replay remain authoritative. Missing/corrupt
+        // objects are diagnostics and must not abort the rest of the inventory.
+        try self.log.verifyIntegrity();
+        try self.verifyReplayEquivalence();
+
+        var report: IntegrityReport = .{
+            .current_references = self.catalog.entries.count(),
+            .version_namespaces = self.versions.namespaces.count(),
+            .version_objects = self.versions.objects.count(),
+            .version_revisions = self.versions.revisions.count(),
+            .version_snapshots = self.versions.snapshots.count(),
+            .version_tags = self.versions.tags.count(),
+            .pinned_blobs = self.versions.pins.count(),
+            .invalid_checkpoint_slots = self.log.invalid_checkpoint_slots,
+            .recovery_required = self.log.needs_recovery,
+            .incomplete_transactions = self.log.incomplete_transactions,
+            .checkpoint_image_fallback = self.checkpoint_image_fallback,
+            .directory_sync_supported = durability.directorySyncSupported(),
+        };
+        if ((self.log.invalid_checkpoint_slot_mask & 1) != 0) addIntegrityDiagnostic(&report, .invalid_checkpoint_slot, "state/checkpoint-0.bin");
+        if ((self.log.invalid_checkpoint_slot_mask & 2) != 0) addIntegrityDiagnostic(&report, .invalid_checkpoint_slot, "state/checkpoint-1.bin");
+
+        var reachable = try self.collectRetentionRoots();
+        defer self.freeRetentionRoots(&reachable);
         report.unique_reachable = reachable.count();
 
         try self.scanStateDirectory(&report);
@@ -1841,4 +1942,29 @@ test "verify detects version projection divergence despite intact journal" {
     const obj = engine.versions.namespaces.getPtr(ns.bytes).?;
     obj.name = "tampered";
     try std.testing.expectError(error.VersionReplayMismatch, engine.verifyInventory());
+}
+
+
+test "explicit derived checkpoint repair rebuilds both slots without new WAL transaction" {
+    if (!durability.directorySyncSupported()) return error.SkipZigTest;
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{}); defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path}); defer a.free(root);
+    {
+        var engine = try Engine.open(a, std.testing.io, root); defer engine.deinit();
+        _ = try engine.createNamespace("repair");
+    }
+    const checkpoint_path = try a.print("{s}/state/checkpoint-1.bin", .{root}); defer a.free(checkpoint_path);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = checkpoint_path, .data = "corrupt" });
+    {
+        var engine = try Engine.open(a, std.testing.io, root); defer engine.deinit();
+        const before = engine.log.committed_transactions;
+        try engine.rebuildDerivedCheckpoints();
+        try std.testing.expectEqual(before, engine.log.committed_transactions);
+    }
+    var reader = try Engine.openReadOnly(a, std.testing.io, root); defer reader.deinit();
+    const report = try reader.verifyInventory();
+    try std.testing.expectEqual(@as(u64, 0), report.invalid_checkpoint_slots);
+    try std.testing.expect(!report.checkpoint_image_fallback);
+    try std.testing.expectEqual(@as(usize, 1), report.version_namespaces);
 }
