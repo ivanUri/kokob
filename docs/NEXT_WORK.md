@@ -123,3 +123,8 @@ python3 scripts/test-a7-bundle.py --crash
 bash scripts/test-version-checkpoint-crash.sh
 ```
 Run P0–P4 regression and crash scripts, optional codec and C linkage, platform locks, resource and throughput benchmarks from earlier handoffs too. Scripts and tests are authored, unrun. Next: concentrated verification only when requested; fix findings before enabling recovery or destructive features. No unverified speedup claim.
+
+
+## Architectural guardrail for future work
+
+Apply the normative [foundational architectural invariant](ARCHITECTURE.md#11-foundational-architectural-invariant) to every new core proposal. BState and other reference applications may expose storage limitations but do not set core priorities. Require independent storage-level justification, representative workloads, appropriate evidence and compatibility/durability analysis. Keep application semantics in adapters. This guardrail does not reorder existing tasks or waive verification gates.
