@@ -521,3 +521,11 @@ Run P0–P4 regression and crash scripts, optional codec and C linkage, platform
 - Fixed asymmetric commit validation: loose objects previously only hashed, while packed references re-established directory durability. A loose orphan left after a failed namespace sync could be referenced by a subsequent durable WAL transaction. Commit validation now verifies and syncs the same file, then syncs shard, objects and root directories before WAL publication. Windows retains documented directory-sync exclusion. Loose verification also rejects a changed file length.
 - Regression test authored for intact orphan and corrupt loose content. Build/tests/CI deliberately not run or evaluated in this batch at user request. Invariant statically reviewed, not experimentally verified. P0 integrated exit gate remains OPEN.
 - Next: review checkpoint trust/fallback, maintenance retention and pack publication, then run targeted durability fault injection when verification resumes. No claim of complete audit.
+
+
+## P0/P1 logic audit batch 2 (2026-12-12)
+- `993b5771`: compare recovered checkpoint projection against independent WAL replay; rebuild on projection mismatch. Extra replay cost accepted for correctness; suffix replay errors before comparison remain a follow-up.
+- `5a98428a`: checkpoint generation is advanced only after successful atomic write; `8c546977`: regression test for rename failure and retry.
+- `0cc62d1c`: reject writable content store access when WAL is poisoned.
+- `abaa90b3`: packed file ingestion independently hashes source again before manifest publication to detect same-length changes; not a filesystem snapshot guarantee; extra read cost.
+- GC retention roots and maintenance plan revalidation inspected; no change made to these paths in this batch. No build, CI evaluation or tests executed per current user direction. All new changes implemented/unverified; no exit gate closed. Next: checkpoint suffix failure fallback, streaming handle lifecycle, pack publication fault tests, then targeted verification.
