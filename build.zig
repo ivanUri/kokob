@@ -47,6 +47,11 @@ pub fn build(b: *std.Build) void {
         b.step(item.step,"Run application SDK example").dependOn(&run.step);
     }
 
+    const perf = b.addExecutable(.{ .name = "kokob-perf", .root_module = b.createModule(.{ .root_source_file = b.path("examples/performance.zig"), .target = target, .optimize = optimize }) });
+    perf.root_module.addImport("kokob", sdk);
+    const perf_install = b.addInstallArtifact(perf, .{});
+    b.step("perf", "Build native SDK benchmark").dependOn(&perf_install.step);
+
     const exe = b.addExecutable(.{
         .name = "kokob",
         .root_module = b.createModule(.{
