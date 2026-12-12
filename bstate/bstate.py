@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import refs
 from durable import sync_dir, mkdir_durable, publish_json, replace_verified
 from capture import capture_file, verify_inventory
 from recovery import inspect as inspect_recovery, resume
@@ -279,6 +280,13 @@ def main():
     sub.add_parser("list")
     sub.add_parser("recover")
     sub.add_parser("sessions")
+    sub.add_parser("refs")
+    ref = sub.add_parser("ref-set")
+    ref.add_argument("name")
+    ref.add_argument("checkpoint")
+    expected = ref.add_mutually_exclusive_group(required=True)
+    expected.add_argument("--expected")
+    expected.add_argument("--create", action="store_true")
     rr = sub.add_parser("resume")
     rr.add_argument("workspace", type=Path)
     rr.add_argument("journal", type=Path)
@@ -318,6 +326,12 @@ def main():
             raise ValueError("workspace and store must be disjoint")
         with locked(s, root):
             result = resume(s, a.journal, root, safe_path, digest, restore)
+    elif a.command == "refs":
+        with locked(s):
+            result = refs.read(s)
+    elif a.command == "ref-set":
+        with locked(s):
+            result = refs.update(s, a.name, a.checkpoint, a.expected)
     elif a.command == "sessions":
         directory = s.root.with_name(s.root.name + ".sessions")
         result = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(directory.glob("*.json")) if p.is_file() and not p.is_symlink()]
