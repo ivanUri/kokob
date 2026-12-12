@@ -535,3 +535,8 @@ zig build example-state -- <fresh-store> <before-file> <after-file>
 python3 scripts/benchmark-a7.py --bin ./zig-out/bin/kokob
 ```
 The inspector validates individual files, not store-wide WAL authority; use verify for the latter. Metrics are session counters. KOTM helpers and examples are application-level, not automatic restore or GC references. C identity ABI remains stateless; see [C ABI contract](docs/C_ABI_CONTRACT.md). No A-group tests or benchmarks run. See [NEXT_WORK.md](docs/NEXT_WORK.md) for remaining validation gates.
+
+
+## Foundational design principle
+
+**Data is universal. Semantics belong to applications.** KokoB is an independent, general-purpose embedded versioned storage engine. Applications define their own data semantics and lifecycle states using generic objects, revisions, snapshots and opaque metadata. No reference application dictates core architecture. See [Foundational architectural invariant](docs/ARCHITECTURE.md#11-foundational-architectural-invariant).
