@@ -5,7 +5,7 @@ pub const dispatcher = @import("dispatcher.zig");
 pub const Mutation = dispatcher.Kind;
 pub const Phase = dispatcher.Phase;
 
-test { _ = dispatcher; }
+test { _ = dispatcher; _ = @import("manifest.zig"); _ = @import("diff.zig"); }
 
 pub const Runtime = struct {
     store: kokob.Store,
