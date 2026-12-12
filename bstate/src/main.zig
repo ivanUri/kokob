@@ -35,7 +35,7 @@ pub fn main(init: std.process.Init) !void {
         const backend = @import("rollback_backend.zig").Backend{ .a = init.gpa, .io = init.io, .rt = &rt };
         const fd = try backend.lock(args[4]);
         defer backend.unlock(fd);
-        const parsed = try @import("rollback_journal.zig").load(init.gpa, init.io, args[3]);
+        const parsed = try @import("rollback_journal.zig").latest(init.gpa, init.io, args[3]);
         defer parsed.deinit();
         const decision = try @import("rollback_backend.zig").inspect(backend, parsed.value);
         try std.Io.File.stdout().writeStreamingAll(init.io, @tagName(decision));
