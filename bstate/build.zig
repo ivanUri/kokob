@@ -19,6 +19,10 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    if (target.result.os.tag == .linux) {
+        runtime.link_libc = true;
+        runtime.addCSourceFile(.{ .file = b.path("src/platform/rollback.c"), .flags = &.{"-D_FILE_OFFSET_BITS=64"} });
+    }
     runtime.addImport("kokob", dep.module("kokob"));
     b.installArtifact(b.addExecutable(.{ .name = "bstate", .root_module = runtime }));
     if (b.option(bool, "fuse", "Build Linux libfuse3 mount backend") orelse false) {
