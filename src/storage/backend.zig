@@ -18,12 +18,18 @@ pub const FileSystem = struct {
     allocator: std.mem.Allocator,
     io: std.Io,
     lock_file: ?std.Io.File = null,
+    lock_nonblocking: bool = false,
+    reuse_write_handle: bool = false,
+    write_file: ?std.Io.File = null,
+    write_path: ?[]u8 = null,
+    write_handle_opens: u64 = 0,
+    write_handle_reuses: u64 = 0,
 
     pub fn acquireLock(self: *FileSystem, root: []const u8) !void {
-        return self.acquireLockMode(root, .exclusive, false);
+        return self.acquireLockMode(root, .exclusive, self.lock_nonblocking);
     }
     pub fn acquireReadLock(self: *FileSystem, root: []const u8) !void {
-        return self.acquireLockMode(root, .shared, false);
+        return self.acquireLockMode(root, .shared, self.lock_nonblocking);
     }
     pub fn tryAcquireLock(self: *FileSystem, root: []const u8) !void {
         return self.acquireLockMode(root, .exclusive, true);
@@ -47,9 +53,33 @@ pub const FileSystem = struct {
             },
             else => return err,
         };
+        errdefer self.releaseLock();
         if (mode == .exclusive) self.syncParentDirectory(path) catch |err| switch (err) { error.DirectorySyncUnsupported => {}, else => return err };
     }
+    fn closeWriteHandle(self: *FileSystem) void {
+        if (self.write_file) |file| file.close(self.io);
+        if (self.write_path) |path| self.allocator.free(path);
+        self.write_file = null;
+        self.write_path = null;
+    }
+    fn writerHandle(self: *FileSystem, path: []const u8) !std.Io.File {
+        if (self.write_file) |file| {
+            if (std.mem.eql(u8, self.write_path.?, path)) {
+                self.write_handle_reuses +|= 1;
+                return file;
+            }
+        }
+        self.closeWriteHandle();
+        const owned = try self.allocator.dupe(u8, path);
+        errdefer self.allocator.free(owned);
+        const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive, .follow_symlinks = false });
+        self.write_path = owned;
+        self.write_file = file;
+        self.write_handle_opens +|= 1;
+        return file;
+    }
     pub fn releaseLock(self: *FileSystem) void {
+        self.closeWriteHandle();
         if (self.lock_file) |file| file.close(self.io);
         self.lock_file = null;
     }
@@ -86,6 +116,7 @@ pub const FileSystem = struct {
         return bytes;
     }
     pub fn create(self: *FileSystem, path: []const u8) !void {
+        self.closeWriteHandle();
         const file = try std.Io.Dir.cwd().createFile(self.io, path, .{ .exclusive = true, .read = true, .lock = .exclusive });
         file.close(self.io);
         const is_segment = std.mem.indexOf(u8, path, "/segments/segment-") != null;
@@ -94,11 +125,17 @@ pub const FileSystem = struct {
         if (is_segment) crash_hook.hit("segment-directory-synced");
     }
     pub fn writeAt(self: *FileSystem, path: []const u8, offset: u64, bytes: []const u8) !void {
+        if (self.reuse_write_handle and self.lock_file != null) {
+            const file = try self.writerHandle(path);
+            return file.writePositionalAll(self.io, bytes, offset);
+        }
+        self.write_handle_opens +|= 1;
         const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive, .follow_symlinks = false });
         defer file.close(self.io);
         try file.writePositionalAll(self.io, bytes, offset);
     }
     pub fn truncate(self: *FileSystem, path: []const u8, length: u64) !void {
+        self.closeWriteHandle();
         const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive, .follow_symlinks = false });
         defer file.close(self.io);
         try file.setLength(self.io, length);
@@ -124,6 +161,11 @@ pub const FileSystem = struct {
         try durability.syncParentDirectory(self.allocator, path);
     }
     pub fn sync(self: *FileSystem, path: []const u8) !void {
+        if (self.reuse_write_handle and self.lock_file != null) {
+            const file = try self.writerHandle(path);
+            return file.sync(self.io);
+        }
+        self.write_handle_opens +|= 1;
         const file = try std.Io.Dir.cwd().openFile(self.io, path, .{ .mode = .read_write, .lock = .exclusive, .follow_symlinks = false });
         defer file.close(self.io);
         try file.sync(self.io);

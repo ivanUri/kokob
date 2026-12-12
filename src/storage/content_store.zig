@@ -300,7 +300,7 @@ pub const Store = struct {
             if (bytes.len != entry.length or offset > manifest.size or bytes.len > manifest.size-offset) return error.InvalidManifest;
             const next = offset + bytes.len;
             h.update(bytes);
-            if (offset < end and next > start) {
+            if (len != 0 and offset < end and next > start) {
                 const from = @max(start, offset);
                 const to = @min(end, next);
                 const n: usize = @intCast(to-from);

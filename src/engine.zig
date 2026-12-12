@@ -40,6 +40,8 @@ pub const Options = struct {
     checkpoint_every_transactions: u64 = 1,
     checkpoint_every_operations: u64 = 0,
     read_cache_bytes: usize = 0,
+    nonblocking_lock: bool = false,
+    reuse_wal_handle: bool = false,
 };
 
 pub const RuntimeStats = struct {
@@ -85,9 +87,9 @@ pub const Engine = struct {
         if (options.read_cache_bytes > 64 * 1024 * 1024) return error.CacheBudgetTooLarge;
         if (!read_only) try layout.ensure(allocator, io, root);
         const log = if (read_only)
-            try Log.initReadOnly(allocator, .{ .allocator = allocator, .io = io }, root)
+            try Log.initReadOnly(allocator, .{ .allocator = allocator, .io = io, .lock_nonblocking = options.nonblocking_lock }, root)
         else
-            try Log.init(allocator, .{ .allocator = allocator, .io = io }, root);
+            try Log.init(allocator, .{ .allocator = allocator, .io = io, .lock_nonblocking = options.nonblocking_lock, .reuse_write_handle = options.reuse_wal_handle }, root);
         var log_owned = true;
         errdefer if (log_owned) {
             var owned = log;
@@ -644,6 +646,11 @@ pub const Engine = struct {
     pub fn readKeyRange(self: *Engine, logical_key: []const u8, start: u64, len: usize, integrity: RangeIntegrity) ![]u8 {
         const digest = self.catalog.find(logical_key) orelse return error.KeyNotFound;
         return self.readBlobRange(try ids.BlobId.fromHex(&digest), start, len, integrity);
+    }
+
+    pub const WalIoStats = struct { handle_opens: u64, handle_reuses: u64 };
+    pub fn walIoStats(self: *const Engine) WalIoStats {
+        return .{ .handle_opens = self.log.backend.write_handle_opens, .handle_reuses = self.log.backend.write_handle_reuses };
     }
 
     pub fn cacheStats(self: *const Engine) @import("storage/read_cache.zig").Stats {
