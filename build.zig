@@ -55,6 +55,14 @@ pub fn build(b: *std.Build) void {
     const perf_install = b.addInstallArtifact(perf, .{});
     b.step("perf", "Build native SDK benchmark").dependOn(&perf_install.step);
 
+    const metadata_bench = b.addExecutable(.{
+        .name = "kokob-metadata-bench",
+        .root_module = b.createModule(.{ .root_source_file = b.path("examples/metadata_benchmark.zig"), .target = target, .optimize = optimize }),
+    });
+    metadata_bench.root_module.addImport("kokob", sdk);
+    const metadata_bench_install = b.addInstallArtifact(metadata_bench, .{});
+    b.step("metadata-bench", "Run isolated metadata clone benchmark").dependOn(&metadata_bench_install.step);
+
     const research_bench_module = b.createModule(.{
         .root_source_file = b.path("src/research/delta_benchmark.zig"),
         .target = target,
