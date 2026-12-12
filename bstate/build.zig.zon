@@ -1,0 +1,7 @@
+.{
+    .name = .bstate,
+    .version = "0.1.0",
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{ .kokob = .{ .path = ".." } },
+    .paths = .{ "build.zig", "build.zig.zon", "native.zig" },
+}
