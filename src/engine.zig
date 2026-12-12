@@ -2435,3 +2435,26 @@ test "empty WAL anchor can shadow replay first version transaction" {
     try std.testing.expectEqual(version_checkpoint.Status.matched, second.status);
     try std.testing.expectEqual(@as(u64, 1), second.suffix_operations);
 }
+
+
+test "checked engine shutdown preserves active writer and permits retry" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer a.free(root);
+    var engine = try Engine.open(a, std.testing.io, root);
+    var opened = true;
+    defer if (opened) engine.deinit();
+    {
+        const store = try engine.contentStore(true);
+        var writer = try store.beginWrite(.{});
+        defer writer.deinit();
+        try std.testing.expectError(error.WriterBusy, engine.close());
+        engine.clearContentCache();
+        try writer.write("still alive");
+        _ = try writer.finish();
+    }
+    try engine.close();
+    opened = false;
+}
