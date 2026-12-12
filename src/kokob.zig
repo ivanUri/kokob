@@ -32,6 +32,12 @@ pub const Store = struct {
     pub fn openReadOnly(a: std.mem.Allocator, io: std.Io, root: []const u8, options: Options) !Store {
         return .{ .engine = try core.Engine.openReadOnlyWithOptions(a, io, root, options) };
     }
+    /// Checked close preserves the handle on WriterBusy.
+    pub fn tryClose(self: *Store) !void {
+        try self.engine.close();
+        self.* = undefined;
+    }
+    /// Compatibility close: outstanding streaming handles must be closed first.
     pub fn close(self: *Store) void { self.engine.deinit(); self.* = undefined; }
     pub fn put(self: *Store, key: []const u8, path: []const u8, packed: bool) !void {
         if (packed) return self.engine.putChunkedFile(key, path, .{}, null);
@@ -145,4 +151,26 @@ test "SDK batch writes, explicit checkpoint and independent readers" {
     try std.testing.expectEqualSlices(u8, x, z);
     try std.testing.expect(first.cacheStats().hits > 0);
     try std.testing.expectError(error.ReadOnly, first.checkpoint());
+}
+
+
+test "SDK checked close preserves outstanding writer" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try a.print(".zig-cache/tmp/{s}/store", .{tmp.sub_path});
+    defer a.free(root);
+    var store = try Store.open(a, std.testing.io, root, .{});
+    var opened = true;
+    defer if (opened) store.close();
+    {
+        const content = try store.engine.contentStore(true);
+        var writer = try content.beginWrite(.{});
+        defer writer.deinit();
+        try std.testing.expectError(error.WriterBusy, store.tryClose());
+        try writer.write("sdk shutdown");
+        _ = try writer.finish();
+    }
+    try store.tryClose();
+    opened = false;
 }
