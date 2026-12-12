@@ -521,3 +521,17 @@ kokob perf .kokob version-checkpoint-create --apply
 kokob perf .kokob version-checkpoint-inspect
 ``
 Explicit creation writes a derived KOVC journal sidecar at the selected WAL checkpoint; inspect compares it against independent WAL prefix and suffix replay. Normal recovery remains WAL-only; no default checkpoint change or speedup claim. Requires directory-sync support for creation. Missing, corrupt, stale or divergent candidate cannot change live state. See [NEXT_WORK.md](docs/NEXT_WORK.md) and `scripts/test-version-checkpoint-crash.sh`. No tests run.
+
+## SDK queries and offline tools (A2–A8, unverified)
+The Zig facade includes listNamespaces, listObjects, listVersionSnapshots, listTags, snapshotMembers, historyPage, getRevision, getHead, getSnapshotMetadata, detailedDiff and previewRestore. Free page/metadata allocations with the allocator used to open the store; cursors are scoped to query and version journal. Preview does not change state.
+
+```sh
+kokob format capabilities
+kokob format inspect <file>
+kokob format bundle <directory>
+kokob perf .kokob replay
+zig build example-artifact -- <fresh-store> logical/path <input-file>
+zig build example-state -- <fresh-store> <before-file> <after-file>
+python3 scripts/benchmark-a7.py --bin ./zig-out/bin/kokob
+```
+The inspector validates individual files, not store-wide WAL authority; use verify for the latter. Metrics are session counters. KOTM helpers and examples are application-level, not automatic restore or GC references. C identity ABI remains stateless; see [C ABI contract](docs/C_ABI_CONTRACT.md). No A-group tests or benchmarks run. See [NEXT_WORK.md](docs/NEXT_WORK.md) for remaining validation gates.

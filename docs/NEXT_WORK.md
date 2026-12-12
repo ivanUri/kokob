@@ -30,7 +30,7 @@ These tasks can be authored using current source and contracts. Not a guarantee 
 | A7 | Benchmarks and fault coverage — harness implemented / UNVERIFIED | Extend scripts to compare sorted/hash index prototypes and single-file vs segmented synthetic layouts outside production path; add operation latency samples, replay scaling, peak RSS, import interruption and P3 maintenance failure tests. Test-only prototypes cannot select production architecture until measured. |
 | A8 | Binding design and non-I/O C helpers — implemented / UNVERIFIED | Add documented error/status ABI, ownership/version negotiation, opaque handle API design and identity golden vectors. Full runtime/store handle implementation is gated by verified Zig Io and lifecycle contract. |
 
-Next implementation: A2 read-only SDK completeness, then A3. A1 shadow candidate is implemented and unverified; default recovery activation remains gated. Do not reimplement existing SDK/cache/batch/WAL features. Keep no-test code-first tasks clearly UNVERIFIED.
+Next: A1–A8 code-first scopes are implemented or have harnesses; verification remains deferred. Default recovery activation remains gated. Do not reimplement existing SDK/cache/batch/WAL features. Keep no-test code-first tasks clearly UNVERIFIED.
 
 ## B. Requires verification before enabling or choosing implementation
 | Task | Reason / prerequisite |
@@ -73,7 +73,7 @@ zig build test
 zig build -Dcrash-hooks=true
 bash scripts/test-version-checkpoint-crash.sh
 ```
-Inspect emits JSON; non-matched status exits nonzero. Creation is explicit only; no production use recommendation before validation. Tests are authored, not executed. Next code-first group: A2 read-only SDK completeness.
+Inspect emits JSON; non-matched status exits nonzero. Creation is explicit only; no production use recommendation before validation. Tests are authored, not executed. A2–A8 were implemented in the later batch below.
 
 ## A2/A3 batch
 Owned query records, ID-ordered pagination (max 1024, cursor fingerprint bound to entire journal and query), metadata lookup, tag resolution, detailed snapshot diff and restore preview. Page allocation is bounded by current P2 limits but currently gathers/sorts all matching rows; no O(page) memory claim. Preview is read-only, not an authorization token. Tests authored, not run.
@@ -86,3 +86,40 @@ Pure path-to-key and canonical KOTM application manifest helpers, no source tree
 
 ## A7/A8 batch
 Added isolated hash/sorted/LSM-run and single-file/segmented prototype benchmark; optional real CLI replay scaling and per-lookup latency distributions; malformed bundle, interrupted import and maintenance integrity-gate regression script. Added ABI feature negotiation, stable status names, hex formatting and snapshot ID helpers plus independent golden vectors. Runtime storage ABI remains design only. Refined packed accounting to avoid extra manifest reads and include version ingestion. No scripts/builds executed.
+
+
+## A2–A8 code-first batch — 2026-12-12
+
+**Implemented scope merged directly into main, UNVERIFIED.** Latest source head `f140dfc827b7ec436b52761c499b202f2d28bcfe`. No build, tests, CI inspection, linking or benchmark execution. P1–P4 gates remain open; A1 default recovery remains disabled. All A-group code-first tasks now have an implementation or harness for their specified safe scope. Further persistence/concurrency changes remain gated.
+
+| Task | Source / status |
+|---|---|
+| A2 | `src/sdk/query.zig`: owned revision metadata, namespace/object/snapshot/tag/member pages, lookups, chronological history pages and scoped cursors. Max 1024 rows/page. Cursor fingerprint covers journal and query; changes invalidate cursor. ID-ordered lists gather/sort matching rows (bounded by P2 state); history page scans revision order. No persistent secondary index. |
+| A3 | `src/sdk/changes.zig`: detailed snapshot diff and restore preview, sorted by object ID, before/after revision IDs; full restore clears unlisted heads, selected restore overlays. Preview never mutates state and is not an apply token. |
+| A4 | `src/storage/format_inspector.zig`, CLI format: bounded offline inspection of WAL frames, checkpoints, catalog images, journals, manifests and packs; bundle inspection verifies referenced logical blobs. Unknown formats rejected. Local WAL chain is not whole-store/transaction verification. Zstd-disabled builds can inspect compressed framing but not content. |
+| A5 | `RuntimeStats`, backend I/O counters and publication bytes: logical ingest, newly published loose/pack/manifest bytes, WAL/derived writes, read work, sync/handle call counts, catalog staging bytes and borrowed journal bytes. Counters are per handle, not OS-level measurements. Partial failures, import/migration/repair and some content I/O paths are not fully accounted. |
+| A6 | `src/sdk/tree_manifest.zig`, `examples/artifact.zig`, `examples/state.zig`: pure logical path key and canonical application payload manifest, atomic legacy artifact batch, revision/snapshot rollback preview example. No filesystem traversal or automatic restore. |
+| A7 | `scripts/benchmark-a7.py`, `scripts/test-a7-bundle.py`, perf replay CLI: synthetic hash/sorted/LSM-run and single/segmented layouts, real optional replay scaling, per-lookup latency, malformed bundle and import crash / maintenance gate tests. Python prototype memory is tracemalloc, not RSS. No measured selection or production layout change. |
+| A8 | `src/c_api.zig`, `include/kokob.h`, `docs/C_ABI_CONTRACT.md`: additive stateless identity helpers, feature/version negotiation, stable status names, independent golden vectors and future opaque handle design. Full store lifecycle C ABI deliberately not implemented. |
+
+Commits: `b9ca847` A2/A3, `f31f466` A4/A5, `0a0aa1a` A6, `bd26085` A7/A8, `f140dfc827b7ec436b52761c499b202f2d28bcfe` query/history and publication-accounting refinement. No new authoritative on-disk format. KOTM is an application payload, not an engine manifest; its digest references do not create GC roots automatically. No new durability relaxation.
+
+### Deferred validation commands
+```sh
+zig build
+zig build test
+zig build -Dzstd=true
+zig build test -Dzstd=true
+zig build -Dc-abi=true
+kokob format capabilities
+kokob format inspect <file>
+kokob format bundle <bundle-dir>
+zig build example-artifact -- <fresh-store> logical/path <input>
+zig build example-state -- <fresh-store> <before-file> <after-file>
+python3 scripts/benchmark-a7.py --bin ./zig-out/bin/kokob
+python3 scripts/test-a7-bundle.py
+zig build -Dcrash-hooks=true
+python3 scripts/test-a7-bundle.py --crash
+bash scripts/test-version-checkpoint-crash.sh
+```
+Run P0–P4 regression and crash scripts, optional codec and C linkage, platform locks, resource and throughput benchmarks from earlier handoffs too. Scripts and tests are authored, unrun. Next: concentrated verification only when requested; fix findings before enabling recovery or destructive features. No unverified speedup claim.

@@ -406,3 +406,6 @@ Integrated source baseline `721e915f292239c613f94d1a97407a1e20f8b227`. No new fo
 
 ### A1 derived version checkpoint shadow
 KOVC v1 is a bounded sidecar containing an exact selected legacy checkpoint anchor and canonical KOVJ journal, authenticated by SHA-256. Explicit publication follows verified WAL, legacy checkpoint, file sync, atomic replace and directory sync. Shadow reconstructs prefix independently before suffix replay and compares final projection; live recovery remains full WAL. Normal checkpoint never writes it. Not a persistent map or measured performance optimization. See NEXT_WORK.md. Implemented, unverified.
+
+### A2–A8 API and diagnostic boundary
+Read queries return owned metadata or value rows; scoped cursors invalidate on any version journal change. Restore preview is a projection comparison only. Format inspector is offline and bounded, not authoritative verification. Runtime counters report logical/physical publication and backend method work, not physical device writes. Application manifest is opaque data, no implicit retention. Prototype benchmarks stay outside production path; C ABI v1 advertises identity helpers only. See NEXT_WORK.md and C_ABI_CONTRACT.md.

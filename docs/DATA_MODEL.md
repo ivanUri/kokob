@@ -146,3 +146,6 @@ Large ingest/read operations must support streaming.
 
 ## 13. Next-work boundary
 No new persistence format is certified by the integration merge. P2 checkpoint candidate must preserve canonical IDs, revision parent links, current heads, tags, pins and exact event ordinal. Derived images cannot authorize deletion or replace the WAL. Public read APIs may expose owned metadata and paginated results without changing the model. See [NEXT_WORK.md](NEXT_WORK.md).
+
+## Application payloads (A6)
+KOTM v1 is an optional caller-level canonical path/digest/size manifest with SHA-256 footer. Paths are logical case-sensitive UTF-8, not filesystem authorities. A path-derived key is domain-separated SHA-256. KOTM contents are opaque to the storage engine; preserve referenced data with actual catalog/revision references or pins. No implicit traversal or restore. All logical BlobId/RevisionId semantics unchanged.

@@ -470,3 +470,10 @@ The read-only verifier emits one of five statuses:
 - Compare independently replayed prefix to candidate before applying suffix; compare final authoritative state with live projection. A valid checksum does not establish WAL equivalence.
 - Never use candidate in default recovery or GC. Missing, invalid or stale candidate cannot alter committed state. Explicit creation may advance legacy anchor before sidecar write. New legacy anchor invalidates prior candidate. Directory sync required for creation.
 - Journal checkpoint still reconstructs maps. No speedup claim or new persistent authority; verify crash/compatibility and measure before enabling recovery acceleration.
+
+## ADR-046 — Read SDK, diagnostic tooling and application adapters
+**Status:** Implemented scoped baseline, unverified.
+- Owned SDK records, scoped deterministic cursors, read-only restore previews; no new authoritative metadata or automatic apply.
+- Offline format inspection uses bounded existing decoders; local validation cannot prove global WAL equivalence. No old-writer barrier retrofit claim.
+- Session accounting counts completed publication and backend work; no relaxed sync or measured device amplification claim. Prototype layouts/indexes stay outside production.
+- Application path manifests remain opaque blobs; retention explicitly through existing roots. ABI additions are stateless and additive. Store handle design is gated by verified Zig runtime/lifecycle. See C_ABI_CONTRACT.md.

@@ -162,3 +162,6 @@ The roadmap is use-case neutral. It prioritizes correctness and a stable general
 See [NEXT_WORK.md](NEXT_WORK.md). A1 derived version checkpoint shadow candidate is implemented (UNVERIFIED); next: read-only SDK completeness, portable format validation, instrumentation, domain-neutral adapters and benchmark harnesses. Defer production activation of new formats and destructive maintenance until verification. Defer index architecture selection, group commit and concurrency redesign until measured evidence.
 
 A1 implementation details: [NEXT_WORK.md](NEXT_WORK.md). Normal WAL recovery is unchanged. A2 is the next code-first task.
+
+## A2–A8 follow-up scope
+All code-first scopes in [NEXT_WORK.md](NEXT_WORK.md) now have implementation/harnesses (UNVERIFIED). Read SDK, preview, offline inspector, session counters, application adapters, experimental benchmark/fault scripts and stateless C helpers landed. Remaining gates: integrated build and fault matrix, real measured performance and memory, actual compatibility evidence, default checkpoint recovery, full storage ABI, cross-pack repack/pruning and concurrency redesign. Do not mark release ready.
