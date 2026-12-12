@@ -143,6 +143,22 @@ pub const Store = struct {
             offset += count;
         }
         if ((try file.stat(self.io)).size != size) return error.SourceChanged;
+        // Match loose ingestion: reject same-size source changes detected
+        // between the ingestion pass and an independent verification pass.
+        var expected_hasher = writer.hasher;
+        var expected: [32]u8 = undefined;
+        expected_hasher.final(&expected);
+        var actual_hasher = std.crypto.hash.sha2.Sha256.init(.{});
+        offset = 0;
+        while (offset < size) {
+            const count: usize = @intCast(@min(size - offset, buffer.len));
+            if (try file.readPositionalAll(self.io, buffer[0..count], offset) != count) return error.SourceChanged;
+            actual_hasher.update(buffer[0..count]);
+            offset += count;
+        }
+        var actual: [32]u8 = undefined;
+        actual_hasher.final(&actual);
+        if ((try file.stat(self.io)).size != size or !std.mem.eql(u8, &expected, &actual)) return error.SourceChanged;
         return writer.finish();
     }
 
