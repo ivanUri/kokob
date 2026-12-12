@@ -24,6 +24,7 @@ bstate ref-set STORE NAME SNAPSHOT EXPECTED_ID
 bstate list STORE
 bstate inspect STORE SNAPSHOT
 bstate diff STORE BEFORE AFTER
+bstate restore STORE SNAPSHOT DESTINATION
 ```
 
 Checkpoint JSON is a sorted array of objects with key, staged_path and sha256.
@@ -34,8 +35,8 @@ must be caller-controlled; exclusive publication is not yet guaranteed.
 
 ## Migration gates
 
-- Native automatic filesystem enumeration and consistent staging: pending.
-- Concrete confined restore sink and durable rollback/recovery: pending.
+- Native regular-file enumeration and quiescent capture implemented as library source; CLI integration and private staging remain pending. Source must be trusted, stationary and disjoint from store. No atomic filesystem snapshot.
+- Fresh-directory restore CLI implemented for trusted destinations; hostile path races, durable publication, rollback/recovery remain pending. Failed restore retains partial output.
 - Native snapshot references use SDK tags with expected-target guards. Legacy sidecar history is not migrated; native reference history is pending.
 - Native sessions, benchmark and test parity: pending.
 - Experimental Linux mount: not production-ready; direct backing mutations
