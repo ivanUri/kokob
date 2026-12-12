@@ -11,7 +11,7 @@ pub fn main(init: std.process.Init) !void {
     const head = args.len == 4 and std.mem.eql(u8, args[1], "head");
     const diff = args.len == 5 and std.mem.eql(u8, args[1], "diff");
     if (!capture and !verify and !export_revision and !history and !head and !diff) return error.InvalidArguments;
-    var rt = try runtime.Runtime.open(init.gpa, init.io, args[2]);
+    var rt = if (capture) try runtime.Runtime.open(init.gpa, init.io, args[2]) else try runtime.Runtime.openReadOnly(init.gpa, init.io, args[2]);
     defer rt.close();
     if (diff) {
         const loader = @import("state_load.zig");
