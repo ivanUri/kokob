@@ -12,7 +12,8 @@ pub fn main(init: std.process.Init) !void {
     const diff = args.len == 5 and std.mem.eql(u8, args[1], "diff");
     const checkpoint = args.len == 6 and std.mem.eql(u8, args[1], "checkpoint-staged");
     const list = args.len == 3 and std.mem.eql(u8, args[1], "list");
-    if (!capture and !verify and !export_revision and !history and !head and !diff and !checkpoint and !list) return error.InvalidArguments;
+    const inspect = args.len == 4 and std.mem.eql(u8, args[1], "inspect");
+    if (!inspect and !capture and !verify and !export_revision and !history and !head and !diff and !checkpoint and !list) return error.InvalidArguments;
     var rt = if (capture or checkpoint) try runtime.Runtime.open(init.gpa, init.io, args[2]) else try runtime.Runtime.openReadOnly(init.gpa, init.io, args[2]);
     defer rt.close();
     if (checkpoint) {
@@ -40,6 +41,15 @@ pub fn main(init: std.process.Init) !void {
             }
             req.cursor = page.next orelse break;
         }
+        return;
+    }
+    if (inspect) {
+        const parsed = try @import("state_load.zig").load(init.gpa, &rt, args[3]);
+        defer parsed.deinit();
+        const json = try std.json.Stringify.valueAlloc(init.gpa, parsed.value, .{});
+        defer init.gpa.free(json);
+        try std.Io.File.stdout().writeStreamingAll(init.io, json);
+        try std.Io.File.stdout().writeStreamingAll(init.io, "\n");
         return;
     }
     if (diff) {
