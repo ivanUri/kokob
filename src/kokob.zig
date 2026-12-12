@@ -110,6 +110,14 @@ pub const Store = struct {
     pub fn diff(self: *const Store, before: ids.RevisionId, after: ids.RevisionId) !Diff { return self.engine.versions.diff(before, after); }
     pub fn diffSnapshots(self: *const Store, before: ids.SnapshotId, after: ids.SnapshotId) !SnapshotDiff { return self.engine.versions.diffSnapshots(before, after); }
     pub fn pin(self: *Store, id: ids.BlobId, retain: bool) !void { try self.engine.setBlobPin(id, retain); }
+    pub fn estimatePackConsolidation(self: *Store) !@import("storage/compaction.zig").ConsolidationEstimate {
+        try self.queryReady();
+        const c = @import("storage/compaction.zig");
+        const content = try self.engine.contentStore(false);
+        var live = try c.mark(self.engine.allocator, self.engine.io, self.engine.root, content);
+        defer live.deinit();
+        return c.estimate(&content.chunks, &live);
+    }
     pub fn planMaintenance(self: *Store, mode: MaintenanceMode) !MaintenancePlan {
         return @import("storage/maintenance.zig").plan(&self.engine, mode);
     }
