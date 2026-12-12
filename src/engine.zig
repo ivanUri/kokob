@@ -263,6 +263,7 @@ pub const Engine = struct {
 
     pub fn contentStore(self: *Engine, writable: bool) !*ContentStore {
         if (writable and self.read_only) return error.ReadOnly;
+        if (writable and self.log.poisoned) return error.WriterPoisoned;
         if (self.content) |*content| {
             if (!writable or !content.chunks.read_only) return content;
             content.deinit();
