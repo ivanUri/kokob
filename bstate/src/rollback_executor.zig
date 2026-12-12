@@ -30,3 +30,35 @@ pub fn execute(a: std.mem.Allocator, io: std.Io, directory: []const u8, record: 
     try journal.publish(a, io, directory, state);
     try backend.syncJournal(directory);
 }
+
+fn persistNext(a: std.mem.Allocator, io: std.Io, directory: []const u8, state: *tx.Record, phase: tx.Phase, backend: anytype) !void {
+    try state.advance(phase);
+    try journal.publish(a, io, directory, state.*);
+    try backend.syncJournal(directory);
+}
+
+/// Caller holds the same exclusive lock as execute and supplies a decision
+/// derived from the complete journal chain and verified filesystem evidence.
+pub fn resume(a: std.mem.Allocator, io: std.Io, directory: []const u8, record: tx.Record, decision: @import("rollback_reconcile.zig").Decision, backend: anytype) !void {
+    var state = record;
+    try state.validate();
+    if (decision == .conflict) return error.RecoveryConflict;
+    try backend.syncJournal(directory);
+    if (decision == .not_started) {
+        try backend.preflight(state);
+        if (state.phase == .prepared) try persistNext(a, io, directory, &state, .moving_original, backend);
+        if (state.phase != .moving_original) return error.InvalidTransition;
+        try backend.saveOriginal(state);
+    }
+    if (decision == .not_started or decision == .original_saved) {
+        try backend.syncParents(state);
+        if (state.phase == .moving_original) try persistNext(a, io, directory, &state, .original_saved, backend);
+        if (state.phase == .original_saved) try persistNext(a, io, directory, &state, .installing_target, backend);
+        if (state.phase != .installing_target) return error.InvalidTransition;
+        try backend.installTarget(state);
+    }
+    try backend.syncParents(state);
+    try backend.verifyTarget(state);
+    if (state.phase == .installing_target) try persistNext(a, io, directory, &state, .completed, backend);
+    if (state.phase != .completed) return error.InvalidTransition;
+}
