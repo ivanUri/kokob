@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import tempfile
 import refs
+import managed
 from durable import sync_dir, mkdir_durable, publish_json, replace_verified
 from capture import capture_file, verify_inventory
 from recovery import inspect as inspect_recovery, resume
@@ -281,6 +282,11 @@ def main():
     sub.add_parser("recover")
     sub.add_parser("sessions")
     sub.add_parser("refs")
+    mw = sub.add_parser("write")
+    mw.add_argument("workspace", type=Path)
+    mw.add_argument("path")
+    mw.add_argument("payload", type=Path)
+    mw.add_argument("--expected", required=True)
     ref = sub.add_parser("ref-set")
     ref.add_argument("name")
     ref.add_argument("checkpoint")
@@ -326,6 +332,8 @@ def main():
             raise ValueError("workspace and store must be disjoint")
         with locked(s, root):
             result = resume(s, a.journal, root, safe_path, digest, restore)
+    elif a.command == "write":
+        result = managed.replace_file(s, a.workspace, a.path, a.payload, a.expected, safe_path, digest, locked)
     elif a.command == "refs":
         with locked(s):
             result = refs.read(s)
