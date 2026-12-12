@@ -7,7 +7,7 @@ pid=
 trap 'if [[ -n "$pid" ]]; then kill -KILL "$pid" 2>/dev/null || true; fi; rm -rf "$tmp"' EXIT
 printf 'old content' > "$tmp/old"
 printf 'new content with different digest' > "$tmp/new"
-for boundary in pack_file_synced pack_linked pack_directory_synced content_manifest_synced content_manifest_linked content_manifest_directory_synced wal-begin wal-operations wal-commit-written wal-committed catalog-published; do
+for boundary in pack_file_synced pack_linked pack_directory_synced pack_root_synced content_manifest_synced content_manifest_linked content_manifest_directory_synced content_root_synced wal-begin wal-operations wal-commit-written wal-committed catalog-published; do
   store="$tmp/$boundary"
   "$bin" init "$store"
   "$bin" put-chunked key "$tmp/old" "$store"
