@@ -278,6 +278,7 @@ def main():
     c.add_argument("--max-bytes", type=int, default=1024**3)
     sub.add_parser("list")
     sub.add_parser("recover")
+    sub.add_parser("sessions")
     rr = sub.add_parser("resume")
     rr.add_argument("workspace", type=Path)
     rr.add_argument("journal", type=Path)
@@ -317,6 +318,9 @@ def main():
             raise ValueError("workspace and store must be disjoint")
         with locked(s, root):
             result = resume(s, a.journal, root, safe_path, digest, restore)
+    elif a.command == "sessions":
+        directory = s.root.with_name(s.root.name + ".sessions")
+        result = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(directory.glob("*.json")) if p.is_file() and not p.is_symlink()]
     elif a.command == "recover":
         with locked(s):
             result = inspect_recovery(s, safe_path, digest)
