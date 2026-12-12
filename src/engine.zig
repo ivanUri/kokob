@@ -262,7 +262,11 @@ pub const Engine = struct {
     }
 
     pub fn verifyBlob(self: *Engine, digest: []const u8, for_commit: bool) !void {
-        objects.verify(self.allocator, self.io, self.root, digest) catch |err| switch (err) {
+        const verification = if (for_commit)
+            objects.verifyForCommit(self.allocator, self.io, self.root, digest)
+        else
+            objects.verify(self.allocator, self.io, self.root, digest);
+        verification catch |err| switch (err) {
             error.FileNotFound => {
                 const id = try ids.BlobId.fromHex(digest);
                 const content = try self.contentStore(false);
