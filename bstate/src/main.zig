@@ -20,7 +20,8 @@ pub fn main(init: std.process.Init) !void {
     const preview = args.len == 6 and std.mem.eql(u8, args[1], "rollback-preview");
     const prepare = args.len == 8 and std.mem.eql(u8, args[1], "rollback-prepare");
     const recover = args.len == 6 and std.mem.eql(u8, args[1], "recover-inspect");
-    if (!prepare and !recover and !preview and !automatic and !restore and !refs and !ref_set and !inspect and !capture and !verify and !export_revision and !history and !head and !diff and !checkpoint and !list) return error.InvalidArguments;
+    const inspect_tx = args.len == 5 and std.mem.eql(u8, args[1], "rollback-inspect");
+    if (!inspect_tx and !prepare and !recover and !preview and !automatic and !restore and !refs and !ref_set and !inspect and !capture and !verify and !export_revision and !history and !head and !diff and !checkpoint and !list) return error.InvalidArguments;
     if (automatic) {
         if (!std.mem.eql(u8, args[6], "--trusted-quiescent")) return error.InvalidArguments;
         try @import("filesystem.zig").validateLayout(args[2], args[4], args[5]);
@@ -29,6 +30,18 @@ pub fn main(init: std.process.Init) !void {
     defer if (automatic) { std.Io.Dir.cwd().deleteDir(init.io, args[5]) catch {}; };
     var rt = if (capture or checkpoint or ref_set or automatic) try runtime.Runtime.open(init.gpa, init.io, args[2]) else try runtime.Runtime.openReadOnly(init.gpa, init.io, args[2]);
     defer rt.close();
+    if (inspect_tx) {
+        if (comptime @import("builtin").os.tag != .linux) return error.UnsupportedPlatform;
+        const backend = @import("rollback_backend.zig").Backend{ .a = init.gpa, .io = init.io, .rt = &rt };
+        const fd = try backend.lock(args[4]);
+        defer backend.unlock(fd);
+        const parsed = try @import("rollback_journal.zig").load(init.gpa, init.io, args[3]);
+        defer parsed.deinit();
+        const decision = try @import("rollback_backend.zig").inspect(backend, parsed.value);
+        try std.Io.File.stdout().writeStreamingAll(init.io, @tagName(decision));
+        try std.Io.File.stdout().writeStreamingAll(init.io, "\n");
+        return;
+    }
     if (automatic) {
         const id = try @import("filesystem.zig").captureQuiescent(init.gpa, init.io, &rt, args[3], args[4], args[5]);
         const hex = std.fmt.bytesToHex(id.bytes, .lower);
