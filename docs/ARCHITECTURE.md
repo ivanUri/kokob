@@ -392,3 +392,11 @@ Directory-entry durability and power-loss guarantees still require platform-spec
 - Compaction rewrites the same ordinal atomically, retaining canonical live records, removing dead/duplicate bytes, and preserving empty sealed pack files. Rebuild index after offset changes. No cross-pack consolidation; old pack envelope v1 readers may reject empty seals.
 - Repair regenerates derived checkpoints from verified WAL and can restore a loose object from a digest-matching source. Authoritative corruption is not silently repaired. Migration copies loose data to packed representation and optionally retires loose only after verification/sync.
 - Maintenance destructive apply requires directory-sync support, exclusive Engine lock, no live batch or transaction, and clean integrity preflight. No auto-GC or history pruning. All tests pending.
+
+
+### P4 performance and SDK (core implemented, unverified)
+- Engine options select checkpoint thresholds, nonblocking lock, read cache and WAL handle reuse. Default behavior is unchanged. WAL remains synced on every successful commit; checkpoint work is derived and schedulable.
+- Selective transaction staging and per-transaction digest validation reuse; P2 stage shares immutable event prefix and copies maps. Durable commit precedes allocation-free ownership adoption. Combined replay without a checkpoint avoids a redundant pass.
+- Atomic batch file ingestion publishes content before committing all references. Failure may leave orphan bytes. WAL handle reuse is scoped to transaction/rotation and closes on sync.
+- Independent reader sessions share the store lock; no concurrent access to one handle, no writer/reader overlap. Per-reader LRU bounded to 64 MiB payload and 256 entries, disabled by default; verify bypasses cache. Strict range authenticates full blob, touched-chunk mode is explicitly weaker for packed content.
+- Public Zig package facade with explicit allocator/Io and ownership. C ABI identity helpers only. No new disk format. Remaining work: P2 derived checkpoint, deeper persistent structures/group commit, full C store ABI, performance measurements and platform verification.
