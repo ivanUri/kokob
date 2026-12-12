@@ -45,6 +45,8 @@ pub fn execute(
     try op.advance(.applied);
     try backend.sync();
     try op.advance(.durable);
+    const after = std.fmt.bytesToHex(try backend.afterDigest(), .lower);
+    record.after_sha256 = &after;
     record.phase = .completed;
     try journal.publish(a, dir, record, complete, final);
     try op.advance(.completed);
