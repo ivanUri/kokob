@@ -10,7 +10,7 @@ import os
 class DurableTests(unittest.TestCase):
     def test_replace(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             source, target = root / "source", root / "target"
             source.write_bytes(b"new")
             target.write_bytes(b"old")
@@ -25,3 +25,16 @@ class DurableTests(unittest.TestCase):
             self.assertEqual(digest(target), new)
             publish_json(root / "journal", {"verified": True})
             self.assertEqual(json.loads((root / "journal").read_text()), {"verified": True})
+
+    def test_symlink_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source = root / "source"
+            source.write_bytes(b"new")
+            original = root / "original"
+            original.write_bytes(b"old")
+            target = root / "target"
+            target.symlink_to(original)
+            with self.assertRaisesRegex(ValueError, "symlink target"):
+                replace_verified(source, target, digest(original), digest(source), digest)
+            self.assertEqual(original.read_bytes(), b"old")
