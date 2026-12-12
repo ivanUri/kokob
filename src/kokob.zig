@@ -17,6 +17,7 @@ pub const MaintenancePlan = @import("storage/maintenance.zig").Plan;
 pub const MaintenanceResult = @import("storage/maintenance.zig").Result;
 pub const VersionCheckpointReport = core.version_checkpoint.Report;
 pub const query = @import("sdk/query.zig");
+pub const tree_manifest = @import("sdk/tree_manifest.zig");
 pub const changes = @import("sdk/changes.zig");
 pub const sdk_version = "0.1.0";
 

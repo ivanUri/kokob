@@ -37,6 +37,16 @@ pub fn build(b: *std.Build) void {
     example_run.addPassthruArgs();
     b.step("example", "Run Zig SDK example").dependOn(&example_run.step);
 
+    for ([_]struct { name: []const u8, path: []const u8, step: []const u8 }{
+        .{ .name="kokob-artifact-example", .path="examples/artifact.zig", .step="example-artifact" },
+        .{ .name="kokob-state-example", .path="examples/state.zig", .step="example-state" },
+    }) |item| {
+        const app=b.addExecutable(.{ .name=item.name,.root_module=b.createModule(.{.root_source_file=b.path(item.path),.target=target,.optimize=optimize}) });
+        app.root_module.addImport("kokob",sdk);
+        const run=b.addRunArtifact(app);run.addPassthruArgs();
+        b.step(item.step,"Run application SDK example").dependOn(&run.step);
+    }
+
     const exe = b.addExecutable(.{
         .name = "kokob",
         .root_module = b.createModule(.{
