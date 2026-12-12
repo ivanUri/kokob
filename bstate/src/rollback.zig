@@ -29,3 +29,19 @@ pub fn preview(a: std.mem.Allocator, io: std.Io, rt: *runtime.Runtime, root: []c
     defer a.free(changes);
     return changes.len;
 }
+
+/// Prepare only: both output roots must be absent and caller-controlled.
+/// Never mutates the live workspace.
+pub fn prepare(a: std.mem.Allocator, io: std.Io, rt: *runtime.Runtime, root: []const u8, expected: []const u8, target: []const u8, backup: []const u8, replacement: []const u8) !void {
+    try fs.validateLayout(root, backup, replacement);
+    _ = try preview(a, io, rt, root, expected, target);
+    try fs.restoreFresh(a, io, rt, expected, backup);
+    try fs.restoreFresh(a, io, rt, target, replacement);
+    const before = try loader.load(a, rt, expected);
+    defer before.deinit();
+    const after = try loader.load(a, rt, target);
+    defer after.deinit();
+    try verifyWorkspace(a, io, backup, before.value);
+    try verifyWorkspace(a, io, replacement, after.value);
+    try verifyWorkspace(a, io, root, before.value);
+}
