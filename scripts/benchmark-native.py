@@ -36,7 +36,7 @@ def main():
             hashes.append(hashlib.sha256(data).digest())
             ingest.extend([f"key-{i}", source])
             export.extend([f"key-{i}", dest])
-        phases = {"ingest": run(binary, "ingest", store, *ingest), "reopen": run(binary, "reopen", store), "export": run(binary, "export", store, *export)}
+        phases = {"ingest": run(binary, "ingest", store, *ingest), "reopen": run(binary, "reopen", store), "export": run(binary, "export", store, *export), "plan": run(binary, "plan", store)}
         for i, digest in enumerate(hashes):
             if hashlib.sha256((root/f"out-{i}").read_bytes()).digest() != digest:
                 raise RuntimeError(f"content mismatch: {i}")
