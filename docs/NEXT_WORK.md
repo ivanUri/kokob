@@ -161,3 +161,13 @@ Read-only authenticated canonical-live-record packing estimate exposed through S
 Concentrated verification completed on `80ec5be1418a6dcc1562a95864d36d3a8226353c`: architecture guard, builds, unit tests, optional Zstd, C ABI, BState, lock/process recovery, A7 regressions, native performance paths and system restore/verify passed on macOS. The native duplicate workload observed 14 validation reuses and reduced new packed bytes from 131,888 to 16,528.
 
 The Linux-only P0–P4 persistence crash matrices remain unexecuted on this host. Clean Linux measurements with RSS, scale, replay, amplification and full workload sizes are the next verification step; no PE1–PE10 performance gate is closed by the macOS smoke results. Detailed evidence is in [`reports/performance/`](../reports/performance/).
+
+## SE1–SE10 research batch
+- SE1 synthetic fixed-chunk and adjacent-blob delta model benchmark; actual Core baseline remains separate.
+- SE2/SE3 arena-owned immutable radix trie prototype, 129 nodes per update; no reclamation, deletion, durable root or production integration.
+- SE4 bounded prefix/suffix delta prototype; no serialized format.
+- SE5/SE6 at most eight full-base candidates, compare estimated encoded cost against caller-provided full encoding cost; no Zstd integration.
+- SE7/SE9 authenticated base and target, depth-one candidate policy; no persistent dependency graph, crash recovery or GC integration.
+- SE8 pending: cross-pack generation and dependency-safe retirement must precede integration.
+- SE10 optional actual Git gc/fsck corpus comparison; Restic/Borg and actual Core comparison pending.
+Run `zig test src/research/persistent_map.zig`, `zig test src/research/delta.zig`, `python3 scripts/benchmark-se.py --git`. All new code unverified; no build/tests/benchmark run. No production format or durability changes. Do not activate prototypes until measured and verified.
