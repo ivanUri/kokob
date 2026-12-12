@@ -153,6 +153,45 @@ def restore(store, name, output):
         raise
     return {"restored": len(rows), "output": str(output)}
 
+def rollback_plan(store, root, before, after):
+    old, expected = store.manifest(before), store.manifest(after)
+    changes = diff(expected, old)
+    conflicts = []
+    for path in sorted(set(old) | set(expected)):
+        target = root / safe_path(path)
+        if any(p.is_symlink() for p in [target, *target.parents]):
+            conflicts.append(path)
+            continue
+        actual = digest(target) if target.is_file() else None
+        if (target.exists() and not target.is_file()) or actual != expected.get(path, {}).get("sha256"):
+            conflicts.append(path)
+    return {"changes": changes, "conflicts": conflicts}
+
+def rollback(store, root, before, after, apply=False):
+    plan = rollback_plan(store, root, before, after)
+    if not apply or plan["conflicts"]:
+        return plan
+    # Preserve current state first; no automatic deletion of agent-created files.
+    backup = "rollback-" + uuid.uuid4().hex
+    checkpoint(store, root, backup, after)
+    old = store.manifest(before)
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "restore"
+        restore(store, before, out)
+        if rollback_plan(store, root, before, after)["conflicts"]:
+            raise ValueError("workspace changed after backup")
+        for path in plan["changes"]["added"] + plan["changes"]["modified"]:
+            target = root / safe_path(path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as f:
+                staged = Path(f.name)
+                with (out / safe_path(path)).open("rb") as src:
+                    shutil.copyfileobj(src, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(staged, target)
+    return {**plan, "backup": backup, "manual_removal": plan["changes"]["deleted"]}
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--bin", default="kokob")
@@ -166,6 +205,13 @@ def main():
     c.add_argument("--max-files", type=int, default=500)
     c.add_argument("--max-bytes", type=int, default=1024**3)
     sub.add_parser("list")
+    rb = sub.add_parser("rollback")
+    rb.add_argument("workspace", type=Path)
+    rb.add_argument("before")
+    rb.add_argument("after")
+    rb.add_argument("--apply", action="store_true")
+    h = sub.add_parser("history")
+    h.add_argument("path")
     d = sub.add_parser("diff")
     d.add_argument("before")
     d.add_argument("after")
@@ -180,6 +226,15 @@ def main():
             raise ValueError("workspace and store must be disjoint")
         with locked(s, root):
             result = checkpoint(s, root, a.name, a.base, a.ignore, a.max_files, a.max_bytes)
+    elif a.command == "rollback":
+        root = a.workspace.resolve()
+        if root == s.root or root in s.root.parents or s.root in root.parents:
+            raise ValueError("workspace and store must be disjoint")
+        with locked(s, root):
+            result = rollback(s, root, a.before, a.after, a.apply)
+    elif a.command == "history":
+        safe_path(a.path)
+        result = s.call("history", NS, "file-" + hashlib.sha256(a.path.encode()).hexdigest())
     elif a.command == "list":
         result = s.snapshots()
     elif a.command == "diff":
