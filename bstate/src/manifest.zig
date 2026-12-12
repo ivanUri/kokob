@@ -40,3 +40,13 @@ test "manifest rejects duplicate keys" {
     const e: Entry = .{ .key = "a", .revision = "00000000000000000000000000000000", .sha256 = "0000000000000000000000000000000000000000000000000000000000000000" };
     try std.testing.expectError(error.UnsortedOrDuplicateKey, (Manifest{ .entries = &.{e,e} }).validate());
 }
+
+test "manifest rejects file ancestor" {
+    const revision = "00000000000000000000000000000000";
+    const digest = "0000000000000000000000000000000000000000000000000000000000000000";
+    const entries = [_]Entry{
+        .{ .key = "a", .revision = revision, .sha256 = digest },
+        .{ .key = "a/b", .revision = revision, .sha256 = digest },
+    };
+    try std.testing.expectError(error.PathConflict, (Manifest{ .entries = &entries }).validate());
+}
