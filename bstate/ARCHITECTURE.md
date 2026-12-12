@@ -1,0 +1,67 @@
+# BState architecture
+
+Status: proposed application architecture; existing Python adapter and native ingest helper are the baseline. Core is frozen for this work. No changes outside bstate are required; missing public SDK capabilities are documented as blockers, not implemented in Core.
+
+## Boundaries
+
+BState versions arbitrary application state. Filesystem workspaces are the first adapter; agent sessions are optional consumers. KokoB owns bytes, immutable revisions, explicit snapshot membership, durability and integrity. BState owns logical keys, checkpoint manifests, sessions, restore planning and adapter semantics. No private Core imports, new storage format, or direct WAL/pack access.
+
+## Layers
+
+- Interface: CLI first; native Zig application API next; optional MCP/GUI integrations later.
+- Runtime: workspace identity, capture, checkpoint publication, history/diff, restore planner, recovery and session coordinator.
+- Adapter: enumerate stable keys, bounded read, metadata, consistency capability; sink validates, stages, verifies and applies changes. Filesystem adapter first. Unknown semantics fail closed.
+- Repository: public KokoB Zig SDK only for durable state. Python CLI remains transitional; migrate to a single native Zig process per operation, then retire duplicate implementation after parity tests.
+
+## Data model
+
+Workspace ID is stable and independent of display path. One dedicated store per workspace initially. Checkpoint ID is immutable; human labels are separate. A versioned canonical manifest contains workspace ID, adapter/schema version, parent checkpoint ID (optional), sorted unique logical keys, revision IDs, payload hashes, lengths and adapter metadata. Manifest revision and every referenced revision must be explicit members of one KokoB snapshot. Validate membership, key uniqueness, bounds and identity before exposing a checkpoint. Failed capture may leave orphan revisions; never expose an incomplete checkpoint. No pruning.
+
+Session records associate before/after checkpoints with operation identity, timestamps and outcome; interrupted or failed sessions remain distinguishable. Session state is application metadata, not a Core feature. Named mutable heads and branches deferred until expected-head publication semantics can be guaranteed using existing SDK and application lock.
+
+## Capture
+
+Acquire application lock; validate workspace and store separation; enumerate bounded entries; stage stable bytes and hash; reuse unchanged revisions from verified parent; batch ingest changed payloads; publish manifest revision; publish explicit snapshot as final visibility boundary. Release lock. Detect changes during capture and fail or retry within bounds. No claim of atomic filesystem snapshot; quiescent source required initially. Never capture store, staging or journal directories. Explicit include/exclude policy; not a secret-detection guarantee.
+
+## Restore and rollback
+
+Fresh-directory restore is the default. Validate manifest and paths, stage payloads, verify hashes, publish only to a new destination. In-place rollback is opt-in: preview added/deleted/modified entries, compare current hashes with expected state, reject conflicts and unsupported file types, create verified backup checkpoint, persist recovery journal, stage replacement bytes, quarantine removals, apply per-file operations, verify final state, mark completed. Journal records intent and progress with durable writes; recovery reconciles actual hashes and journal, not blindly repeats operations. External writers are not controlled by application lock; require quiescence and revalidate before each mutation. No multi-file atomicity promise. On ambiguity stop and preserve backup/quarantine. No automatic deletion of backup.
+
+## Suggested module layout (future)
+
+```text
+bstate/
+  src/main.zig
+  src/runtime/{workspace,capture,checkpoint,session,restore,recovery}.zig
+  src/model/{manifest,identity,change}.zig
+  src/adapters/filesystem.zig
+  src/repository/kokob.zig
+  tests/
+  build.zig
+  build.zig.zon
+```
+
+Keep existing Python files and native helper until replacement has verified parity. Do not introduce duplicate permanent business logic.
+
+## Implementation queue
+
+| ID | Priority | Deliverable / acceptance |
+|---|---|---|
+| BS9 | P0 | Audit existing Python/native behavior, manifest compatibility and public SDK contracts; inventory gaps without changing Core. |
+| BS10 | P0 | Native application model and bounded canonical manifest validation; reject malformed, duplicate and mismatched membership; read existing manifests or explicit migration. |
+| BS11 | P0 | Native workspace lock/identity and filesystem capture adapter; path confinement, exclusions, bounded reads, change detection. |
+| BS12 | P0 | Single-process native capture and checkpoint publication using public SDK; verify parent reuse, interrupted publication and reopen. |
+| BS13 | P0 | Native list/history/diff and fresh-directory restore; verify payload hashes and path safety. |
+| BS14 | P0 | Durable rollback journal, conflict detection, verified backup, quarantine, recovery/resume; fault tests before enabling apply. |
+| BS15 | P1 | Session lifecycle and command integration; record failure/interruption without silently restoring. |
+| BS16 | P1 | Filesystem fidelity: explicit permissions, empty directories and symlink policy; platform tests. |
+| BS17 | P1 | Named references, tags and optional branches with expected-head semantics; no arbitrary merge. |
+| BS18 | P1 | CLI parity, migration and packaging; retire transitional Python path only after verification. |
+| BS19 | P1 | Real workspace benchmarks, randomized reference-model tests and process interruption matrix. |
+| BS20 | P2 | Optional MCP, application adapters and UI; no mandatory agent dependency. |
+
+## Verification gates
+
+Use disposable workspaces. Test empty trees, binary files, duplicate content, deletion, rename as delete/add, invalid paths, symlinks, concurrent edits, bounds, disk errors, interrupted capture and every rollback journal boundary. Compare restored bytes against independent reference manifests. Measure native versus Python latency, RSS and physical store bytes on matched corpora. Linux durability verification remains distinct from application tests. Existing user-supplied 9413e41 report verifies BState build and 2/2 tests only; it does not establish rollback safety or full architecture completion.
+
+No implementation or tests performed for this architecture document. Keep Core unchanged.
