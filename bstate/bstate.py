@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import tempfile
 from capture import capture_file, verify_inventory
+from recovery import inspect as inspect_recovery
 
 NS = "bstate"
 MANIFEST = "__bstate_manifest_v1"
@@ -245,7 +246,7 @@ def rollback(store, root, before, after, apply=False):
         # Move agent-created files into a recoverable quarantine, not unlink.
         for path in plan["changes"]["deleted"]:
             target = root / safe_path(path)
-            if target.is_symlink() or digest(target) != expected[path]["sha256"]:
+            if any(p.is_symlink() for p in (target, *target.parents)) or digest(target) != expected[path]["sha256"]:
                 raise ValueError("file changed during rollback: " + path)
             dest = journal / "quarantine" / safe_path(path)
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -274,6 +275,7 @@ def main():
     c.add_argument("--max-files", type=int, default=500)
     c.add_argument("--max-bytes", type=int, default=1024**3)
     sub.add_parser("list")
+    sub.add_parser("recover")
     rb = sub.add_parser("rollback")
     rb.add_argument("workspace", type=Path)
     rb.add_argument("before")
@@ -304,6 +306,9 @@ def main():
     elif a.command == "history":
         safe_path(a.path)
         result = s.call("history", NS, "file-" + hashlib.sha256(a.path.encode()).hexdigest())
+    elif a.command == "recover":
+        with locked(s):
+            result = inspect_recovery(s, safe_path, digest)
     elif a.command == "list":
         result = s.snapshots()
     elif a.command == "diff":
