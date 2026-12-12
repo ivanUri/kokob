@@ -350,7 +350,7 @@ Directory-entry durability and power-loss guarantees still require platform-spec
 - Aggregate transaction payload is bounded to 60 MiB, subject to the selected segment size and framing overhead.
 - Recovery buffers at most 4,096 pending operations and 60 MiB of pending payload for a transaction.
 - Segment scan is bounded by the 64 MiB segment limit.
-- Object API currently materializes data up to 1 GiB; streaming is Phase 2.
+- Whole-buffer get is limited to 1 GiB; streaming APIs avoid full-blob allocation.
 
 ### Durability platform contract
 - POSIX parent-directory fsync is implemented on Linux, macOS and FreeBSD.
@@ -363,3 +363,13 @@ Directory-entry durability and power-loss guarantees still require platform-spec
 - FileSystem delegates directory sync to the platform durability layer.
 - MemoryFault injects directory-sync failure through the same backend calls used by LogStore atomic publication and segment creation/rotation.
 - A failed namespace sync is a failed publication. Callers must not advance the committed state or continue using a poisoned writer.
+
+
+### P1 content path (implemented, verification pending)
+`input → bounded chunker → staged unique records → sealed pack(s) → ordered manifest → WAL → catalog`
+- Packed put is opt-in; legacy loose put unchanged. Shared logical SHA-256 supports mixed snapshots.
+- 4 MiB chunk, 16 MiB pack, 65,536 manifest entries, 1 GiB blob, 1,048,576 unique index entries.
+- Seal validates body; derived index rebuilt from records; positional reads allocate bounded records, not whole packs. Export publishes after full digest verification.
+- One active pack batch. Uncertain pack publication poisons writer until reopen. Abort may leave sealed orphan packs, never commits reference.
+- Verify rebuilds index read-only; separates referenced and physical storage. Corrupt pack fails closed. No deletion, compaction or persisted index checkpoint.
+- Optional system Zstd; raw default. New readers accept v1; older readers cannot interpret new formats.

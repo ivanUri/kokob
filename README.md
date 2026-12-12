@@ -379,7 +379,7 @@ MIT. See LICENSE.
 
 ## Development continuation
 
-See [Implementation Handoff](docs/IMPLEMENTATION_HANDOFF.md) for the ordered P0 exit gate, P1–P4 implementation tasks, known limitations and session continuation protocol. P0 is not certified complete; latest merged architecture changes require CI verification.
+See [Implementation Handoff](docs/IMPLEMENTATION_HANDOFF.md) for the ordered P0 exit gate, P1–P4 implementation tasks, known limitations and session continuation protocol. P0 passed its documented exit gate and is merged. P1 implementation is pending build/test and benchmark verification.
 
 
 ## Reliable local store and integrity verification
@@ -422,3 +422,19 @@ POSIX directory metadata sync is supported on Linux and macOS. Windows directory
 - Transaction/batch: at most 4,096 operations and 60 MiB aggregate payload.
 - Integrity diagnostics: fixed cap of 128 entries; truncation is reported.
 - The 4 KiB segment budget and crash-only commands are enabled only by `-Dcrash-hooks=true`.
+
+
+## Packed Content Engine (P1, unverified implementation)
+```sh
+zig build
+kokob put-chunked key input.bin .kokob
+kokob put-fixed key input.bin .kokob
+kokob get key restored.bin .kokob
+kokob verify --json .kokob
+# Optional compression, requires compatible system libzstd:
+zig build -Dzstd=true
+kokob put-zstd key input.bin .kokob
+```
+Legacy `put` stays loose. Packed objects use the same SHA-256 in WAL/catalog. New readers accept v1; older binaries cannot read new formats. Compressed records require codec-enabled binary. No automatic migration/deletion. Verify JSON reports referenced/physical chunk bytes, dedup/compression ratio, pack utilization and metadata; physical counts include loose and packed representations.
+
+See `scripts/test-p1-crash.sh` and `scripts/benchmark-p1.py`. Neither was run in this batch; no performance or exit-gate claim. See [Implementation Status](docs/IMPLEMENTATION_STATUS.md).

@@ -19,15 +19,35 @@ fn verifyJsonAlloc(allocator: std.mem.Allocator, report: Engine.IntegrityReport)
         "corrupt"
     else if (report.recovery_required)
         "recovery_required"
-    else if (report.invalid_checkpoint_slots != 0 or report.checkpoint_image_fallback or report.stale_temporary != 0 or !report.directory_sync_supported or !report.directory_sync_supported)
+    else if (report.invalid_checkpoint_slots != 0 or report.checkpoint_image_fallback or report.stale_temporary != 0 or !report.directory_sync_supported)
         "degraded"
     else
         "healthy";
     return std.json.Stringify.valueAlloc(allocator, .{
         .status = status,
+        .zstd_version = @import("storage/compression.zig").version(),
         .current_references = report.current_references,
         .unique_reachable = report.unique_reachable,
         .physical_objects = report.physical_objects,
+        .packed_objects = report.packed_objects,
+        .pack_count = report.pack_count,
+        .unique_chunks = report.unique_chunks,
+        .chunk_references = report.chunk_references,
+        .packed_logical_bytes = report.packed_logical_bytes,
+        .unique_chunk_bytes = report.unique_chunk_bytes,
+        .stored_chunk_bytes = report.stored_chunk_bytes,
+        .pack_bytes = report.pack_bytes,
+        .manifest_bytes = report.manifest_bytes,
+        .physical_chunk_records = report.physical_chunk_records,
+        .physical_stored_bytes = report.physical_stored_bytes,
+        .referenced_unique_chunks = report.referenced_unique_chunks,
+        .referenced_unique_bytes = report.referenced_unique_bytes,
+        .referenced_stored_bytes = report.referenced_stored_bytes,
+        .reused_chunk_references = report.chunk_references -| report.referenced_unique_chunks,
+        .pack_metadata_bytes = report.pack_bytes -| report.physical_stored_bytes,
+        .pack_utilization = if (report.pack_count == 0) null else @as(?f64, @as(f64, @floatFromInt(report.pack_bytes)) / @as(f64, @floatFromInt(report.pack_count * @import("storage/chunk_store.zig").max_pack_bytes))),
+        .dedup_ratio = if (report.referenced_unique_bytes == 0 or report.corrupt_objects != 0 or report.missing_objects != 0) null else @as(?f64, @as(f64, @floatFromInt(report.packed_logical_bytes)) / @as(f64, @floatFromInt(report.referenced_unique_bytes))),
+        .compression_ratio = if (report.referenced_stored_bytes == 0 or report.corrupt_objects != 0 or report.missing_objects != 0) null else @as(?f64, @as(f64, @floatFromInt(report.referenced_unique_bytes)) / @as(f64, @floatFromInt(report.referenced_stored_bytes))),
         .orphan_objects = report.orphan_objects,
         .stale_temporary = report.stale_temporary,
         .missing_objects = report.missing_objects,
@@ -55,7 +75,8 @@ fn isCorruptionError(err: anyerror) bool {
     return err == error.IntegrityCheckFailed or err == error.CorruptSegment or err == error.MissingSegment or
         err == error.SegmentSequenceGap or err == error.InvalidFooter or err == error.InvalidFrame or
         err == error.CatalogReplayMismatch or err == error.SnapshotReplayMismatch or
-        err == error.InvalidSegmentDirectory or err == error.SymLinkLoop or err == error.NotDir;
+        err == error.InvalidSegmentDirectory or err == error.SymLinkLoop or err == error.NotDir or
+        (err != error.FileNotFound and Engine.isContentCorruption(err));
 }
 
 fn isVerifyJsonArgs(init: std.process.Init) bool {
@@ -70,6 +91,9 @@ fn usage() void {
         \\Usage:
         \\  kokob init [store]
         \\  kokob put <key> <file> [store]
+        \\  kokob put-chunked <key> <file> [store]
+        \\  kokob put-fixed <key> <file> [store]
+        \\  kokob put-zstd <key> <file> [store]
         \\  kokob snapshot <name> [store]
         \\  kokob list [store]
         \\  kokob get <key> <output-file> [store]
@@ -102,6 +126,10 @@ pub fn main(init: std.process.Init) void {
     };
 }
 
+fn isPackedPut(command: []const u8) bool {
+    return std.mem.eql(u8, command, "put-chunked") or std.mem.eql(u8, command, "put-fixed") or std.mem.eql(u8, command, "put-zstd");
+}
+
 fn run(init: std.process.Init) !void {
     const allocator = init.gpa;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
@@ -116,7 +144,7 @@ fn run(init: std.process.Init) !void {
         (if (args.len > 3) args[3] else ".kokob")
     else if (std.mem.eql(u8, command, "init") or std.mem.eql(u8, command, "list") or std.mem.eql(u8, command, "verify"))
         (if (args.len > 2) args[2] else ".kokob")
-    else if (std.mem.eql(u8, command, "put"))
+    else if (std.mem.eql(u8, command, "put") or isPackedPut(command))
         (if (args.len > 4) args[4] else ".kokob")
     else if (std.mem.eql(u8, command, "snapshot") or std.mem.eql(u8, command, "restore"))
         (if (args.len > 3) args[3] else ".kokob")
@@ -155,6 +183,12 @@ fn run(init: std.process.Init) !void {
     } else if (std.mem.eql(u8, command, "put")) {
         if (args.len < 4) return error.InvalidArguments;
         try engine.putFile(args[2], args[3]);
+    } else if (isPackedPut(command)) {
+        if (args.len < 4) return error.InvalidArguments;
+        const config: @import("storage/chunker.zig").Config = .{ .algorithm = if (std.mem.eql(u8, command, "put-fixed")) .fixed_v1 else .gear_v1 };
+        const policy: ?@import("storage/compression.zig").Policy = if (std.mem.eql(u8, command, "put-zstd")) .{} else null;
+        if (policy != null and !build_options.zstd) return error.UnsupportedCodec;
+        try engine.putChunkedFile(args[2], args[3], config, policy);
     } else if (std.mem.eql(u8, command, "snapshot")) {
         if (args.len < 3) return error.InvalidArguments;
         try engine.snapshot(args[2]);

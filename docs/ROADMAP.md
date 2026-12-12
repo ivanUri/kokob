@@ -70,17 +70,23 @@ The roadmap is use-case neutral. It prioritizes correctness and a stable general
 - [x] Windows namespace durability is explicitly excluded and reported by `directory_sync_supported=false` / `status=degraded`.
 - [x] Resource limits, read-only `recovery_required` behavior and writable recovery are documented and regression-tested.
 
-## Phase 2 — Content storage
-- [ ] Streaming reader/writer API.
-- [ ] Chunker interface.
-- [ ] Benchmark fixed-size and FastCDC.
-- [ ] Content-addressed chunk storage.
-- [ ] Append-only pack writer/reader with segment sealing and hash-chain.
-- [ ] Bounded batch writer and explicit backpressure.
-- [ ] Rebuildable content index.
-- [ ] Per-chunk Zstandard compression.
-- [ ] Cross-object and cross-revision deduplication.
-- [ ] Storage statistics.
+## Phase 2 — Content storage (P1)
+
+**Implementation batch pushed — UNVERIFIED. Exit gate OPEN.**
+- [x] Bounded streaming writer/import/export with finish and abort.
+- [x] Incremental fixed-size and gear v1 chunker; full versioned configuration.
+- [x] Strong blob/chunk/pack identifier boundaries; SHA-256 compatibility.
+- [x] Immutable chunk records, ordered manifests and reconstruction.
+- [x] Multi-record immutable pack writer with atomic seal and rotation (16 MiB).
+- [x] Bounded batch writer and explicit single active writer.
+- [x] Rebuildable content index with offset, codec and stored/logical lengths.
+- [x] Optional per-chunk Zstandard using system libzstd.
+- [x] WAL/catalog integration and mixed snapshot restore.
+- [x] Cross-object dedup and CDC insertion reuse test.
+- [x] Storage statistics and deterministic benchmark script.
+- [ ] Execute build/tests including optional codec, P0 regression and P1 crash matrix.
+- [ ] Measure fixed vs gear (not FastCDC), throughput and RSS.
+- [ ] Review dependency pin/distribution policy and merge after verification.
 
 ## Phase 3 — Versioned object engine
 - [ ] Namespaces and logical objects.

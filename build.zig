@@ -4,6 +4,8 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
     const options = b.addOptions();
+    const zstd = b.option(bool, "zstd", "Link system libzstd for optional compressed packs") orelse false;
+    options.addOption(bool, "zstd", zstd);
     options.addOption(bool, "crash_hooks", b.option(bool, "crash-hooks", "Enable Linux test-only crash hooks") orelse false);
 
     const exe = b.addExecutable(.{
@@ -16,6 +18,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     exe.root_module.addOptions("build_options", options);
+    if (zstd) exe.root_module.linkSystemLibrary("zstd", .{});
     b.installArtifact(exe);
 
     const run_cmd = b.addRunArtifact(exe);
@@ -32,6 +35,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     unit_tests.root_module.addOptions("build_options", options);
+    if (zstd) unit_tests.root_module.linkSystemLibrary("zstd", .{});
     const test_run = b.addRunArtifact(unit_tests);
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&test_run.step);
