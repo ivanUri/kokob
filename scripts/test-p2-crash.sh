@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Linux only. Run after: zig build -Dcrash-hooks=true
 set -euo pipefail
+if [[ "$(uname -s)" != "Linux" ]]; then
+  echo "SKIP: P2 crash matrix requires Linux crash hooks"
+  exit 77
+fi
 bin=${KOKOB_BIN:-./zig-out/bin/kokob}
 tmp=$(mktemp -d)
 pid=

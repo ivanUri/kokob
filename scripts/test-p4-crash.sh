@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Linux, build -Dcrash-hooks=true first. No checkpoint before tested commit.
 set -euo pipefail
+if [[ "$(uname -s)" != "Linux" ]]; then
+  echo "SKIP: P4 crash matrix requires Linux crash hooks"
+  exit 77
+fi
 bin=${KOKOB_BIN:-./zig-out/bin/kokob}
 tmp=$(mktemp -d)
 pid=

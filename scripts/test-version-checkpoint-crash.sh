@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Linux only; build -Dcrash-hooks=true first. Shadow file is never authoritative.
 set -euo pipefail
+if [[ "$(uname -s)" != "Linux" ]]; then
+  echo "SKIP: version checkpoint crash matrix requires Linux crash hooks"
+  exit 77
+fi
 bin=${KOKOB_BIN:-./zig-out/bin/kokob}
 tmp=$(mktemp -d)
 pid=

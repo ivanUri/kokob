@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
+if [[ "$(uname -s)" != "Linux" ]]; then
+  echo "SKIP: persistence-boundary crash matrix requires Linux crash hooks"
+  exit 77
+fi
+
 bin=./zig-out/bin/kokob
 tmp=$(mktemp -d)
 pid=

@@ -1,4 +1,5 @@
 .{
+    .fingerprint = 0x914f2a14e401961c,
     .name = .bstate,
     .version = "0.1.0",
     .minimum_zig_version = "0.17.1",

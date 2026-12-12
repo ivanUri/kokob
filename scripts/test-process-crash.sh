@@ -13,7 +13,20 @@ printf 'stable-committed-payload\n' > "$tmp/stable.txt"
 # process while it is reading/publishing an immutable object.
 dd if=/dev/zero of="$tmp/large.bin" bs=1M count=256 status=none
 set +e
-timeout --signal=KILL --kill-after=1s 0.10s "$bin" put interrupted "$tmp/large.bin" "$store"
+python3 - "$bin" "$store" "$tmp/large.bin" <<'PY'
+import subprocess
+import sys
+
+binary, store, source = sys.argv[1:]
+child = subprocess.Popen([binary, "put", "interrupted", source, store])
+try:
+    child.wait(timeout=0.10)
+except subprocess.TimeoutExpired:
+    child.kill()
+    child.wait()
+    raise SystemExit(124)
+raise SystemExit(child.returncode)
+PY
 kill_status=$?
 set -e
 # A normal exit is not evidence of crash recovery.
