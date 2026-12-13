@@ -258,6 +258,26 @@ Execution order: SE11/12 and SE13 can proceed independently; SE14 depends on met
 
 ## Phase 0 current baseline — 2026-12-13
 
+## SE13/SE14 metadata research batch — 2026-12-13
+
+Implemented and pushed in `1f4404cbf695a2d9da9b19b3cbfb8095ce0e8756`:
+
+- `src/research/metadata_reclamation.zig` is a research-only persistent binary metadata tree with explicit root ownership, reference-counted node reclamation, duplicate-batch rejection, old-root isolation, randomized reference-map checks and allocation-failure rollback coverage.
+- `examples/metadata_research_benchmark.zig` compares a full-map clone model with the reclaiming prototype. It reports cumulative clone work, node counts/bytes, reconstruction status and elapsed time. It has no WAL, checkpoint or Core integration authority.
+- `zig build metadata-research-bench` builds the benchmark; `scripts/verify-all.py` runs its unit test and includes it in benchmark profiles.
+
+Local evidence on macOS 15.3 arm64, Zig 0.17.1, ReleaseFast:
+
+| Objects | Clone-model bytes | Prototype peak node bytes | Clone seconds | Prototype seconds | Reconstruction |
+|---:|---:|---:|---:|---:|---|
+| 1,000 | 57,344 | 94,720 | 0.000247 | 0.012430 | PASS |
+| 10,000 | 6,309,888 | 814,680 | 0.010992 | 0.058037 | PASS |
+| 100,000 | 625,399,808 | 8,014,640 | 0.553284 | 0.458004 | PASS |
+
+The clone-model byte count is cumulative staging work, not OS write amplification; prototype node bytes exclude allocator overhead. The result supports continued research but does not authorize Core integration. Production Core remains WAL-authoritative and unchanged. Linux crash verification remains pending on the manual Ubuntu workflow.
+
+Verification at the same commit: `python3 scripts/verify-all.py --profile correctness --output /tmp/kokob-verify-se13.json` returned PASS with 14/14 cases, including architecture guard, Core debug/release/unit, Zstd, SE13–SE17, the new reclamation test, BState native build/tests and BState Python tests. The four new reclamation tests include allocation-failure coverage and all passed.
+
 The current head `3f8662a` was rerun on macOS 15.3 arm64. Core, BState, research prototypes, examples, C stateless helpers and local benchmark/regression harnesses passed. The result is **PARTIAL** because all Linux persistence-boundary and crash scripts returned their documented skip code 77 on macOS. The manual Ubuntu workflow remains the required path for those gates. See [`reports/verification/PHASE_00_BASELINE.md`](../reports/verification/PHASE_00_BASELINE.md) and [`PHASE_00_BASELINE.json`](../reports/verification/PHASE_00_BASELINE.json).
 
 This evidence does not promote SE11–SE17 into Core, change WAL authority, enable KOVC recovery, retire packs, prune revisions, truncate WAL or expand the C ABI.

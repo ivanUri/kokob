@@ -1,0 +1,32 @@
+{
+  "schema": "kokob.verification.phase-08-se13.v1",
+  "status": "PASS",
+  "scope": "research-only metadata reclamation prototype",
+  "commit": "1f4404cbf695a2d9da9b19b3cbfb8095ce0e8756",
+  "platform": "macOS-15.3-arm64",
+  "zig": "0.17.1",
+  "implementation": {
+    "source": "src/research/metadata_reclamation.zig",
+    "benchmark": "examples/metadata_research_benchmark.zig",
+    "core_integration": false,
+    "wal_authority_changed": false,
+    "retention_or_deletion_authority": false
+  },
+  "tests": {
+    "metadata_reclamation": { "passed": 4, "failed": 0 },
+    "verify_all_correctness": { "passed": 14, "failed": 0, "status": "PASS" },
+    "runner_unit_tests": { "passed": 5, "failed": 0 }
+  },
+  "benchmark": {
+    "build": "ReleaseFast",
+    "batch_size": 128,
+    "all_reconstructed": true,
+    "cases": [
+      { "objects": 1000, "clone_model_entry_bytes": 57344, "prototype_peak_node_bytes": 94720, "clone_seconds": 0.000247, "prototype_seconds": 0.012429917 },
+      { "objects": 10000, "clone_model_entry_bytes": 6309888, "prototype_peak_node_bytes": 814680, "clone_seconds": 0.010992291, "prototype_seconds": 0.05803675 },
+      { "objects": 100000, "clone_model_entry_bytes": 625399808, "prototype_peak_node_bytes": 8014640, "clone_seconds": 0.553284083, "prototype_seconds": 0.458003625 }
+    ],
+    "interpretation": "Cumulative clone-model bytes are staging work, not OS write amplification. Prototype node bytes exclude allocator overhead."
+  },
+  "linux_crash_matrix": "PENDING_MANUAL_UBUNTU_WORKFLOW"
+}
