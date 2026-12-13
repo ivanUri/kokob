@@ -1,6 +1,6 @@
 # BState long-run scalability
 
-Tested implementation commit: `20bc28036af6602a6fbc9a522637ba28dac3159e`  
+Tested implementation commit: `20bc28036af6602a6fbc9a522637ba28dac3159e`
 Windows 10 Pro 19045, NTFS, ReleaseFast, 8 files x 256 bytes, deterministic mutations, retained checkpoints and fresh restore byte checks.
 
 | Checkpoints | Before optimization | After `reuse_wal_handle` | Result |
