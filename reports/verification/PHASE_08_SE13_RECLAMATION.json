@@ -14,7 +14,7 @@
   },
   "tests": {
     "metadata_reclamation": { "passed": 4, "failed": 0 },
-    "verify_all_correctness": { "passed": 14, "failed": 0, "status": "PASS" },
+    "verify_all_correctness": { "passed": 14, "failed": 0, "status": "PASS", "verification_commit": "98f7c241badaa1dc85e968bf98a7a91d4bb2bb30", "research_modules_executed_directly": true },
     "runner_unit_tests": { "passed": 5, "failed": 0 }
   },
   "benchmark": {

@@ -386,3 +386,19 @@ HEAD passes 7/7 quick cases, 13/13 correctness cases and 23/23 benchmark smoke
 cases. Exit code 77 is retained as BLOCKED. See
 [`PHASE_07_VERIFICATION_RUNNER.md`](../reports/verification/PHASE_07_VERIFICATION_RUNNER.md)
 and its JSON report.
+
+## SE14 verification hardening — 2026-12-13
+
+Commit `98f7c24` adds allocation-failure rollback coverage to the immutable
+incremental metadata prototype and fixes direct Zig test execution for all
+research modules. The previous runner used root-test filters even though the
+research modules were not imported by the root test; that could produce a
+false PASS with zero research tests executed. The runner now invokes
+`zig test src/research/<module>.zig` directly. Direct results: metadata
+reclamation 3/3, incremental metadata 5/5 (including all injected allocation
+failures), similarity index 3/3, dependency graph 3/3, and the new SE13
+reclamation engine 4/4. The full correctness profile passed 14/14 on macOS.
+
+This is verification and prototype evidence only. No SE14 design is enabled in
+Core; `Engine.commitOperations` still uses the existing WAL-authoritative
+publication path.

@@ -21,7 +21,7 @@ The prototype is intentionally outside Core. It has no WAL, checkpoint, recovery
 
 `python3 -m unittest -v scripts.test_verify_all`: 5/5 passed.
 
-`python3 scripts/verify-all.py --profile correctness --output /tmp/kokob-verify-se13.json`: 14/14 cases passed on macOS 15.3 arm64 with Zig 0.17.1. Linux crash verification was not part of this profile and remains pending.
+The verification runner was hardened in `98f7c241badaa1dc85e968bf98a7a91d4bb2bb30` to execute every research module with direct `zig test <file>` commands; this closed a false-positive risk from root-test filters that did not import those modules. At that commit, `python3 scripts/verify-all.py --profile correctness --output /tmp/kokob-verify-se14.json` passed 14/14 cases on macOS 15.3 arm64 with Zig 0.17.1. Linux crash verification was not part of this profile and remains pending.
 
 ## Benchmark
 
