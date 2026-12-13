@@ -7,6 +7,9 @@ pub const wal_operation: u8 = 4;
 pub const wal_import: u8 = 5;
 pub const max_events = 65536;
 pub const max_journal_bytes = 32 * 1024 * 1024;
+pub const max_projection_bytes = 56 * 1024 * 1024;
+const projection_magic = "KOVP\x01\x00\x00\x00";
+const max_projection_records: u32 = 1_000_000;
 pub const Namespace = struct { id: ids.NamespaceId, name: []const u8 };
 pub const Object = struct { id: ids.ObjectId, namespace: ids.NamespaceId, name: []const u8, head: ?ids.RevisionId = null, last: ?ids.RevisionId = null };
 pub const Revision = struct { id: ids.RevisionId, object: ids.ObjectId, parent: ?ids.RevisionId, blob: ?ids.BlobId, metadata: []const u8, ordinal: u64 };
@@ -22,12 +25,78 @@ pub const Tag = struct { namespace: ids.NamespaceId, name: []const u8, target: e
 pub const Diff = struct { same_object: bool, content_changed: bool, metadata_changed: bool, deleted_before: bool, deleted_after: bool };
 pub const SnapshotDiff = struct { added: usize = 0, removed: usize = 0, changed: usize = 0, unchanged: usize = 0 };
 
+const ProjectionWriter = struct {
+    allocator: A,
+    bytes: std.ArrayList(u8) = .empty,
+
+    fn deinit(self: *ProjectionWriter) void { self.bytes.deinit(self.allocator); }
+    fn append(self: *ProjectionWriter, data: []const u8) !void { try self.bytes.appendSlice(self.allocator, data); }
+    fn int(self: *ProjectionWriter, comptime T: type, value: T) !void {
+        var raw: [@sizeOf(T)]u8 = undefined;
+        std.mem.writeInt(T, &raw, value, .little);
+        try self.append(&raw);
+    }
+    fn sized(self: *ProjectionWriter, data: []const u8) !void {
+        if (data.len > std.math.maxInt(u32)) return error.VersionProjectionLimit;
+        try self.int(u32, @intCast(data.len));
+        try self.append(data);
+    }
+    fn optionalId(self: *ProjectionWriter, id: ?ids.RevisionId) !void {
+        try self.int(u8, if (id != null) 1 else 0);
+        if (id) |value| try self.append(&value.bytes);
+    }
+    fn optionalBlob(self: *ProjectionWriter, blob: ?ids.BlobId) !void {
+        try self.int(u8, if (blob != null) 1 else 0);
+        if (blob) |value| try self.append(&value.sha256);
+    }
+};
+
+const ProjectionReader = struct {
+    bytes: []const u8,
+    pos: usize = 0,
+
+    fn take(self: *ProjectionReader, count: usize) ![]const u8 {
+        if (self.pos > self.bytes.len or count > self.bytes.len - self.pos) return error.InvalidVersionProjection;
+        const result = self.bytes[self.pos..][0..count];
+        self.pos += count;
+        return result;
+    }
+    fn int(self: *ProjectionReader, comptime T: type) !T {
+        const raw = try self.take(@sizeOf(T));
+        return std.mem.readInt(T, raw[0..@sizeOf(T)], .little);
+    }
+    fn sized(self: *ProjectionReader) ![]const u8 {
+        return self.take(@intCast(try self.int(u32)));
+    }
+    fn optionalId(self: *ProjectionReader) !?ids.RevisionId {
+        return switch (try self.int(u8)) {
+            0 => null,
+            1 => .{ .bytes = (try self.take(16))[0..16].* },
+            else => error.InvalidVersionProjection,
+        };
+    }
+    fn optionalBlob(self: *ProjectionReader) !?ids.BlobId {
+        return switch (try self.int(u8)) {
+            0 => null,
+            1 => .{ .sha256 = (try self.take(32))[0..32].* },
+            else => error.InvalidVersionProjection,
+        };
+    }
+};
+
 /// Names and metadata borrow immutable event allocations. Mutate a staged
 /// state or a recovery state only; discard the state after an apply error.
 pub const State = struct {
     allocator: A,
     events: std.ArrayList([]u8) = .empty,
     journal_bytes: usize = 0,
+    /// Monotonic logical event ordinal. It remains stable when old event
+    /// frames are replaced by a materialized projection.
+    next_ordinal: u64 = 0,
+    /// Compacted projections own one backing buffer for map strings and
+    /// metadata. Staged states borrow it until adopt transfers ownership.
+    projection: ?[]u8 = null,
+    projection_borrowed: bool = false,
     // Only a staged projection borrows the old immutable event prefix.
     borrowed_prefix: usize = 0,
     namespaces: std.AutoHashMap(Id, Namespace),
@@ -48,8 +117,14 @@ pub const State = struct {
         self.revision_order.deinit(self.allocator); self.snapshots.deinit(); self.tags.deinit(); self.pins.deinit();
         for (self.events.items[self.borrowed_prefix..]) |event| self.allocator.free(event);
         self.events.deinit(self.allocator);
+        if (self.projection) |bytes| if (!self.projection_borrowed) self.allocator.free(bytes);
     }
     pub fn clone(self: *const State) !State {
+        if (self.projection != null) {
+            const encoded = try self.encode();
+            defer self.allocator.free(encoded);
+            return decode(self.allocator, encoded);
+        }
         var next = init(self.allocator); errdefer next.deinit();
         for (self.events.items) |event| try next.apply(event);
         return next;
@@ -62,6 +137,9 @@ pub const State = struct {
         try next.events.appendSlice(self.allocator, self.events.items);
         next.borrowed_prefix = self.events.items.len;
         next.journal_bytes = self.journal_bytes;
+        next.next_ordinal = self.next_ordinal;
+        next.projection = self.projection;
+        next.projection_borrowed = self.projection != null;
         next.namespaces = try self.namespaces.clone();
         next.objects = try self.objects.clone();
         next.revisions = try self.revisions.clone();
@@ -79,6 +157,11 @@ pub const State = struct {
         std.debug.assert(self.borrowed_prefix == old.events.items.len);
         old.events.items.len = 0;
         self.borrowed_prefix = 0;
+        if (self.projection) |bytes| if (self.projection_borrowed) {
+            std.debug.assert(old.projection != null and old.projection.?.ptr == bytes.ptr);
+            self.projection_borrowed = false;
+            old.projection_borrowed = true;
+        };
         old.deinit();
         old.* = self.*;
         self.* = undefined;
@@ -90,12 +173,13 @@ pub const State = struct {
         const owned = try self.allocator.dupe(u8, event);
         self.events.appendAssumeCapacity(owned);
         self.journal_bytes += owned.len + 4;
+        self.next_ordinal += 1;
         try self.applyOwned(owned);
     }
     fn applyOwned(self: *State, bytes: []const u8) !void {
         var r: ev.Reader = .{ .bytes = bytes };
         const kind = try r.int(u8);
-        const ordinal: u64 = self.events.items.len;
+        const ordinal: u64 = self.next_ordinal;
         switch (kind) {
             @intFromEnum(ev.Kind.namespace) => {
                 const name = try r.name(); try r.end();
@@ -323,7 +407,84 @@ pub const State = struct {
         return true;
     }
 
+    /// Encodes the materialized logical projection rather than the bounded
+    /// event suffix. This is used only by an explicit WAL import/compaction
+    /// record; the WAL remains the authoritative ordering and integrity log.
+    pub fn encodeProjection(self: *const State) ![]u8 {
+        var writer: ProjectionWriter = .{ .allocator = self.allocator };
+        defer writer.deinit();
+        try writer.append(projection_magic);
+        try writer.int(u64, self.next_ordinal);
+        try writer.int(u32, @intCast(self.namespaces.count()));
+        try writer.int(u32, @intCast(self.objects.count()));
+        try writer.int(u32, @intCast(self.revisions.count()));
+        try writer.int(u32, @intCast(self.revision_order.items.len));
+        try writer.int(u32, @intCast(self.snapshots.count()));
+        try writer.int(u32, @intCast(self.tags.count()));
+        try writer.int(u32, @intCast(self.pins.count()));
+
+        var namespaces = self.namespaces.iterator();
+        while (namespaces.next()) |entry| {
+            const value = entry.value_ptr.*;
+            try writer.append(&value.id.bytes);
+            try writer.sized(value.name);
+        }
+        var objects = self.objects.iterator();
+        while (objects.next()) |entry| {
+            const value = entry.value_ptr.*;
+            try writer.append(&value.id.bytes);
+            try writer.append(&value.namespace.bytes);
+            try writer.sized(value.name);
+            try writer.optionalId(value.head);
+            try writer.optionalId(value.last);
+        }
+        var revisions = self.revisions.iterator();
+        while (revisions.next()) |entry| {
+            const value = entry.value_ptr.*;
+            try writer.append(&value.id.bytes);
+            try writer.append(&value.object.bytes);
+            try writer.optionalId(value.parent);
+            try writer.optionalBlob(value.blob);
+            try writer.sized(value.metadata);
+            try writer.int(u64, value.ordinal);
+        }
+        for (self.revision_order.items) |id| try writer.append(&id.bytes);
+        var snapshots = self.snapshots.iterator();
+        while (snapshots.next()) |entry| {
+            const value = entry.value_ptr.*;
+            try writer.append(&value.id.bytes);
+            try writer.append(&value.namespace.bytes);
+            try writer.sized(value.name);
+            try writer.int(u8, if (value.full) 1 else 0);
+            try writer.sized(value.metadata);
+            try writer.sized(value.items);
+            try writer.int(u64, value.ordinal);
+        }
+        var tags = self.tags.iterator();
+        while (tags.next()) |entry| {
+            const value = entry.value_ptr.*;
+            try writer.append(&entry.key_ptr.*);
+            try writer.append(&value.namespace.bytes);
+            try writer.sized(value.name);
+            switch (value.target) {
+                .revision => |id| { try writer.int(u8, 1); try writer.append(&id.bytes); },
+                .snapshot => |id| { try writer.int(u8, 2); try writer.append(&id.bytes); },
+            }
+        }
+        var pins = self.pins.keyIterator();
+        while (pins.next()) |digest| try writer.append(digest);
+
+        const footer: [32]u8 = @splat(0);
+        try writer.append(&footer);
+        var out = try writer.bytes.toOwnedSlice(self.allocator);
+        errdefer self.allocator.free(out);
+        if (out.len > max_projection_bytes) return error.VersionProjectionLimit;
+        std.crypto.hash.sha2.Sha256.hash(out[0..out.len-32], out[out.len-32..][0..32], .{});
+        return out;
+    }
+
     pub fn encode(self: *const State) ![]u8 {
+        if (self.projection != null) return self.encodeProjection();
         const out = try self.allocator.alloc(u8, 12 + self.journal_bytes + 32);
         @memcpy(out[0..8], "KOVJ\x01\x00\x00\x00");
         std.mem.writeInt(u32, out[8..12], @intCast(self.events.items.len), .little);
@@ -335,7 +496,167 @@ pub const State = struct {
         std.crypto.hash.sha2.Sha256.hash(out[0..pos], out[pos..][0..32], .{});
         return out;
     }
+
+    fn decodeProjection(a: A, bytes: []const u8) !State {
+        if (bytes.len < 8 + 8 + 7 * 4 + 32 or bytes.len > max_projection_bytes or
+            !std.mem.eql(u8, bytes[0..8], projection_magic)) return error.InvalidVersionProjection;
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(bytes[0..bytes.len-32], &digest, .{});
+        if (!std.mem.eql(u8, &digest, bytes[bytes.len-32..])) return error.InvalidVersionProjection;
+
+        var state = init(a);
+        errdefer state.deinit();
+        state.projection = try a.dupe(u8, bytes);
+        var r: ProjectionReader = .{ .bytes = state.projection.?[8..bytes.len-32] };
+        state.next_ordinal = try r.int(u64);
+        const namespace_count = try r.int(u32);
+        const object_count = try r.int(u32);
+        const revision_count = try r.int(u32);
+        const order_count = try r.int(u32);
+        const snapshot_count = try r.int(u32);
+        const tag_count = try r.int(u32);
+        const pin_count = try r.int(u32);
+        if (namespace_count > max_projection_records or object_count > max_projection_records or
+            revision_count > max_projection_records or order_count > max_projection_records or
+            snapshot_count > max_projection_records or tag_count > max_projection_records or
+            pin_count > max_projection_records) return error.VersionProjectionLimit;
+
+        for (0..namespace_count) |_| {
+            const id: ids.NamespaceId = .{ .bytes = (try r.take(16))[0..16].* };
+            const name = try r.sized();
+            try ev.validName(name);
+            if (!std.meta.eql(id, ev.namespaceId(name)) or state.namespaces.contains(id.bytes)) return error.InvalidVersionProjection;
+            try state.namespaces.put(id.bytes, .{ .id = id, .name = name });
+        }
+        for (0..object_count) |_| {
+            const id: ids.ObjectId = .{ .bytes = (try r.take(16))[0..16].* };
+            const namespace: ids.NamespaceId = .{ .bytes = (try r.take(16))[0..16].* };
+            const name = try r.sized();
+            const head_id = try r.optionalId();
+            const last_id = try r.optionalId();
+            try ev.validName(name);
+            if (!state.namespaces.contains(namespace.bytes) or !std.meta.eql(id, ev.objectId(namespace, name)) or state.objects.contains(id.bytes)) return error.InvalidVersionProjection;
+            try state.objects.put(id.bytes, .{ .id = id, .namespace = namespace, .name = name, .head = head_id, .last = last_id });
+        }
+        for (0..revision_count) |_| {
+            const id: ids.RevisionId = .{ .bytes = (try r.take(16))[0..16].* };
+            const object: ids.ObjectId = .{ .bytes = (try r.take(16))[0..16].* };
+            const parent = try r.optionalId();
+            const blob = try r.optionalBlob();
+            const metadata = try r.sized();
+            const ordinal = try r.int(u64);
+            if (ordinal == 0 or metadata.len > ev.max_metadata or !state.objects.contains(object.bytes) or state.revisions.contains(id.bytes)) return error.InvalidVersionProjection;
+            try state.revisions.put(id.bytes, .{ .id = id, .object = object, .parent = parent, .blob = blob, .metadata = metadata, .ordinal = ordinal });
+        }
+        if (order_count != revision_count) return error.InvalidVersionProjection;
+        for (0..order_count) |_| try state.revision_order.append(a, .{ .bytes = (try r.take(16))[0..16].* });
+        for (0..snapshot_count) |_| {
+            const id: ids.SnapshotId = .{ .bytes = (try r.take(16))[0..16].* };
+            const namespace: ids.NamespaceId = .{ .bytes = (try r.take(16))[0..16].* };
+            const name = try r.sized();
+            const full = switch (try r.int(u8)) { 0 => false, 1 => true, else => return error.InvalidVersionProjection };
+            const metadata = try r.sized();
+            const items = try r.sized();
+            const ordinal = try r.int(u64);
+            try ev.validName(name);
+            if (ordinal == 0 or metadata.len > ev.max_metadata or items.len % 32 != 0 or items.len / 32 > ev.max_snapshot_items or
+                !state.namespaces.contains(namespace.bytes) or !std.meta.eql(id, ev.snapshotId(namespace, name)) or state.snapshots.contains(id.bytes)) return error.InvalidVersionProjection;
+            try state.snapshots.put(id.bytes, .{ .id = id, .namespace = namespace, .name = name, .full = full, .metadata = metadata, .items = items, .ordinal = ordinal });
+        }
+        for (0..tag_count) |_| {
+            const id: Id = (try r.take(16))[0..16].*;
+            const namespace: ids.NamespaceId = .{ .bytes = (try r.take(16))[0..16].* };
+            const name = try r.sized();
+            const target_kind = try r.int(u8);
+            const target_id: Id = (try r.take(16))[0..16].*;
+            try ev.validName(name);
+            if (!state.namespaces.contains(namespace.bytes) or !std.meta.eql(id, ev.tagId(namespace, name)) or state.tags.contains(id)) return error.InvalidVersionProjection;
+            const target: ev.Target = switch (target_kind) {
+                1 => .{ .revision = .{ .bytes = target_id } },
+                2 => .{ .snapshot = .{ .bytes = target_id } },
+                else => return error.InvalidVersionProjection,
+            };
+            try state.tags.put(id, .{ .namespace = namespace, .name = name, .target = target });
+        }
+        for (0..pin_count) |_| {
+            const digest_bytes: [32]u8 = (try r.take(32))[0..32].*;
+            if (state.pins.contains(digest_bytes)) return error.InvalidVersionProjection;
+            try state.pins.put(digest_bytes, {});
+        }
+        if (r.pos != r.bytes.len) return error.InvalidVersionProjection;
+
+        var max_ordinal: u64 = 0;
+        for (state.revision_order.items, 0..) |id, index| {
+            const revision = state.revisions.get(id.bytes) orelse return error.InvalidVersionProjection;
+            if (index != 0 and revision.ordinal <= max_ordinal) return error.InvalidVersionProjection;
+            max_ordinal = revision.ordinal;
+            const object = state.objects.get(revision.object.bytes) orelse return error.InvalidVersionProjection;
+            const event = try ev.revisionEvent(a, object.namespace, object.name, revision.parent, revision.blob, revision.metadata);
+            defer a.free(event);
+            var ordinal_bytes: [8]u8 = undefined;
+            std.mem.writeInt(u64, &ordinal_bytes, revision.ordinal, .little);
+            const expected = ev.identity("revision", &.{ &ordinal_bytes, event });
+            if (!std.mem.eql(u8, &expected, &revision.id.bytes)) return error.InvalidVersionProjection;
+        }
+        if (state.next_ordinal < max_ordinal) return error.InvalidVersionProjection;
+        var objects = state.objects.valueIterator();
+        while (objects.next()) |object| {
+            if (object.head) |id| {
+                const revision = state.revisions.get(id.bytes) orelse return error.InvalidVersionProjection;
+                if (!std.meta.eql(revision.object, object.id)) return error.InvalidVersionProjection;
+            }
+            if (object.last) |id| {
+                const revision = state.revisions.get(id.bytes) orelse return error.InvalidVersionProjection;
+                if (!std.meta.eql(revision.object, object.id)) return error.InvalidVersionProjection;
+            }
+        }
+        var revisions = state.revisions.valueIterator();
+        while (revisions.next()) |revision| if (revision.parent) |parent| {
+            const previous = state.revisions.get(parent.bytes) orelse return error.InvalidVersionProjection;
+            if (!std.meta.eql(previous.object, revision.object)) return error.InvalidVersionProjection;
+        };
+        var snapshots = state.snapshots.valueIterator();
+        while (snapshots.next()) |snapshot| {
+            var previous: ?Id = null;
+            for (0..snapshot.count()) |index| {
+                const item = snapshot.item(index);
+                if (previous) |old| if (std.mem.order(u8, &old, &item.object.bytes) != .lt) return error.InvalidVersionProjection;
+                previous = item.object.bytes;
+                const object = state.objects.get(item.object.bytes) orelse return error.InvalidVersionProjection;
+                const revision = state.revisions.get(item.revision.bytes) orelse return error.InvalidVersionProjection;
+                if (!std.meta.eql(object.namespace, snapshot.namespace) or !std.meta.eql(revision.object, object.id) or revision.blob == null) return error.InvalidVersionProjection;
+                if (snapshot.full and !std.meta.eql(object.head, revision.id)) return error.InvalidVersionProjection;
+            }
+            if (snapshot.full) {
+                var live_count: usize = 0;
+                var live_objects = state.objects.valueIterator();
+                while (live_objects.next()) |object| {
+                    if (std.mem.eql(u8, &object.namespace.bytes, &snapshot.namespace.bytes) and object.head != null) live_count += 1;
+                }
+                if (live_count != snapshot.count()) return error.InvalidVersionProjection;
+            }
+        }
+        var tags = state.tags.valueIterator();
+        while (tags.next()) |tag| switch (tag.target) {
+            .revision => |id| {
+                const revision = state.revisions.get(id.bytes) orelse return error.InvalidVersionProjection;
+                const object = state.objects.get(revision.object.bytes) orelse return error.InvalidVersionProjection;
+                if (!std.meta.eql(object.namespace, tag.namespace)) return error.InvalidVersionProjection;
+            },
+            .snapshot => |id| {
+                const snapshot = state.snapshots.get(id.bytes) orelse return error.InvalidVersionProjection;
+                if (!std.meta.eql(snapshot.namespace, tag.namespace)) return error.InvalidVersionProjection;
+            },
+        };
+        return state;
+    }
+
+    pub fn needsCompaction(self: *const State) bool {
+        return self.events.items.len >= max_events / 2 or self.journal_bytes >= max_journal_bytes * 3 / 4;
+    }
+
     pub fn decode(a: A, bytes: []const u8) !State {
+        if (bytes.len >= 8 and std.mem.eql(u8, bytes[0..8], projection_magic)) return decodeProjection(a, bytes);
         if (bytes.len < 44 or bytes.len > max_journal_bytes + 44 or !std.mem.eql(u8, bytes[0..8], "KOVJ\x01\x00\x00\x00")) return error.InvalidVersionJournal;
         var digest: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(bytes[0..bytes.len-32], &digest, .{});
@@ -356,7 +677,6 @@ pub const State = struct {
         switch (payload[0]) {
             wal_operation => try self.apply(payload[1..]),
             wal_import => {
-                if (self.events.items.len != 0) return error.VersionStateNotEmpty;
                 const imported = try decode(self.allocator, payload[1..]);
                 self.deinit();
                 self.* = imported;
@@ -441,4 +761,41 @@ test "version staging borrows event prefix and adopts ownership only on commit" 
     const encoded = try state.encode(); defer a.free(encoded);
     var replayed = try State.decode(a, encoded); defer replayed.deinit();
     try std.testing.expect(state.equivalent(&replayed));
+}
+
+test "materialized projection compacts event suffix and preserves ordinals" {
+    const a = std.testing.allocator;
+    var state = State.init(a); defer state.deinit();
+    var replay = State.init(a); defer replay.deinit();
+    const ns_event = try ev.namespaceEvent(a, "projection"); defer a.free(ns_event);
+    try state.apply(ns_event);
+    try replay.apply(ns_event);
+    const ns = ev.namespaceId("projection");
+    const first = try ev.revisionEvent(a, ns, "item", null, .{ .sha256 = @splat(1) }, "one"); defer a.free(first);
+    try state.apply(first);
+    try replay.apply(first);
+    const second = try ev.revisionEvent(a, ns, "item", state.last(ns, "item"), .{ .sha256 = @splat(2) }, "two"); defer a.free(second);
+    try state.apply(second);
+    try replay.apply(second);
+    const projection = try state.encodeProjection(); defer a.free(projection);
+    try std.testing.expect(std.mem.eql(u8, projection[0..8], "KOVP\x01\x00\x00\x00"));
+    const payload = try a.alloc(u8, projection.len + 1); defer a.free(payload);
+    payload[0] = wal_import;
+    @memcpy(payload[1..], projection);
+    try state.applyWal(payload);
+    try replay.applyWal(payload);
+    try std.testing.expectEqual(@as(usize, 0), state.events.items.len);
+    try std.testing.expectEqual(@as(usize, 0), state.journal_bytes);
+    try std.testing.expect(state.projection != null);
+    try std.testing.expect(state.equivalent(&replay));
+    const compacted = try state.encode(); defer a.free(compacted);
+    var reopened = try State.decode(a, compacted); defer reopened.deinit();
+    try std.testing.expect(reopened.equivalent(&state));
+    const third = try ev.revisionEvent(a, ns, "item", state.last(ns, "item"), .{ .sha256 = @splat(3) }, "three"); defer a.free(third);
+    try state.apply(third);
+    try replay.apply(third);
+    try std.testing.expect(state.equivalent(&replay));
+    const history = try state.history(a, ev.objectId(ns, "item"));
+    defer a.free(history);
+    try std.testing.expectEqual(@as(usize, 3), history.len);
 }

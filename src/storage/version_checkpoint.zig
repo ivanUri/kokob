@@ -6,7 +6,7 @@ pub const magic = "KOVC";
 pub const format_version: u16 = 1;
 pub const header_size: usize = 88;
 pub const footer_size: usize = 32;
-pub const max_image_bytes = header_size + version.max_journal_bytes + 44 + footer_size;
+pub const max_image_bytes = header_size + version.max_projection_bytes + footer_size;
 pub const filename = "version-shadow.bin";
 
 pub const Anchor = struct {
@@ -49,7 +49,7 @@ pub fn encode(a: std.mem.Allocator, anchor: Anchor, state: *const version.State)
     try validateAnchor(anchor);
     const journal = try state.encode();
     defer state.allocator.free(journal);
-    if (journal.len > version.max_journal_bytes + 44 or state.events.items.len > version.max_events) return error.VersionCheckpointLimit;
+    if (journal.len > version.max_projection_bytes or (state.projection == null and state.events.items.len > version.max_events)) return error.VersionCheckpointLimit;
     const out = try a.alloc(u8, header_size + journal.len + footer_size);
     @memset(out[0..header_size], 0);
     @memcpy(out[0..4], magic);
@@ -88,7 +88,11 @@ pub fn decode(bytes: []const u8) !Image {
     };
     try validateAnchor(anchor);
     const journal = bytes[header_size..bytes.len-footer_size];
-    if (!std.mem.eql(u8, journal[0..8], "KOVJ\x01\x00\x00\x00") or std.mem.readInt(u32, journal[8..12], .little) != count) return error.InvalidVersionCheckpoint;
+    if (std.mem.eql(u8, journal[0..8], "KOVJ\x01\x00\x00\x00")) {
+        if (std.mem.readInt(u32, journal[8..12], .little) != count) return error.InvalidVersionCheckpoint;
+    } else if (!std.mem.eql(u8, journal[0..8], "KOVP\x01\x00\x00\x00")) {
+        return error.InvalidVersionCheckpoint;
+    }
     return .{ .anchor = anchor, .journal = journal, .events = count };
 }
 

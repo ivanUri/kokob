@@ -94,10 +94,10 @@ pub fn main(init: std.process.Init) !void {
     const files = try number(args, "--files", 8);
     const bytes = try number(args, "--bytes", 1024);
     const rollback_every = try number(args, "--rollback-every", 100);
-    // The current Core version journal is bounded at 32 MiB / 65,536 events.
-    // BState publishes multiple version events per checkpoint, so fail early
-    // before a long run reaches the Core envelope and reports VersionJournalLimit.
-    if (checkpoints == 0 or checkpoints > 20000 or files == 0 or files > 128 or bytes == 0 or bytes > 1024 * 1024 or rollback_every == 0 or rollback_every > checkpoints) return error.InvalidArguments;
+    // Core compacts the bounded event suffix into a WAL-authoritative
+    // materialized projection before this guard. Keep the benchmark bound
+    // conservative while the segmented-history path is validated.
+    if (checkpoints == 0 or checkpoints > 50000 or files == 0 or files > 128 or bytes == 0 or bytes > 1024 * 1024 or rollback_every == 0 or rollback_every > checkpoints) return error.InvalidArguments;
 
     const root = if (std.mem.eql(u8, option(args, "--root", ""), ""))
         try defaultRoot(init.gpa, init, "kokob-bstate-longrun")

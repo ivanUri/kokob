@@ -312,6 +312,22 @@ pub const Engine = struct {
         while (it.next()) |digest| try self.verifyBlob(digest, for_commit);
     }
 
+    /// Publish a materialized version projection as an ordinary WAL import.
+    /// The import is authoritative only because it is itself a committed WAL
+    /// operation; the older WAL records remain in the log for audit and hash
+    /// chain integrity. Replay applies the same reset deterministically.
+    fn compactVersions(self: *Engine) anyerror!void {
+        if (!self.versions.needsCompaction()) return;
+        const projection = try self.versions.encodeProjection();
+        defer self.allocator.free(projection);
+        if (projection.len + 1 > Log.max_batch_payload_bytes) return error.VersionProjectionLimit;
+        const payload = try self.allocator.alloc(u8, projection.len + 1);
+        defer self.allocator.free(payload);
+        payload[0] = version.wal_import;
+        @memcpy(payload[1..], projection);
+        try self.commitOperations(&.{payload});
+    }
+
     fn commitOperations(self: *Engine, operations: []const []const u8) !void {
         if (self.read_only) return error.ReadOnly;
         if (self.log.poisoned) return error.WriterPoisoned;
@@ -330,6 +346,7 @@ pub const Engine = struct {
         var validated = std.AutoHashMap([64]u8, void).init(self.allocator);
         defer validated.deinit();
         var staged_versions: ?version.State = null;
+        var compact_versions = false;
         defer if (staged_versions) |*state| state.deinit();
         for (operations) |payload| {
             if (payload.len == 0) return error.InvalidOperation;
@@ -416,6 +433,7 @@ pub const Engine = struct {
             staged_registry = null;
         }
         if (staged_versions) |*state| {
+            compact_versions = state.needsCompaction();
             state.adopt(&self.versions);
             staged_versions = null;
         }
@@ -426,6 +444,9 @@ pub const Engine = struct {
         self.stats.payload_bytes +|= total_bytes;
         if (self.checkpointDue()) self.checkpointNow() catch |err| {
             std.debug.print("kokob: checkpoint/image deferred: {s}\n", .{@errorName(err)});
+        };
+        if (compact_versions) self.compactVersions() catch |err| {
+            std.debug.print("kokob: version projection deferred: {s}\n", .{@errorName(err)});
         };
     }
 
@@ -1010,13 +1031,13 @@ pub const Engine = struct {
     /// operation. Failed import may leave orphan blobs, never a partial graph.
     pub fn importVersionBundle(self: *Engine, source: []const u8) !void {
         try self.requireVersionWriter();
-        if (self.versions.events.items.len != 0) return error.VersionStateNotEmpty;
+        if (self.versions.events.items.len != 0 or self.versions.next_ordinal != 0) return error.VersionStateNotEmpty;
         var dir = try std.Io.Dir.cwd().openDir(self.io, source, .{ .follow_symlinks = false });
         defer dir.close(self.io);
         const file = try dir.openFile(self.io, "versions.kovj", .{ .allow_directory = false, .follow_symlinks = false });
         defer file.close(self.io);
         const size = (try file.stat(self.io)).size;
-        if (size > version.max_journal_bytes + 44 or size >= Log.max_batch_payload_bytes) return error.TransactionTooLarge;
+        if (size > version.max_projection_bytes or size >= Log.max_batch_payload_bytes) return error.TransactionTooLarge;
         const journal = try self.allocator.alloc(u8, @intCast(size));
         defer self.allocator.free(journal);
         if (try file.readPositionalAll(self.io, journal, 0) != journal.len or (try file.stat(self.io)).size != size) return error.InvalidVersionJournal;
@@ -1062,8 +1083,8 @@ pub const Engine = struct {
 
     pub fn importVersionJournal(self: *Engine, journal: []const u8) !void {
         try self.requireVersionWriter();
-        if (self.versions.events.items.len != 0) return error.VersionStateNotEmpty;
-        if (journal.len > version.max_journal_bytes + 44 or journal.len >= Log.max_batch_payload_bytes) return error.TransactionTooLarge;
+        if (self.versions.events.items.len != 0 or self.versions.next_ordinal != 0) return error.VersionStateNotEmpty;
+        if (journal.len > version.max_projection_bytes or journal.len >= Log.max_batch_payload_bytes) return error.TransactionTooLarge;
         const payload = try self.allocator.alloc(u8, journal.len + 1);
         defer self.allocator.free(payload);
         payload[0] = version.wal_import;
