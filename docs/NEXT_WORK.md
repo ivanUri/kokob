@@ -402,3 +402,16 @@ reclamation engine 4/4. The full correctness profile passed 14/14 on macOS.
 This is verification and prototype evidence only. No SE14 design is enabled in
 Core; `Engine.commitOperations` still uses the existing WAL-authoritative
 publication path.
+
+## Verification profile after SE14 hardening — 2026-12-13
+
+At commit `503ae6a7dbb4fe13fbe03b74586552834d2ddbf1`, the benchmark profile
+returned **PASS 25/25** with no failed or blocked cases. It included direct
+tests for all five research modules, Core debug/ReleaseFast/Zstd builds and
+tests, C ABI link/runtime, BState native/Python tests, A7 regression, native
+benchmarks, system benchmark, public Store metadata benchmark, the new
+metadata research benchmark and SE smoke. The JSON evidence is
+[`PHASE_09_SE14_BENCHMARK_PROFILE.json`](../reports/verification/PHASE_09_SE14_BENCHMARK_PROFILE.json).
+
+This remains macOS verification. It does not close Linux crash, power-loss,
+replay-equivalence or production metadata-integration gates.

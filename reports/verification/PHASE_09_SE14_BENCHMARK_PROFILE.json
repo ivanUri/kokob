@@ -1,0 +1,24 @@
+{
+  "schema": "kokob.verification.phase-09-se14.v1",
+  "status": "PASS",
+  "commit": "503ae6a7dbb4fe13fbe03b74586552834d2ddbf1",
+  "platform": "macOS-15.3-arm64",
+  "zig": "0.17.1",
+  "profile": "benchmark",
+  "cases": 25,
+  "passed": 25,
+  "failed": 0,
+  "blocked": 0,
+  "direct_research_tests": true,
+  "research_benchmark_smoke": {
+    "objects": 1000,
+    "batch_size": 128,
+    "all_reconstructed": true,
+    "baseline_clone_entry_bytes": 57344,
+    "reclamation_peak_node_bytes": 94720,
+    "baseline_seconds": 0.004724708,
+    "reclamation_seconds": 6.902059959
+  },
+  "linux_crash_matrix": "PENDING_MANUAL_UBUNTU_WORKFLOW",
+  "production_metadata_integration": "NOT_ENABLED"
+}
