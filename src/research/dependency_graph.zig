@@ -41,7 +41,12 @@ pub fn closure(a: std.mem.Allocator, records: []const Record, roots: []const Dig
     errdefer live.deinit(a);
     var ctx = Context{ .allocator = a, .records = records, .index = &index, .colors = &colors, .live = &live };
     for (roots) |root| try visit(&ctx, root, 0);
+    std.mem.sort(Digest, live.items, {}, lessDigest);
     return live.toOwnedSlice(a);
+}
+
+fn lessDigest(_: void, left: Digest, right: Digest) bool {
+    return std.mem.order(u8, left[0..], right[0..]) == .lt;
 }
 
 test "dependency closure retains full bases and shared dependencies once" {
@@ -78,4 +83,21 @@ test "dependency closure rejects missing and over-depth dependencies" {
         deep_records[i] = .{ .id = id.*, .dependencies = if (i + 1 < deep.len) deep[i + 1 .. i + 2] else &.{} };
     }
     try std.testing.expectError(error.DependencyDepthLimit, closure(std.testing.allocator, &deep_records, &.{deep[0]}));
+}
+
+test "dependency closure output is canonical across record order" {
+    const base: Digest = @splat(1);
+    const left: Digest = @splat(2);
+    const right: Digest = @splat(3);
+    const records = [_]Record{
+        .{ .id = right, .dependencies = &.{base} },
+        .{ .id = base, .dependencies = &.{} },
+        .{ .id = left, .dependencies = &.{base} },
+    };
+    const result = try closure(std.testing.allocator, &records, &.{ right, left });
+    defer std.testing.allocator.free(result);
+    try std.testing.expectEqual(@as(usize, 3), result.len);
+    try std.testing.expectEqual(base, result[0]);
+    try std.testing.expectEqual(left, result[1]);
+    try std.testing.expectEqual(right, result[2]);
 }
