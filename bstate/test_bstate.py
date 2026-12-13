@@ -20,7 +20,9 @@ class Roundtrip(unittest.TestCase):
             (ws / "a").write_bytes(b"before")
             (ws / "deleted").write_bytes(b"old")
             (ws / "same").write_bytes(b"same")
-            s = Store(os.environ["KOKOB_BIN"], root / "store")
+            store_path = root / "store"
+            store_path.mkdir()
+            s = Store(os.environ["KOKOB_BIN"], store_path)
             checkpoint(s, ws, "before", None)
             (ws / "a").write_bytes(b"after")
             (ws / "deleted").unlink()

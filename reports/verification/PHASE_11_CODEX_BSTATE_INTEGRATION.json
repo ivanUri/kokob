@@ -1,0 +1,10 @@
+{
+  "schema": "kokob.verification.phase-11-codex-bstate.v1",
+  "status": "PASS",
+  "scope": "disposable read-only Codex CLI wrapper trial",
+  "codex": { "version": "0.177.3", "binary_discovered": true, "global_config_modified": false },
+  "bstate": { "wrapper": "bstate/codex.py", "session_status": "completed", "exit_code": 0, "before_checkpoint": true, "after_checkpoint": true },
+  "trial": { "prompt_result": "CODEX_BSTATE_OK", "workspace_diff": { "added": [], "deleted": [], "modified": [] }, "sandbox": "read-only", "ephemeral": true },
+  "tests": { "bstate_python": { "passed": 12, "failed": 0 }, "architecture_guard": { "violations": 0 } },
+  "limitations": ["wrapper integration is explicit", "no automatic Codex Desktop hook", "Linux and mount durability remain pending"]
+}

@@ -53,6 +53,11 @@ class Store:
     def ensure(self):
         if not self.root.exists():
             self.call("namespace", NS)
+        elif self.root.is_dir() and not any(self.root.iterdir()):
+            # A caller may provision an empty store directory before the first
+            # command. Treat it like a missing store, while leaving non-empty
+            # uninitialized/corrupt stores fail-closed below.
+            self.call("namespace", NS)
         elif not any(x["name"] == NS for x in self.call("namespaces")):
             self.call("namespace", NS)
     def snapshots(self):

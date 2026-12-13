@@ -428,3 +428,18 @@ identity, retention or pack-retirement authority.
 Direct tests passed 4/4 for similarity and 4/4 for dependency graph. The full
 correctness profile at this commit passed 14/14 on macOS. Linux crash and
 production-format gates remain unchanged.
+
+## Codex CLI integration trial — 2026-12-13
+
+The BState wrapper in `bstate/codex.py` now runs the installed Codex CLI
+through the existing durable session wrapper. It creates before/after
+checkpoints, records the session journal and prints the workspace diff without
+shell interpolation. An empty pre-created store directory is now initialized
+correctly; non-empty uninitialized stores still fail closed.
+
+The integration was tested with Codex CLI `0.177.3` in a disposable workspace
+using `codex exec --sandbox read-only --ephemeral --json`. Codex returned
+`CODEX_BSTATE_OK`, BState returned exit code 0, both checkpoints completed and
+the diff was empty. BState tests passed 12/12 with `KOKOB_BIN`, and the
+architecture guard reported zero violations. Global Codex configuration was
+not modified. Details: [`PHASE_11_CODEX_BSTATE_INTEGRATION.md`](../reports/verification/PHASE_11_CODEX_BSTATE_INTEGRATION.md).
