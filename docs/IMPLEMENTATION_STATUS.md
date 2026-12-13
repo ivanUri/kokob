@@ -441,6 +441,22 @@ Linux-only persistence-boundary matrices were explicitly skipped on macOS and re
 
 ## Windows Phase 13 verification - 2026-12-13
 
-The reusable Windows runner [`scripts/verify-windows.ps1`](../scripts/verify-windows.ps1) was executed on NTFS at commit `ff2339758bb04deb84e2e2ed2943076cbc9e4847`. It produced 25 PASS, 0 FAIL and 4 BLOCKED results. Core Debug/ReleaseFast/ReleaseSafe/unit tests, native BState tests, C ABI link/runtime, research tests, SDK examples, A7 maintenance, long-run smoke, filesystem Unicode/spaces/hardlink/restore, exclusive locking, process-reopen recovery and MCP stdio E2E passed.
+The reusable Windows runner [`scripts/verify-windows.ps1`](../scripts/verify-windows.ps1) was executed on NTFS at commit `20bc28036af6602a6fbc9a522637ba28dac3159e`. It produced 25 PASS, 0 FAIL and 4 BLOCKED results. Core Debug/ReleaseFast/ReleaseSafe/unit tests, native BState tests, C ABI link/runtime, research tests, SDK examples, A7 maintenance, long-run smoke, filesystem Unicode/spaces/hardlink/restore, exclusive locking, process-reopen recovery and MCP stdio E2E passed.
 
 The result is PARTIAL, not release certification: Zstd is absent, Windows directory sync makes verify degraded, the legacy Python system benchmark is obsolete, and OS-crash/power-loss evidence is not reproducible from a user-mode Windows test. See [`PHASE_13_WINDOWS_FULL_VERIFICATION.md`](../reports/verification/PHASE_13_WINDOWS_FULL_VERIFICATION.md), [`WINDOWS_KNOWN_ISSUES.md`](../reports/verification/WINDOWS_KNOWN_ISSUES.md) and the Windows performance/crash reports.
+
+## Windows completion and optimization rerun - 2026-12-13
+
+The native BState writer now reuses its WAL handle without changing commit,
+flush, validation or directory-durability policy. On the same Windows
+workload, 1,000 retained checkpoints improved from 47.992 s to 20.371 s
+(57.5%). Exact historical reconstruction passed at 1,000, 5,000 and 10,000
+checkpoints. The 25,000 run reached the existing Core version-journal limit
+(32 MiB/65,536 events); the benchmark now fails fast above a conservative
+20,000-checkpoint envelope rather than claiming unsupported 100,000 history.
+
+SE13/SE14 research metadata reconstructed 100,000 objects with peak node
+bytes of 8,014,640; both remain research-only. See
+[`BSTATE_LONGRUN_SCALABILITY.md`](../reports/performance/BSTATE_LONGRUN_SCALABILITY.md),
+[`METADATA_SCALABILITY.md`](../reports/performance/METADATA_SCALABILITY.md)
+and [`RELEASE_READINESS.md`](../reports/RELEASE_READINESS.md).

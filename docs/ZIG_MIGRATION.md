@@ -23,8 +23,15 @@ Built from bstate/ with zig build:
 
 The native checkpoint path verifies source stability, reuses unchanged
 revisions from a validated base manifest, and publishes the snapshot through
-the existing KokoB SDK. WAL authority, preserve-all retention and
+the existing KokoB SDK. The BState writer reuses its WAL handle for long runs;
+WAL authority, commit/flush policy, preserve-all retention and
 experimental-format defaults are unchanged.
+
+Windows verification at commit `b5311d7` passed the native build/tests,
+filesystem adapter, process-reopen, lock and MCP stdio checks. The long-run
+benchmark records phase timings and exact rollback checks through 10,000
+checkpoints. The current Core version journal envelope blocks larger histories;
+this is a format/recovery follow-up, not a reason to restore the Python runtime.
 
 ## Remaining migration order
 

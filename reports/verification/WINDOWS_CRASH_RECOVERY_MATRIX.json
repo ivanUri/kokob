@@ -1,6 +1,6 @@
 {
   "schema": "kokob.windows-crash-recovery.v1",
-  "tested_commit": "ff2339758bb04deb84e2e2ed2943076cbc9e4847",
+  "tested_commit": "20bc28036af6602a6fbc9a522637ba28dac3159e",
   "host": "Windows 10 Pro 19045 / NTFS",
   "cases": [
     {

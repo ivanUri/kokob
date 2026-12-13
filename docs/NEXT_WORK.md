@@ -523,8 +523,9 @@ the manual Linux crash matrix before any production storage-format expansion.
   SE13 and SE14 node/time/reconstruction results.
 - `bstate-longrun` retains every checkpoint, performs deterministic mutations,
   restores historical checkpoints into fresh directories and compares every
-  restored byte against the reference state. It accepts up to 5,000
-  checkpoints and is included in the native verifier smoke gate.
+  restored byte against the reference state. It accepts up to a conservative
+  20,000 checkpoints and is included in the native verifier smoke gate; the
+  current Core version journal envelope blocks larger histories.
 - `.github/workflows/linux-crash-matrix.yml` remains `workflow_dispatch` only
   and now includes a 1,000-checkpoint BState long-run gate before the crash
   scripts. It has not been executed from macOS.
@@ -545,3 +546,18 @@ retention policy, production format, or Core integration changed.
 Windows verification is repeatable but remains partial. Before merging this hardening branch to `main`, install/provide Zstd, run the Linux crash matrix, and decide whether Windows directory synchronization can be implemented or must remain an explicit degraded durability mode. Investigate the slow 100 MiB `put-fixed` small-object tail with a timeout-bounded benchmark.
 
 Do not treat process termination as power-loss evidence. Add a native Windows fault-injection strategy for WAL/pack publication and a privileged symlink/junction job if those semantics are required. Replace or port the obsolete Python system benchmark to the native BState API. Keep the Codex MCP profile machine-local and scoped; no global configuration or Desktop hook was changed by this verification.
+
+## Windows optimization follow-up - 2026-12-13
+
+The first measured optimization is complete: BState reuses its WAL handle and
+retains the same durability policy. Continue profiling Core publication/WAL
+flush cost before attempting larger changes. The current Core version journal
+envelope blocks 25k+ BState checkpoints, so long-history support needs a
+segmented journal/checkpoint design with independent replay and crash evidence;
+do not increase the limit alone.
+
+Remaining release work is Zstd provisioning, Windows directory-sync semantics,
+native WAL/pack fault injection, a native replacement for the obsolete Python
+system benchmark, and authenticated Codex CLI credentials for a real Windows
+cloud trial. No production readiness claim is made until those gates are
+closed.

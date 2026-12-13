@@ -1,7 +1,7 @@
 ﻿{
     "schema":  "kokob.phase13.windows-verification.v1",
     "status":  "PARTIAL",
-    "tested_commit":  "ff2339758bb04deb84e2e2ed2943076cbc9e4847",
+    "tested_commit":  "20bc28036af6602a6fbc9a522637ba28dac3159e",
     "starting_commit":  "7de60f2100fdd4436cb9bf18a9dd1015fa2c12e5",
     "branch":  "hardening/correctness-recovery",
     "environment":  {
@@ -13,7 +13,7 @@
                         "logical_processors":  24,
                         "ram_bytes":  34264625152,
                         "filesystem":  "NTFS",
-                        "free_bytes":  45312020480,
+                        "free_bytes":  44986044416,
                         "zig":  "0.17.1",
                         "python":  "Python 3.11.9",
                         "powershell":  "5.1.19041.6456",
@@ -29,7 +29,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.112,
+                      "seconds":  0.111,
                       "output":  "Architecture boundary violations: 0"
                   },
                   {
@@ -37,7 +37,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.094,
+                      "seconds":  0.091,
                       "output":  ""
                   },
                   {
@@ -45,7 +45,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.122,
+                      "seconds":  0.121,
                       "output":  ""
                   },
                   {
@@ -53,7 +53,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.126,
+                      "seconds":  0.119,
                       "output":  ""
                   },
                   {
@@ -61,7 +61,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.097,
+                      "seconds":  0.094,
                       "output":  ""
                   },
                   {
@@ -69,23 +69,23 @@
                       "status":  "BLOCKED",
                       "required":  true,
                       "exit_code":  1,
-                      "seconds":  0.077,
-                      "output":  "install\n+- install kokob\n   +- compile exe kokob debug native failure\nerror: error: unable to find dynamic system library \"zstd\" using strategy paths_first. searched paths: none\n       \nerror: process exited with code 1\nfailed command: \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\zig.exe\" build-exe -lzstd -Odebug --dep build_options \"-Mroot=src\\\\main.zig\" \"-Mbuild_options=.zig-cache\\\\o\\\\7782cedf2345f46e8c498b731ccf845b\\\\options.zig\" --cache-dir .zig-cache --global-cache-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\zig\" --build-root . --name kokob --zig-lib-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\lib\\\\\" --listen=-\nSystem.Management.Automation.RemoteException\nBuild Summary: 1/4 steps succeeded (1 failed)\ninstall transitive failure\n+- install kokob transitive failure\n   +- compile exe kokob debug native failure\nSystem.Management.Automation.RemoteException\nerror: the following build command exited with code 1:\nC:\\Users\\admin\\AppData\\Local\\zig\\o\\7acf642b9deca54f56a033302ff5949f\\maker.exe build --zig-lib=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\lib --zig=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\zig.exe --global-cache=C:\\Users\\admin\\AppData\\Local\\zig --seed=0xc1607344 -Dzstd=true"
+                      "seconds":  0.083,
+                      "output":  "install\n+- install kokob\n   +- compile exe kokob debug native failure\nerror: error: unable to find dynamic system library \"zstd\" using strategy paths_first. searched paths: none\n       \nerror: process exited with code 1\nfailed command: \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\zig.exe\" build-exe -lzstd -Odebug --dep build_options \"-Mroot=src\\\\main.zig\" \"-Mbuild_options=.zig-cache\\\\o\\\\7782cedf2345f46e8c498b731ccf845b\\\\options.zig\" --cache-dir .zig-cache --global-cache-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\zig\" --build-root . --name kokob --zig-lib-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\lib\\\\\" --listen=-\nSystem.Management.Automation.RemoteException\nBuild Summary: 1/4 steps succeeded (1 failed)\ninstall transitive failure\n+- install kokob transitive failure\n   +- compile exe kokob debug native failure\nSystem.Management.Automation.RemoteException\nerror: the following build command exited with code 1:\nC:\\Users\\admin\\AppData\\Local\\zig\\o\\7acf642b9deca54f56a033302ff5949f\\maker.exe build --zig-lib=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\lib --zig=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\zig.exe --global-cache=C:\\Users\\admin\\AppData\\Local\\zig --seed=0xd183b843 -Dzstd=true"
                   },
                   {
                       "name":  "core_zstd_tests",
                       "status":  "BLOCKED",
                       "required":  true,
                       "exit_code":  1,
-                      "seconds":  0.078,
-                      "output":  "test\n+- run test\n   +- compile test debug native failure\nerror: error: unable to find dynamic system library \"zstd\" using strategy paths_first. searched paths: none\n       \nerror: process exited with code 1\nfailed command: \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\zig.exe\" test -lzstd -Odebug --dep build_options \"-Mroot=src\\\\main.zig\" \"-Mbuild_options=.zig-cache\\\\o\\\\7782cedf2345f46e8c498b731ccf845b\\\\options.zig\" --cache-dir .zig-cache --global-cache-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\zig\" --build-root . --name test --zig-lib-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\lib\\\\\" --listen=-\nSystem.Management.Automation.RemoteException\nBuild Summary: 1/4 steps succeeded (1 failed)\ntest transitive failure\n+- run test transitive failure\n   +- compile test debug native failure\nSystem.Management.Automation.RemoteException\nerror: the following build command exited with code 1:\nC:\\Users\\admin\\AppData\\Local\\zig\\o\\7acf642b9deca54f56a033302ff5949f\\maker.exe build --zig-lib=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\lib --zig=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\zig.exe --global-cache=C:\\Users\\admin\\AppData\\Local\\zig --seed=0x3f53b3b9 test -Dzstd=true"
+                      "seconds":  0.082,
+                      "output":  "test\n+- run test\n   +- compile test debug native failure\nerror: error: unable to find dynamic system library \"zstd\" using strategy paths_first. searched paths: none\n       \nerror: process exited with code 1\nfailed command: \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\zig.exe\" test -lzstd -Odebug --dep build_options \"-Mroot=src\\\\main.zig\" \"-Mbuild_options=.zig-cache\\\\o\\\\7782cedf2345f46e8c498b731ccf845b\\\\options.zig\" --cache-dir .zig-cache --global-cache-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\zig\" --build-root . --name test --zig-lib-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\lib\\\\\" --listen=-\nSystem.Management.Automation.RemoteException\nBuild Summary: 1/4 steps succeeded (1 failed)\ntest transitive failure\n+- run test transitive failure\n   +- compile test debug native failure\nSystem.Management.Automation.RemoteException\nerror: the following build command exited with code 1:\nC:\\Users\\admin\\AppData\\Local\\zig\\o\\7acf642b9deca54f56a033302ff5949f\\maker.exe build --zig-lib=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\lib --zig=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\zig.exe --global-cache=C:\\Users\\admin\\AppData\\Local\\zig --seed=0xba94aa2d test -Dzstd=true"
                   },
                   {
                       "name":  "c_abi_build",
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.141,
+                      "seconds":  0.14,
                       "output":  ""
                   },
                   {
@@ -93,7 +93,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.122,
+                      "seconds":  0.127,
                       "output":  ""
                   },
                   {
@@ -101,7 +101,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.031,
+                      "seconds":  0.039,
                       "output":  ""
                   },
                   {
@@ -109,7 +109,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.122,
+                      "seconds":  0.136,
                       "output":  ""
                   },
                   {
@@ -117,7 +117,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.095,
+                      "seconds":  0.097,
                       "output":  ""
                   },
                   {
@@ -125,7 +125,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.04,
+                      "seconds":  0.043,
                       "output":  "1/3 metadata_reclaim.test.reclamation keeps all ancestors of explicit roots...OK\n2/3 metadata_reclaim.test.reclamation rejects cycles and missing roots...OK\n3/3 metadata_reclaim.test.reclamation agrees with a bounded reference walk...OK\nAll 3 tests passed."
                   },
                   {
@@ -141,7 +141,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.039,
+                      "seconds":  0.038,
                       "output":  "1/4 dependency_graph.test.dependency closure retains full bases and shared dependencies once...OK\n2/4 dependency_graph.test.dependency closure rejects cycles...OK\n3/4 dependency_graph.test.dependency closure rejects missing and over-depth dependencies...OK\n4/4 dependency_graph.test.dependency closure output is canonical across record order...OK\nAll 4 tests passed."
                   },
                   {
@@ -149,7 +149,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.305,
+                      "seconds":  0.286,
                       "output":  "1/4 metadata_reclamation.test.reclamation preserves old roots and releases unshared nodes...OK\n2/4 metadata_reclamation.test.reclamation rejects duplicate batches without publication...OK\n3/4 metadata_reclamation.test.reclamation matches a randomized bounded reference map...OK\n4/4 metadata_reclamation.test.reclamation rolls back every injected allocation failure...OK\nAll 4 tests passed."
                   },
                   {
@@ -157,7 +157,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.254,
+                      "seconds":  0.292,
                       "output":  "1/5 incremental_metadata.test.incremental roots preserve old snapshots and apply bounded batches...OK\n2/5 incremental_metadata.test.incremental batches reject duplicate keys before publication...OK\n3/5 incremental_metadata.test.incremental roots reclaim released snapshots...OK\n4/5 incremental_metadata.test.incremental tombstones hide values without changing older roots...OK\n5/5 incremental_metadata.test.incremental roots roll back every injected allocation failure...OK\nAll 5 tests passed."
                   },
                   {
@@ -165,7 +165,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.118,
+                      "seconds":  0.116,
                       "output":  ""
                   },
                   {
@@ -173,7 +173,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.119,
+                      "seconds":  0.118,
                       "output":  ""
                   },
                   {
@@ -181,7 +181,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.141,
+                      "seconds":  0.148,
                       "output":  "[{\"object\":{\"bytes\":[82,56,109,144,185,42,192,202,45,253,218,164,39,228,40,236]},\"before\":{\"bytes\":[16,193,223,96,80,223,21,64,148,119,156,127,89,212,8,155]},\"after\":{\"bytes\":[98,139,193,228,148,193,245,40,183,31,189,173,3,26,250,220]}}]"
                   },
                   {
@@ -189,7 +189,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.444,
+                      "seconds":  0.422,
                       "output":  "PASS A7 bundle and maintenance regressions"
                   },
                   {
@@ -197,23 +197,23 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.773,
-                      "output":  "{\"workload\":{\"files\":32,\"bytes\":4096,\"rounds\":3,\"seed\":42,\"root\":\"F:\\\\kokob\\\\.zig-cache\\\\phase13-windows-86ff74dccb4141c4952050cad4c2cb18\\\\benchmark\"},\"samples\":[{\"round\":0,\"seconds\":0.541216,\"changes\":0,\"reused_revisions\":0},{\"round\":1,\"seconds\":0.0606045,\"changes\":1,\"reused_revisions\":31},{\"round\":2,\"seconds\":0.0569019,\"changes\":1,\"reused_revisions\":31}],\"restore_seconds\":0.0658188}"
+                      "seconds":  0.421,
+                      "output":  "{\"workload\":{\"files\":32,\"bytes\":4096,\"rounds\":3,\"seed\":42,\"root\":\"F:\\\\kokob\\\\.zig-cache\\\\phase13-windows-d998b254c3d84084b85ca6ecf7d005b3\\\\benchmark\"},\"samples\":[{\"round\":0,\"seconds\":0.2765662,\"changes\":0,\"reused_revisions\":0},{\"round\":1,\"seconds\":0.0237486,\"changes\":1,\"reused_revisions\":31},{\"round\":2,\"seconds\":0.0215401,\"changes\":1,\"reused_revisions\":31}],\"restore_seconds\":0.0589101}"
                   },
                   {
                       "name":  "bstate_longrun_smoke",
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  5.077,
-                      "output":  "{\"workload\":{\"checkpoints\":100,\"files\":8,\"bytes\":256,\"rollback_every\":25,\"root\":\"F:\\\\kokob\\\\.zig-cache\\\\phase13-windows-86ff74dccb4141c4952050cad4c2cb18\\\\longrun\"},\"verified_rollbacks\":4,\"all_reconstructed\":true,\"elapsed_seconds\":5.0437935,\"rollback_seconds\":0.07783390000000001}"
+                      "seconds":  2.117,
+                      "output":  "{\"workload\":{\"checkpoints\":100,\"files\":8,\"bytes\":256,\"rollback_every\":25,\"root\":\"F:\\\\kokob\\\\.zig-cache\\\\phase13-windows-d998b254c3d84084b85ca6ecf7d005b3\\\\longrun\"},\"verified_rollbacks\":4,\"all_reconstructed\":true,\"elapsed_seconds\":2.0906819,\"rollback_seconds\":0.0776271,\"latency_samples\":100,\"sample_stride\":1,\"latency\":{\"total\":{\"p50\":0.019161,\"p95\":0.0238568,\"p99\":0.0314044,\"max\":0.0682593},\"write\":{\"p50\":0.0007596,\"p95\":0.0010013,\"p99\":0.0010344,\"max\":0.0010595},\"load_manifest\":{\"p50\":0.0006750999999999999,\"p95\":0.0008590000000000001,\"p99\":0.0008914999999999999,\"max\":0.0009842000000000002},\"capture_publish\":{\"p50\":0.0175641,\"p95\":0.0224198,\"p99\":0.0302416,\"max\":0.0674783},\"rollback\":{\"p50\":0.0192985,\"p95\":0.020266,\"p99\":0.020266,\"max\":0.020266}},\"interval_samples\":[{\"checkpoint\":1,\"total_seconds\":0.0682593,\"write_seconds\":0.0007658,\"load_seconds\":0.000015200000000000044,\"capture_seconds\":0.0674783},{\"checkpoint\":2,\"total_seconds\":0.0181599,\"write_seconds\":0.0007428,\"load_seconds\":0.0004868,\"capture_seconds\":0.0169303},{\"checkpoint\":3,\"total_seconds\":0.0314044,\"write_seconds\":0.0007237,\"load_seconds\":0.0004391000000000001,\"capture_seconds\":0.0302416},{\"checkpoint\":4,\"total_seconds\":0.0176491,\"write_seconds\":0.0007435,\"load_seconds\":0.00045699999999999994,\"capture_seconds\":0.0164486},{\"checkpoint\":5,\"total_seconds\":0.0185226,\"write_seconds\":0.0007633,\"load_seconds\":0.0004311,\"capture_seconds\":0.0173282},{\"checkpoint\":6,\"total_seconds\":0.0203311,\"write_seconds\":0.000713,\"load_seconds\":0.0004278,\"capture_seconds\":0.0191903},{\"checkpoint\":7,\"total_seconds\":0.0216381,\"write_seconds\":0.000735,\"load_seconds\":0.0004182999999999999,\"capture_seconds\":0.0204848},{\"checkpoint\":8,\"total_seconds\":0.0208412,\"write_seconds\":0.0007439,\"load_seconds\":0.0004162999999999999,\"capture_seconds\":0.019681},{\"checkpoint\":9,\"total_seconds\":0.0205059,\"write_seconds\":0.0007308,\"load_seconds\":0.0005135000000000001,\"capture_seconds\":0.0192616},{\"checkpoint\":10,\"total_seconds\":0.0184233,\"write_seconds\":0.0007443,\"load_seconds\":0.0005026,\"capture_seconds\":0.0171764},{\"checkpoint\":11,\"total_seconds\":0.0165409,\"write_seconds\":0.0007646,\"load_seconds\":0.0004923,\"capture_seconds\":0.015284},{\"checkpoint\":12,\"total_seconds\":0.0176082,\"write_seconds\":0.0007582,\"load_seconds\":0.0005423,\"capture_seconds\":0.0163077},{\"checkpoint\":13,\"total_seconds\":0.0185525,\"write_seconds\":0.0007484,\"load_seconds\":0.0004946,\"capture_seconds\":0.0173095},{\"checkpoint\":14,\"total_seconds\":0.0215039,\"write_seconds\":0.0007996,\"load_seconds\":0.0004826,\"capture_seconds\":0.0202217},{\"checkpoint\":15,\"total_seconds\":0.0174043,\"write_seconds\":0.0007946,\"load_seconds\":0.0006010999999999999,\"capture_seconds\":0.0160086},{\"checkpoint\":16,\"total_seconds\":0.0232493,\"write_seconds\":0.0007422,\"load_seconds\":0.0004693999999999999,\"capture_seconds\":0.0220377},{\"checkpoint\":17,\"total_seconds\":0.0187603,\"write_seconds\":0.0008031,\"load_seconds\":0.0006536000000000001,\"capture_seconds\":0.0173036},{\"checkpoint\":18,\"total_seconds\":0.0191697,\"write_seconds\":0.0010112,\"load_seconds\":0.0006088999999999999,\"capture_seconds\":0.0175496},{\"checkpoint\":19,\"total_seconds\":0.0238568,\"write_seconds\":0.0007619,\"load_seconds\":0.0006750999999999999,\"capture_seconds\":0.0224198},{\"checkpoint\":20,\"total_seconds\":0.0223765,\"write_seconds\":0.0008406,\"load_seconds\":0.0006808,\"capture_seconds\":0.0208551},{\"checkpoint\":21,\"total_seconds\":0.0211791,\"write_seconds\":0.0007622,\"load_seconds\":0.0006839000000000001,\"capture_seconds\":0.019733},{\"checkpoint\":22,\"total_seconds\":0.0246436,\"write_seconds\":0.0007842,\"load_seconds\":0.0006892,\"capture_seconds\":0.0231702},{\"checkpoint\":23,\"total_seconds\":0.0206959,\"write_seconds\":0.0008672,\"load_seconds\":0.0007267,\"capture_seconds\":0.019102},{\"checkpoint\":24,\"total_seconds\":0.0236975,\"write_seconds\":0.0008262,\"load_seconds\":0.0006592,\"capture_seconds\":0.0222121},{\"checkpoint\":25,\"total_seconds\":0.019692,\"write_seconds\":0.0008333,\"load_seconds\":0.0007437,\"capture_seconds\":0.018115},{\"checkpoint\":26,\"total_seconds\":0.0241987,\"write_seconds\":0.0008025,\"load_seconds\":0.0005660999999999999,\"capture_seconds\":0.0228301},{\"checkpoint\":27,\"total_seconds\":0.019987,\"write_seconds\":0.0008357,\"load_seconds\":0.0007826,\"capture_seconds\":0.0183687},{\"checkpoint\":28,\"total_seconds\":0.0235431,\"write_seconds\":0.0008656,\"load_seconds\":0.0007547000000000001,\"capture_seconds\":0.0219228},{\"checkpoint\":29,\"total_seconds\":0.01757,\"write_seconds\":0.0007484,\"load_seconds\":0.0005646,\"capture_seconds\":0.016257},{\"checkpoint\":30,\"total_seconds\":0.0217444,\"write_seconds\":0.0007682,\"load_seconds\":0.0006905999999999999,\"capture_seconds\":0.0202856},{\"checkpoint\":31,\"total_seconds\":0.0210943,\"write_seconds\":0.0007671,\"load_seconds\":0.0007066,\"capture_seconds\":0.0196206},{\"checkpoint\":32,\"total_seconds\":0.0177975,\"write_seconds\":0.0007905,\"load_seconds\":0.0005782000000000001,\"capture_seconds\":0.0164288},{\"checkpoint\":33,\"total_seconds\":0.017941,\"write_seconds\":0.0007225,\"load_seconds\":0.0005723,\"capture_seconds\":0.0166462},{\"checkpoint\":34,\"total_seconds\":0.0203319,\"write_seconds\":0.0007475,\"load_seconds\":0.0005851,\"capture_seconds\":0.0189993},{\"checkpoint\":35,\"total_seconds\":0.0173465,\"write_seconds\":0.0009617,\"load_seconds\":0.0005646,\"capture_seconds\":0.0158202},{\"checkpoint\":36,\"total_seconds\":0.0243896,\"write_seconds\":0.0007939,\"load_seconds\":0.0005703999999999999,\"capture_seconds\":0.0230253},{\"checkpoint\":37,\"total_seconds\":0.0217043,\"write_seconds\":0.0007616,\"load_seconds\":0.0006446000000000001,\"capture_seconds\":0.0202981},{\"checkpoint\":38,\"total_seconds\":0.0166343,\"write_seconds\":0.0007559,\"load_seconds\":0.000625,\"capture_seconds\":0.0152534},{\"checkpoint\":39,\"total_seconds\":0.0173686,\"write_seconds\":0.0007276,\"load_seconds\":0.0006255000000000001,\"capture_seconds\":0.0160155},{\"checkpoint\":40,\"total_seconds\":0.0168568,\"write_seconds\":0.0007582,\"load_seconds\":0.00064,\"capture_seconds\":0.0154586},{\"checkpoint\":41,\"total_seconds\":0.0171685,\"write_seconds\":0.0006921,\"load_seconds\":0.0005955000000000001,\"capture_seconds\":0.0158809},{\"checkpoint\":42,\"total_seconds\":0.017397,\"write_seconds\":0.0007718,\"load_seconds\":0.0006582000000000001,\"capture_seconds\":0.015967},{\"checkpoint\":43,\"total_seconds\":0.017208,\"write_seconds\":0.0010138,\"load_seconds\":0.0006034999999999999,\"capture_seconds\":0.0155907},{\"checkpoint\":44,\"total_seconds\":0.0174931,\"write_seconds\":0.0007359,\"load_seconds\":0.0005916999999999999,\"capture_seconds\":0.0161655},{\"checkpoint\":45,\"total_seconds\":0.0236024,\"write_seconds\":0.0007557,\"load_seconds\":0.0006199,\"capture_seconds\":0.0222268},{\"checkpoint\":46,\"total_seconds\":0.0230103,\"write_seconds\":0.0007491,\"load_seconds\":0.0005856999999999999,\"capture_seconds\":0.0216755},{\"checkpoint\":47,\"total_seconds\":0.0210774,\"write_seconds\":0.0007687,\"load_seconds\":0.0007567000000000001,\"capture_seconds\":0.019552},{\"checkpoint\":48,\"total_seconds\":0.0170158,\"write_seconds\":0.0007369,\"load_seconds\":0.0007387000000000001,\"capture_seconds\":0.0155402},{\"checkpoint\":49,\"total_seconds\":0.0168569,\"write_seconds\":0.0007193,\"load_seconds\":0.0006011,\"capture_seconds\":0.0155365},{\"checkpoint\":50,\"total_seconds\":0.0168832,\"write_seconds\":0.0007346,\"load_seconds\":0.0006066000000000001,\"capture_seconds\":0.015542},{\"checkpoint\":51,\"total_seconds\":0.0168227,\"write_seconds\":0.0007388,\"load_seconds\":0.0006694000000000001,\"capture_seconds\":0.0154145},{\"checkpoint\":52,\"total_seconds\":0.0212324,\"write_seconds\":0.0010013,\"load_seconds\":0.0006479999999999999,\"capture_seconds\":0.0195831},{\"checkpoint\":53,\"total_seconds\":0.0177406,\"write_seconds\":0.00076,\"load_seconds\":0.0006849,\"capture_seconds\":0.0162957},{\"checkpoint\":54,\"total_seconds\":0.0198093,\"write_seconds\":0.0007201,\"load_seconds\":0.0006169000000000001,\"capture_seconds\":0.0184723},{\"checkpoint\":55,\"total_seconds\":0.0207597,\"write_seconds\":0.0007258,\"load_seconds\":0.0006287,\"capture_seconds\":0.0194052},{\"checkpoint\":56,\"total_seconds\":0.021457,\"write_seconds\":0.0007465,\"load_seconds\":0.0006547,\"capture_seconds\":0.0200558},{\"checkpoint\":57,\"total_seconds\":0.017332,\"write_seconds\":0.0007832,\"load_seconds\":0.0007033,\"capture_seconds\":0.0158455},{\"checkpoint\":58,\"total_seconds\":0.0173759,\"write_seconds\":0.0007419,\"load_seconds\":0.0006387999999999999,\"capture_seconds\":0.0159952},{\"checkpoint\":59,\"total_seconds\":0.017818,\"write_seconds\":0.0010344,\"load_seconds\":0.0007245999999999999,\"capture_seconds\":0.016059},{\"checkpoint\":60,\"total_seconds\":0.0204068,\"write_seconds\":0.0007344,\"load_seconds\":0.0006432000000000001,\"capture_seconds\":0.0190292},{\"checkpoint\":61,\"total_seconds\":0.0174301,\"write_seconds\":0.0007183,\"load_seconds\":0.0006572,\"capture_seconds\":0.0160546},{\"checkpoint\":62,\"total_seconds\":0.0208058,\"write_seconds\":0.0007205,\"load_seconds\":0.0006552000000000001,\"capture_seconds\":0.0194301},{\"checkpoint\":63,\"total_seconds\":0.0210713,\"write_seconds\":0.0007606,\"load_seconds\":0.0006766000000000001,\"capture_seconds\":0.0196341},{\"checkpoint\":64,\"total_seconds\":0.01763,\"write_seconds\":0.0007734,\"load_seconds\":0.0006566,\"capture_seconds\":0.0162},{\"checkpoint\":65,\"total_seconds\":0.0203429,\"write_seconds\":0.0007287,\"load_seconds\":0.0008555,\"capture_seconds\":0.0187587},{\"checkpoint\":66,\"total_seconds\":0.0166,\"write_seconds\":0.0007596,\"load_seconds\":0.0007091999999999999,\"capture_seconds\":0.0151312},{\"checkpoint\":67,\"total_seconds\":0.0207845,\"write_seconds\":0.0007752,\"load_seconds\":0.0007852,\"capture_seconds\":0.0192241},{\"checkpoint\":68,\"total_seconds\":0.0171908,\"write_seconds\":0.0007802,\"load_seconds\":0.000681,\"capture_seconds\":0.0157296},{\"checkpoint\":69,\"total_seconds\":0.0170505,\"write_seconds\":0.0007105,\"load_seconds\":0.0006697000000000001,\"capture_seconds\":0.0156703},{\"checkpoint\":70,\"total_seconds\":0.0171855,\"write_seconds\":0.0007317,\"load_seconds\":0.0006782,\"capture_seconds\":0.0157756},{\"checkpoint\":71,\"total_seconds\":0.0208208,\"write_seconds\":0.0010158,\"load_seconds\":0.00073,\"capture_seconds\":0.019075},{\"checkpoint\":72,\"total_seconds\":0.0215708,\"write_seconds\":0.0008146,\"load_seconds\":0.0007279000000000001,\"capture_seconds\":0.0200283},{\"checkpoint\":73,\"total_seconds\":0.017061,\"write_seconds\":0.0008053,\"load_seconds\":0.0007719,\"capture_seconds\":0.0154838},{\"checkpoint\":74,\"total_seconds\":0.0213055,\"write_seconds\":0.0007921,\"load_seconds\":0.0007225,\"capture_seconds\":0.0197909},{\"checkpoint\":75,\"total_seconds\":0.0207215,\"write_seconds\":0.0007373,\"load_seconds\":0.0007023999999999999,\"capture_seconds\":0.0192818},{\"checkpoint\":76,\"total_seconds\":0.0174404,\"write_seconds\":0.0008026,\"load_seconds\":0.0007903,\"capture_seconds\":0.0158475},{\"checkpoint\":77,\"total_seconds\":0.0179513,\"write_seconds\":0.0008674,\"load_seconds\":0.0007724,\"capture_seconds\":0.0163115},{\"checkpoint\":78,\"total_seconds\":0.0177503,\"write_seconds\":0.0007389,\"load_seconds\":0.0007549,\"capture_seconds\":0.0162565},{\"checkpoint\":79,\"total_seconds\":0.0207539,\"write_seconds\":0.0007555,\"load_seconds\":0.0007907,\"capture_seconds\":0.0192077},{\"checkpoint\":80,\"total_seconds\":0.0216683,\"write_seconds\":0.0007416,\"load_seconds\":0.0007566999999999999,\"capture_seconds\":0.02017},{\"checkpoint\":81,\"total_seconds\":0.0207444,\"write_seconds\":0.0007369,\"load_seconds\":0.0007763,\"capture_seconds\":0.0192312},{\"checkpoint\":82,\"total_seconds\":0.0219382,\"write_seconds\":0.0007752,\"load_seconds\":0.0008914999999999999,\"capture_seconds\":0.0202715},{\"checkpoint\":83,\"total_seconds\":0.017586,\"write_seconds\":0.0007531,\"load_seconds\":0.0008029000000000001,\"capture_seconds\":0.01603},{\"checkpoint\":84,\"total_seconds\":0.0170724,\"write_seconds\":0.0010595,\"load_seconds\":0.0007524000000000001,\"capture_seconds\":0.0152605},{\"checkpoint\":85,\"total_seconds\":0.0176641,\"write_seconds\":0.0007215,\"load_seconds\":0.0007468999999999999,\"capture_seconds\":0.0161957},{\"checkpoint\":86,\"total_seconds\":0.019161,\"write_seconds\":0.0007637,\"load_seconds\":0.0007932,\"capture_seconds\":0.0176041},{\"checkpoint\":87,\"total_seconds\":0.0192337,\"write_seconds\":0.0008655,\"load_seconds\":0.0007951,\"capture_seconds\":0.0175731},{\"checkpoint\":88,\"total_seconds\":0.0218905,\"write_seconds\":0.0007331,\"load_seconds\":0.0008127,\"capture_seconds\":0.0203447},{\"checkpoint\":89,\"total_seconds\":0.0175518,\"write_seconds\":0.0007679,\"load_seconds\":0.0008105,\"capture_seconds\":0.0159734},{\"checkpoint\":90,\"total_seconds\":0.0177493,\"write_seconds\":0.0007517,\"load_seconds\":0.0008374,\"capture_seconds\":0.0161602},{\"checkpoint\":91,\"total_seconds\":0.0209207,\"write_seconds\":0.0007857,\"load_seconds\":0.0009842000000000002,\"capture_seconds\":0.0191508},{\"checkpoint\":92,\"total_seconds\":0.0220101,\"write_seconds\":0.0007542,\"load_seconds\":0.0008201,\"capture_seconds\":0.0204358},{\"checkpoint\":93,\"total_seconds\":0.0174572,\"write_seconds\":0.0007575,\"load_seconds\":0.0008592,\"capture_seconds\":0.0158405},{\"checkpoint\":94,\"total_seconds\":0.0191569,\"write_seconds\":0.0007608,\"load_seconds\":0.000832,\"capture_seconds\":0.0175641},{\"checkpoint\":95,\"total_seconds\":0.0194131,\"write_seconds\":0.0007846,\"load_seconds\":0.0008382,\"capture_seconds\":0.0177903},{\"checkpoint\":96,\"total_seconds\":0.0210554,\"write_seconds\":0.0007441,\"load_seconds\":0.0008409,\"capture_seconds\":0.0194704},{\"checkpoint\":97,\"total_seconds\":0.017252,\"write_seconds\":0.0007334,\"load_seconds\":0.0008309,\"capture_seconds\":0.0156877},{\"checkpoint\":98,\"total_seconds\":0.0179577,\"write_seconds\":0.0008053,\"load_seconds\":0.0008590000000000001,\"capture_seconds\":0.0162934},{\"checkpoint\":99,\"total_seconds\":0.0186302,\"write_seconds\":0.0008626,\"load_seconds\":0.0008698,\"capture_seconds\":0.0168978},{\"checkpoint\":100,\"total_seconds\":0.0188912,\"write_seconds\":0.000745,\"load_seconds\":0.0008822000000000001,\"capture_seconds\":0.017264}]}"
                   },
                   {
                       "name":  "windows_filesystem_native",
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.619,
+                      "seconds":  0.588,
                       "output":  "{\"status\":\"PASS\",\"entries_before\":7,\"restore_files_checked\":7,\"case_collision\":\"CASE_INSENSITIVE_COLLISION\",\"reserved_name\":\"REJECTED\",\"long_path\":\"UNSUPPORTED_OR_REJECTED\",\"hard_link\":\"PASS\",\"symbolic_link\":\"BLOCKED_NO_PRIVILEGE_OR_DEVELOPER_MODE\",\"unicode_and_spaces\":\"PASS\",\"hidden_file\":\"PASS\",\"empty_file\":\"PASS\"}"
                   },
                   {
@@ -221,7 +221,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  5.458,
+                      "seconds":  5.442,
                       "output":  "{\"status\":\"PASS\",\"first_exit\":\"completed\",\"competing_session_exit\":1,\"expected\":\"exclusive writer lock rejected competing session\"}"
                   },
                   {
@@ -229,24 +229,24 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  1.109,
-                      "output":  "warning: this platform does not provide KokoB directory metadata sync; file contents are synced, but create/rename power-loss durability is not guaranteed\ninitialized KokoB store at F:\\kokob\\.zig-cache\\phase13-windows-86ff74dccb4141c4952050cad4c2cb18\\crash\\store\nwarning: this platform does not provide KokoB directory metadata sync; file contents are synced, but create/rename power-loss durability is not guaranteed\nstored stable (24 bytes, sha256:19b03a7d07b3f6dc57791889c23abee5372c51031067bda37f843174d3c827e3)\nwarning: this platform does not provide KokoB directory metadata sync; file contents are synced, but create/rename power-loss durability is not guaranteed\ninitialized KokoB store at F:\\kokob\\.zig-cache\\phase13-windows-86ff74dccb4141c4952050cad4c2cb18\\crash\\store\n{\"status\":\"PASS\",\"child_exit\":null,\"verify_exit\":4,\"verify_status\":\"degraded\",\"missing\":0,\"corrupt\":0,\"unexpected\":0,\"note\":\"process termination only; not OS crash or power-loss evidence\"}"
+                      "seconds":  0.967,
+                      "output":  "warning: this platform does not provide KokoB directory metadata sync; file contents are synced, but create/rename power-loss durability is not guaranteed\ninitialized KokoB store at F:\\kokob\\.zig-cache\\phase13-windows-d998b254c3d84084b85ca6ecf7d005b3\\crash\\store\nwarning: this platform does not provide KokoB directory metadata sync; file contents are synced, but create/rename power-loss durability is not guaranteed\nstored stable (24 bytes, sha256:19b03a7d07b3f6dc57791889c23abee5372c51031067bda37f843174d3c827e3)\nwarning: this platform does not provide KokoB directory metadata sync; file contents are synced, but create/rename power-loss durability is not guaranteed\ninitialized KokoB store at F:\\kokob\\.zig-cache\\phase13-windows-d998b254c3d84084b85ca6ecf7d005b3\\crash\\store\n{\"status\":\"PASS\",\"child_exit\":null,\"verify_exit\":4,\"verify_status\":\"degraded\",\"missing\":0,\"corrupt\":0,\"unexpected\":0,\"note\":\"process termination only; not OS crash or power-loss evidence\"}"
                   },
                   {
                       "name":  "windows_mcp_stdio_e2e",
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.393,
-                      "output":  "{\"status\":\"PASS\",\"initialize\":\"PASS\",\"notification\":\"PASS\",\"unknown_argument\":\"REJECTED\",\"checkpoint\":\"PASS\",\"diff\":\"PASS\",\"verify\":\"degraded\",\"workspace\":\"F:\\\\kokob\\\\.zig-cache\\\\phase13-windows-86ff74dccb4141c4952050cad4c2cb18\\\\mcp\\\\workspace with spaces å·¥ä½œ\"}"
+                      "seconds":  0.333,
+                      "output":  "{\"status\":\"PASS\",\"initialize\":\"PASS\",\"notification\":\"PASS\",\"unknown_argument\":\"REJECTED\",\"checkpoint\":\"PASS\",\"diff\":\"PASS\",\"verify\":\"degraded\",\"workspace\":\"F:\\\\kokob\\\\.zig-cache\\\\phase13-windows-d998b254c3d84084b85ca6ecf7d005b3\\\\mcp\\\\workspace with spaces å·¥ä½œ\"}"
                   },
                   {
                       "name":  "native_verifier",
                       "status":  "BLOCKED",
                       "required":  true,
                       "exit_code":  1,
-                      "seconds":  6.308,
-                      "output":  "{\"status\":\"FAIL\",\"runner\":\"kokob-verify\",\"toolchain\":\"zig\",\"passed\":7,\"failed\":2,\"blocked\":0,\"cases\":[{\"name\":\"architecture\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1489925},{\"name\":\"core_build\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1044792},{\"name\":\"core_unit_tests\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1038248},{\"name\":\"core_zstd_build\",\"status\":\"FAIL\",\"exit_code\":1,\"seconds\":0.0849019},{\"name\":\"core_zstd_tests\",\"status\":\"FAIL\",\"exit_code\":1,\"seconds\":0.0845747},{\"name\":\"bstate_build\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1323718},{\"name\":\"bstate_unit_tests\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1073686},{\"name\":\"bstate_benchmark_smoke\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.2464076},{\"name\":\"bstate_longrun_smoke\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":5.2858335}],\"linux_crash_matrix\":{\"status\":\"not-run\",\"reason\":\"manual workflow only\"}}"
+                      "seconds":  4.529,
+                      "output":  "{\"status\":\"FAIL\",\"runner\":\"kokob-verify\",\"toolchain\":\"zig\",\"passed\":7,\"failed\":2,\"blocked\":0,\"cases\":[{\"name\":\"architecture\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1488096},{\"name\":\"core_build\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1018306},{\"name\":\"core_unit_tests\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1009975},{\"name\":\"core_zstd_build\",\"status\":\"FAIL\",\"exit_code\":1,\"seconds\":0.0842606},{\"name\":\"core_zstd_tests\",\"status\":\"FAIL\",\"exit_code\":1,\"seconds\":0.0849162},{\"name\":\"bstate_build\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1319515},{\"name\":\"bstate_unit_tests\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1015892},{\"name\":\"bstate_benchmark_smoke\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.2760735},{\"name\":\"bstate_longrun_smoke\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":3.489378}],\"linux_crash_matrix\":{\"status\":\"not-run\",\"reason\":\"manual workflow only\"}}"
                   },
                   {
                       "name":  "system_benchmark_smoke",

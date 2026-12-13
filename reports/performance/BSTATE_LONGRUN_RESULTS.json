@@ -1,0 +1,18 @@
+{
+  "schema": "kokob.bstate-longrun-results.v2",
+  "tested_commit": "20bc28036af6602a6fbc9a522637ba28dac3159e",
+  "host": {"os": "Windows 10 Pro 19045", "filesystem": "NTFS", "cpu": "AMD Ryzen 9 5900X", "logical_processors": 24, "build_mode": "ReleaseFast", "bytes_per_file": 256, "files": 8, "rollback_policy": "fresh restore plus byte comparison at deterministic checkpoints"},
+  "cases": [
+    {"checkpoints": 100, "elapsed_seconds": 5.1452737, "verified_rollbacks": 4, "all_reconstructed": true, "status": "PASS", "variant": "before_wal_handle_reuse"},
+    {"checkpoints": 1000, "elapsed_seconds": 47.9924112, "verified_rollbacks": 10, "all_reconstructed": true, "status": "PASS", "variant": "before_wal_handle_reuse"},
+    {"checkpoints": 1000, "elapsed_seconds": 20.3713372, "verified_rollbacks": 10, "all_reconstructed": true, "status": "PASS", "variant": "after_wal_handle_reuse", "p50_seconds": 0.0189764, "p95_seconds": 0.0228663, "p99_seconds": 0.0415809},
+    {"checkpoints": 5000, "elapsed_seconds": 109.4181508, "verified_rollbacks": 10, "all_reconstructed": true, "status": "PASS", "variant": "after_wal_handle_reuse", "p50_seconds": 0.0217054, "p95_seconds": 0.02536, "p99_seconds": 0.0309064},
+    {"checkpoints": 10000, "elapsed_seconds": 245.9717268, "verified_rollbacks": 10, "all_reconstructed": true, "status": "PASS", "variant": "after_wal_handle_reuse", "p50_seconds": 0.0240435, "p95_seconds": 0.0301952, "p99_seconds": 0.0335588}
+  ],
+  "blocked_cases": [
+    {"checkpoints": 25000, "status": "BLOCKED", "error": "VersionJournalLimit", "observed": "The current 32 MiB / 65,536-event Core version journal envelope was reached after approximately 11 minutes; no 25k PASS is claimed."},
+    {"checkpoints": 50000, "status": "NOT_RUN", "reason": "Blocked by the same current version-journal envelope."},
+    {"checkpoints": 100000, "status": "NOT_RUN", "reason": "Blocked by the same current version-journal envelope and unsafe runtime duration."}
+  ],
+  "integrity": "Every completed case reported all_reconstructed=true and verified deterministic historical rollback bytes. No storage semantics were weakened."
+}

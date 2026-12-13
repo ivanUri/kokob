@@ -1,7 +1,8 @@
 {
   "schema": "kokob.windows-performance.v1",
   "status": "PARTIAL",
-  "tested_commit": "ff2339758bb04deb84e2e2ed2943076cbc9e4847",
+  "tested_commit": "20bc28036af6602a6fbc9a522637ba28dac3159e",
+  "core_p1_source_commit": "ff2339758bb04deb84e2e2ed2943076cbc9e4847",
   "host": {
     "os": "Microsoft Windows 10 Pro 10.0.19045",
     "cpu": "AMD Ryzen 9 5900X 12-Core Processor",
@@ -43,7 +44,8 @@
     "reused_revisions": [0, 999, 999],
     "restore_seconds": 3.3593428,
     "observed_tree_bytes": 13430706,
-    "integrity": "All generated and restored bytes matched the native benchmark checks."
+    "integrity": "All generated and restored bytes matched the native benchmark checks.",
+    "longrun_scalability": "See BSTATE_LONGRUN_RESULTS.json for 100/1000/5000/10000 retained-checkpoint runs and the measured WAL-handle reuse improvement."
   },
   "historical_comparison": {
     "macos_reference": "reports/performance/PERFORMANCE_BASELINE.md and prior hardening reports",

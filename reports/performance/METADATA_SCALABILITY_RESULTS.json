@@ -1,0 +1,13 @@
+{
+  "schema": "kokob.metadata-research-scalability.v1",
+  "tested_commit": "20bc28036af6602a6fbc9a522637ba28dac3159e",
+  "host": "Windows 10 Pro 19045 / NTFS / ReleaseFast",
+  "batch_size": 128,
+  "cases": [
+    {"objects": 2000, "baseline_seconds": 0.0003263, "reclamation_seconds": 0.0050065, "incremental_seconds": 0.0049685, "baseline_clone_entry_bytes": 245760, "reclamation_peak_node_bytes": 174680, "incremental_peak_node_bytes": 174680, "all_reconstructed": true, "incremental_all_reconstructed": true},
+    {"objects": 10000, "baseline_seconds": 0.0072284, "reclamation_seconds": 0.0231726, "incremental_seconds": 0.0251273, "baseline_clone_entry_bytes": 6309888, "reclamation_peak_node_bytes": 814680, "incremental_peak_node_bytes": 814680, "all_reconstructed": true, "incremental_all_reconstructed": true},
+    {"objects": 100000, "baseline_seconds": 0.6488456, "reclamation_seconds": 0.2344182, "incremental_seconds": 0.244776, "baseline_clone_entry_bytes": 625399808, "reclamation_peak_node_bytes": 8014640, "incremental_peak_node_bytes": 8014640, "all_reconstructed": true, "incremental_all_reconstructed": true}
+  ],
+  "million_object_case": {"status": "NOT_RUN", "reason": "The full-clone comparison grows quadratically and would create an unsafe allocation/time envelope on this host."},
+  "conclusion": "SE13/SE14 research structures reconstruct correctly through 100,000 objects and use substantially less peak node memory than the full-clone accounting model. They remain research-only and are not integrated into Core."
+}

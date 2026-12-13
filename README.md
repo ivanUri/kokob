@@ -565,3 +565,18 @@ session runs leave an atomic durable phase journal.
 
 Measured 1,000- and 10,000-file evidence, plus open durability gates, is in
 [`HARDENING_01_CORRECTNESS_SCALE.md`](reports/verification/HARDENING_01_CORRECTNESS_SCALE.md).
+
+## Windows Phase 13 completion and release status
+
+At implementation commit `20bc28036af6602a6fbc9a522637ba28dac3159e`, the
+reusable Windows verification runner recorded 25 PASS, 0 FAIL and 4 BLOCKED.
+Native BState exact reconstruction passed through 10,000 retained
+checkpoints. Reusing the WAL handle reduced the 1,000-checkpoint workload by
+57.5% without changing durability policy. SE13/SE14 research verification
+reached 100,000 objects.
+
+This branch is not release-certified: Zstd is unavailable on the host,
+Windows directory sync remains degraded, process-kill is not power-loss
+evidence, and the current version journal bounds longer histories. Details are
+in [`reports/RELEASE_READINESS.md`](reports/RELEASE_READINESS.md) and
+[`reports/performance/BSTATE_LONGRUN_SCALABILITY.md`](reports/performance/BSTATE_LONGRUN_SCALABILITY.md).
