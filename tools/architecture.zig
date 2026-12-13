@@ -48,7 +48,9 @@ fn checkFile(
         _ = std.ascii.lowerString(lower_path, path);
         const research = std.mem.indexOf(u8, lower_path, "research") != null or
             std.mem.indexOf(u8, lower_path, "bench") != null;
-        if (name.len == 7 and std.mem.eql(u8, name, "chunker") and research) continue;
+        if (research and
+            ((name.len == 7 and std.mem.eql(u8, name, "chunker")) or
+                (name.len == 20 and std.mem.eql(u8, name, "metadata_reclamation")))) continue;
         if (app and std.mem.eql(u8, name, "kokob")) continue;
         const parent = std.fs.path.dirname(path) orelse ".";
         const target = try std.fs.path.resolve(a, &.{ parent, name });

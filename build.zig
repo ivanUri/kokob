@@ -67,11 +67,19 @@ pub fn build(b: *std.Build) void {
         .name = "kokob-metadata-research-bench",
         .root_module = b.createModule(.{ .root_source_file = b.path("examples/metadata_research_benchmark.zig"), .target = target, .optimize = optimize }),
     });
-    metadata_research_bench.root_module.addImport("metadata_reclamation", b.createModule(.{
+    const metadata_reclamation = b.createModule(.{
         .root_source_file = b.path("src/research/metadata_reclamation.zig"),
         .target = target,
         .optimize = optimize,
-    }));
+    });
+    metadata_research_bench.root_module.addImport("metadata_reclamation", metadata_reclamation);
+    const incremental_metadata = b.createModule(.{
+        .root_source_file = b.path("src/research/incremental_metadata.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    incremental_metadata.addImport("metadata_reclamation", metadata_reclamation);
+    metadata_research_bench.root_module.addImport("incremental_metadata", incremental_metadata);
     const metadata_research_bench_install = b.addInstallArtifact(metadata_research_bench, .{});
     b.step("metadata-research-bench", "Run research-only metadata reclamation comparison").dependOn(&metadata_research_bench_install.step);
 

@@ -34,6 +34,7 @@ jobs:
         run: |
           zig build
           zig build test
+          (cd bstate && zig build && ./zig-out/bin/bstate-longrun --checkpoints 1000 --files 8 --bytes 1024 --rollback-every 100)
 
       - name: Cross-process writer lock
         shell: bash

@@ -57,6 +57,14 @@ pub fn build(b: *std.Build) void {
     });
     benchmark_module.addImport("kokob", dep.module("kokob"));
     b.installArtifact(b.addExecutable(.{ .name = "bstate-benchmark", .root_module = benchmark_module }));
+
+    const longrun_module = b.createModule(.{
+        .root_source_file = b.path("src/longrun.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    longrun_module.addImport("kokob", dep.module("kokob"));
+    b.installArtifact(b.addExecutable(.{ .name = "bstate-longrun", .root_module = longrun_module }));
     if (b.option(bool, "fuse", "Build Linux libfuse3 mount backend") orelse false) {
         if (target.result.os.tag != .linux) @panic("FUSE backend requires Linux");
         const mount = b.createModule(.{

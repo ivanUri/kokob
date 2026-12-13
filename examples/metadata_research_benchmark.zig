@@ -1,5 +1,6 @@
 const std = @import("std");
 const reclaim = @import("metadata_reclamation");
+const incremental = @import("incremental_metadata");
 
 const Result = struct {
     objects: usize,
@@ -12,7 +13,12 @@ const Result = struct {
     reclamation_peak_nodes: usize,
     reclamation_peak_node_bytes: usize,
     reclamation_final_nodes: usize,
+    incremental_seconds: f64,
+    incremental_peak_nodes: usize,
+    incremental_peak_node_bytes: usize,
+    incremental_final_nodes: usize,
     all_reconstructed: bool,
+    incremental_all_reconstructed: bool,
 };
 
 fn number(value: []const u8) !usize {
@@ -94,6 +100,35 @@ pub fn main(init: std.process.Init) !void {
     const final_nodes = engine.nodeCount();
     engine.release(root);
 
+    var incremental_engine = incremental.Engine.init(init.gpa);
+    defer incremental_engine.deinit();
+    var incremental_root = try incremental_engine.empty();
+    const incremental_start: i128 = @intCast(std.Io.Clock.Timestamp.now(init.io, .awake).raw.nanoseconds);
+    offset = 0;
+    while (offset < objects) {
+        const count = @min(batch_size, objects - offset);
+        const updates = try init.gpa.alloc(incremental.Entry, count);
+        defer init.gpa.free(updates);
+        for (0..count) |index| updates[index] = .{ .key = @intCast(offset + index), .value = @intCast(offset + index) };
+        const next = try incremental_engine.apply(incremental_root, updates);
+        incremental_engine.release(incremental_root);
+        incremental_root = next;
+        offset += count;
+    }
+    var incremental_reconstructed = true;
+    for (0..objects) |index| {
+        if (incremental.Engine.get(incremental_root, @intCast(index)) == null or
+            incremental.Engine.get(incremental_root, @intCast(index)).?.value != @as(u64, @intCast(index)))
+        {
+            incremental_reconstructed = false;
+            break;
+        }
+    }
+    const incremental_seconds = elapsedSeconds(incremental_start, @intCast(std.Io.Clock.Timestamp.now(init.io, .awake).raw.nanoseconds));
+    const incremental_peak_nodes = incremental_engine.peakNodeCount();
+    const incremental_final_nodes = incremental_engine.nodeCount();
+    incremental_engine.release(incremental_root);
+
     try writeJson(init, .{
         .objects = objects,
         .batch_size = batch_size,
@@ -105,6 +140,11 @@ pub fn main(init: std.process.Init) !void {
         .reclamation_peak_nodes = peak_nodes,
         .reclamation_peak_node_bytes = peak_nodes * reclaim.node_size,
         .reclamation_final_nodes = final_nodes,
+        .incremental_seconds = incremental_seconds,
+        .incremental_peak_nodes = incremental_peak_nodes,
+        .incremental_peak_node_bytes = incremental_peak_nodes * reclaim.node_size,
+        .incremental_final_nodes = incremental_final_nodes,
         .all_reconstructed = reconstructed,
+        .incremental_all_reconstructed = incremental_reconstructed,
     });
 }

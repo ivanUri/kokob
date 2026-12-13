@@ -60,6 +60,7 @@ pub fn main(init: std.process.Init) !void {
         .{ .cwd = bstate, .name = "bstate_build", .argv = &.{ "zig", "build" } },
         .{ .cwd = bstate, .name = "bstate_unit_tests", .argv = &.{ "zig", "build", "test" } },
         .{ .cwd = bstate, .name = "bstate_benchmark_smoke", .argv = &.{ "./zig-out/bin/bstate-benchmark", "--files", "8", "--bytes", "256", "--rounds", "3" } },
+        .{ .cwd = bstate, .name = "bstate_longrun_smoke", .argv = &.{ "./zig-out/bin/bstate-longrun", "--checkpoints", "100", "--files", "8", "--bytes", "256", "--rollback-every", "25" } },
     };
     for (commands) |command| try cases.append(init.gpa, try runCase(init.gpa, init.io, command.cwd, command.name, command.argv));
 

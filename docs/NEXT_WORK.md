@@ -507,3 +507,35 @@ and invalid-request fail-closed responses. Full MCP E2E passed through
 initialize, status, checkpoint-before, checkpoint-after, diff and verify; the
 diff reported `state.txt` as modified and verify returned `healthy` with exit
 code 0. BState tests passed 16/16.
+
+## Incremental metadata and long-running durability batch — 2026-12-13
+
+The next implementation gate follows the agreed order: reduce metadata clone
+cost, exercise thousands of BState checkpoints with exact rollback, then use
+the manual Linux crash matrix before any production storage-format expansion.
+
+- SE14 now wraps the existing SE13 persistent reclamation tree instead of
+  maintaining an unbounded parent-overlay lookup chain. It supports immutable
+  roots, bounded update batches, tombstones, explicit release, old-root
+  isolation and allocation-failure rollback. This is still research-only and
+  is not imported by Core.
+- `kokob-metadata-research-bench` now reports baseline clone work alongside
+  SE13 and SE14 node/time/reconstruction results.
+- `bstate-longrun` retains every checkpoint, performs deterministic mutations,
+  restores historical checkpoints into fresh directories and compares every
+  restored byte against the reference state. It accepts up to 5,000
+  checkpoints and is included in the native verifier smoke gate.
+- `.github/workflows/linux-crash-matrix.yml` remains `workflow_dispatch` only
+  and now includes a 1,000-checkpoint BState long-run gate before the crash
+  scripts. It has not been executed from macOS.
+
+Local evidence on macOS with Zig 0.17.1: direct SE14 tests 5/5 and the
+underlying reclamation tests 4/4 passed; the correctness profile passed 13/13
+and the native verifier passed 9/9. The 2,000-object ReleaseFast metadata
+benchmark reconstructed both models successfully; SE13/SE14 each peaked at
+4,368 nodes (174,720 node bytes), with 0.022598/0.017402 seconds respectively.
+The BState long-run benchmark reconstructed all bytes at 1,000 checkpoints in
+20.852 seconds and at 5,000 checkpoints in 204.265 seconds; each verified 10
+historical rollbacks. The Linux workflow remains unexecuted and is the required
+durability evidence before production-format expansion. No WAL authority,
+retention policy, production format, or Core integration changed.

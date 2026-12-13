@@ -15,8 +15,8 @@ def check(root):
         for name in IMPORT.findall(file.read_text(encoding="utf-8")):
             if name in EXTERNAL:
                 continue
-            # Research benchmarks may receive the chunker as a named Zig module.
-            if name == "chunker" and ("benchmark" in file.stem.lower() or "bench" in file.stem.lower() or any(part in {"bench", "benchmarks", "research"} for part in file.relative_to(src).parts[:-1])):
+            # Research modules and benchmarks may receive named Zig modules.
+            if name in {"chunker", "metadata_reclamation"} and ("benchmark" in file.stem.lower() or "bench" in file.stem.lower() or any(part in {"bench", "benchmarks", "research"} for part in file.relative_to(src).parts[:-1])):
                 continue
             target = (file.parent / name).resolve()
             if not target.is_relative_to(src):

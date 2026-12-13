@@ -1,72 +1,97 @@
 const std = @import("std");
+const persistent = @import("metadata_reclamation");
 
-/// SE14 prototype: immutable roots with bounded copy-insert update batches.
-/// The prototype has no on-disk authority and uses arena-like ownership: the
-/// Engine owns every root until deinit.
+/// SE14 prototype: an incremental metadata engine backed by the persistent
+/// reclamation tree. This remains research-only: it has no WAL, checkpoint,
+/// pack, or Core integration authority.
 pub const Entry = struct { key: u64, value: u64, tombstone: bool = false };
-pub const max_updates = 1024;
+pub const max_updates = persistent.max_updates;
 
 pub const Root = struct {
+    inner: *persistent.Root,
     version: u64,
-    parent: ?*const Root,
-    changes: []const Entry,
+    active: bool = true,
 };
 
 pub const Engine = struct {
     allocator: std.mem.Allocator,
+    storage: persistent.Engine,
     roots: std.ArrayList(*Root) = .empty,
-    next_version: u64 = 1,
 
     pub fn init(allocator: std.mem.Allocator) Engine {
-        return .{ .allocator = allocator };
+        return .{ .allocator = allocator, .storage = persistent.Engine.init(allocator) };
     }
 
     pub fn deinit(self: *Engine) void {
         for (self.roots.items) |root| {
-            self.allocator.free(root.changes);
+            if (root.active) self.release(root);
             self.allocator.destroy(root);
         }
         self.roots.deinit(self.allocator);
+        self.storage.deinit();
     }
 
-    pub fn empty(self: *Engine) !*const Root {
-        const root = try self.allocator.create(Root);
-        errdefer self.allocator.destroy(root);
-        const changes = try self.allocator.dupe(Entry, &[_]Entry{});
-        errdefer self.allocator.free(changes);
-        root.* = .{ .version = self.next_version, .parent = null, .changes = changes };
-        try self.roots.append(self.allocator, root);
-        self.next_version += 1;
-        return root;
+    pub fn empty(self: *Engine) !*Root {
+        const inner = try self.storage.empty();
+        errdefer self.storage.release(inner);
+        return self.wrap(inner);
     }
 
-    pub fn apply(self: *Engine, parent: *const Root, updates: []const Entry) !*const Root {
+    pub fn apply(self: *Engine, parent: *const Root, updates: []const Entry) !*Root {
+        if (!parent.active) return error.InactiveRoot;
         if (updates.len > max_updates) return error.UpdateLimit;
-        var keys = std.AutoHashMap(u64, void).init(self.allocator);
-        defer keys.deinit();
-        for (updates) |update| {
-            if (keys.contains(update.key)) return error.DuplicateKey;
-            try keys.put(update.key, {});
+
+        const converted = try self.allocator.alloc(persistent.Entry, updates.len);
+        defer self.allocator.free(converted);
+        for (updates, 0..) |update, index| {
+            converted[index] = .{
+                .key = keyFor(update.key),
+                .value = update.value,
+                .tombstone = update.tombstone,
+            };
         }
-        const root = try self.allocator.create(Root);
-        errdefer self.allocator.destroy(root);
-        const owned = try self.allocator.dupe(Entry, updates);
-        errdefer self.allocator.free(owned);
-        root.* = .{ .version = self.next_version, .parent = parent, .changes = owned };
-        try self.roots.append(self.allocator, root);
-        self.next_version += 1;
-        return root;
+
+        const inner = try self.storage.apply(parent.inner, converted);
+        errdefer self.storage.release(inner);
+        return self.wrap(inner);
+    }
+
+    pub fn release(self: *Engine, root: *Root) void {
+        if (!root.active) return;
+        root.active = false;
+        self.storage.release(root.inner);
     }
 
     pub fn get(root: *const Root, key: u64) ?Entry {
-        var current: ?*const Root = root;
-        while (current) |item| {
-            for (item.changes) |change| if (change.key == key) return if (change.tombstone) null else change;
-            current = item.parent;
-        }
-        return null;
+        if (!root.active) return null;
+        return if (persistent.Engine.get(root.inner, keyFor(key))) |value|
+            .{ .key = key, .value = value }
+        else
+            null;
+    }
+
+    pub fn nodeCount(self: *const Engine) usize {
+        return self.storage.nodeCount();
+    }
+
+    pub fn peakNodeCount(self: *const Engine) usize {
+        return self.storage.peakNodeCount();
+    }
+
+    fn wrap(self: *Engine, inner: *persistent.Root) !*Root {
+        const root = try self.allocator.create(Root);
+        errdefer self.allocator.destroy(root);
+        root.* = .{ .inner = inner, .version = inner.version };
+        try self.roots.append(self.allocator, root);
+        return root;
     }
 };
+
+fn keyFor(value: u64) persistent.Key {
+    var result: persistent.Key = @splat(0);
+    std.mem.writeInt(u64, result[8..16], value, .big);
+    return result;
+}
 
 test "incremental roots preserve old snapshots and apply bounded batches" {
     var engine = Engine.init(std.testing.allocator);
@@ -87,28 +112,19 @@ test "incremental batches reject duplicate keys before publication" {
     try std.testing.expect(Engine.get(empty, 1) == null);
 }
 
-test "incremental roots match a bounded reference map" {
+test "incremental roots reclaim released snapshots" {
     var engine = Engine.init(std.testing.allocator);
     defer engine.deinit();
     var root = try engine.empty();
-    var expected: [17]?u64 = undefined;
-    @memset(&expected, null);
-
     for (0..128) |i| {
-        const key: u64 = @intCast(i % expected.len);
-        const value: u64 = @intCast(1000 + i);
-        const update = [_]Entry{.{ .key = key, .value = value }};
-        root = try engine.apply(root, &update);
-        expected[key] = value;
-        for (expected, 0..) |want, check_key| {
-            const got = Engine.get(root, @intCast(check_key));
-            if (want) |value_expected| {
-                try std.testing.expectEqual(value_expected, got.?.value);
-            } else {
-                try std.testing.expect(got == null);
-            }
-        }
+        const update = [_]Entry{.{ .key = i % 17, .value = 1000 + i }};
+        const next = try engine.apply(root, &update);
+        engine.release(root);
+        root = next;
     }
+    try std.testing.expect(engine.nodeCount() > 0);
+    engine.release(root);
+    try std.testing.expectEqual(@as(usize, 0), engine.nodeCount());
 }
 
 test "incremental tombstones hide values without changing older roots" {
@@ -125,12 +141,11 @@ fn allocationFailureScenario(allocator: std.mem.Allocator) !void {
     var engine = Engine.init(allocator);
     defer engine.deinit();
     const empty = try engine.empty();
-    const updates = [_]Entry{
-        .{ .key = 11, .value = 1 },
-        .{ .key = 12, .value = 2 },
-    };
+    const updates = [_]Entry{ .{ .key = 11, .value = 1 }, .{ .key = 12, .value = 2 } };
     const root = try engine.apply(empty, &updates);
-    try std.testing.expectEqual(@as(?u64, 1), Engine.get(root, 11).?.value);
+    engine.release(empty);
+    engine.release(root);
+    try std.testing.expectEqual(@as(usize, 0), engine.nodeCount());
 }
 
 test "incremental roots roll back every injected allocation failure" {

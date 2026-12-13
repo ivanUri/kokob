@@ -188,6 +188,15 @@ def add_case(cases, name, command, **kwargs):
 
 
 def research_test_command(path):
+    if path == "src/research/incremental_metadata.zig":
+        return [
+            "zig",
+            "test",
+            "--dep",
+            "metadata_reclamation",
+            f"-Mroot={path}",
+            "-Mmetadata_reclamation=src/research/metadata_reclamation.zig",
+        ]
     return ["zig", "test", path]
 
 

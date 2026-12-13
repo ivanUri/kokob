@@ -16,6 +16,8 @@ Built from bstate/ with zig build:
   execution and preserved command exit status.
 - bstate-codex: Codex launcher implemented on the native session runner.
 - bstate-benchmark: deterministic checkpoint/reuse/restore benchmark.
+- bstate-longrun: long-running checkpoint and exact historical rollback
+  benchmark; it retains every checkpoint and is not a production format gate.
 - kokob-architecture: native architecture boundary guard.
 - kokob-verify: native correctness runner with JSON output.
 

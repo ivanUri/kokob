@@ -4,7 +4,7 @@ const std = @import("std");
 /// root ownership and reference-counted node reclamation. It has no WAL,
 /// checkpoint, pack, or Core integration authority.
 pub const Key = [16]u8;
-pub const Entry = struct { key: Key, value: u64 };
+pub const Entry = struct { key: Key, value: u64, tombstone: bool = false };
 pub const max_updates = 1024;
 
 const Node = struct {
@@ -58,7 +58,7 @@ pub const Engine = struct {
         errdefer if (owns_current) self.releaseNode(current.?);
 
         for (updates) |update| {
-            const next = try self.replace(current, update.key, update.value, 0);
+            const next = try self.replace(current, update.key, if (update.tombstone) null else update.value, 0);
             if (owns_current) self.releaseNode(current.?);
             current = next;
             owns_current = true;
@@ -102,7 +102,7 @@ pub const Engine = struct {
         return self.peak_nodes;
     }
 
-    fn replace(self: *Engine, old: ?*Node, metadata_key: Key, value: u64, depth: usize) !*Node {
+    fn replace(self: *Engine, old: ?*Node, metadata_key: Key, value: ?u64, depth: usize) !*Node {
         const node = try self.allocator.create(Node);
         self.current_nodes += 1;
         self.peak_nodes = @max(self.peak_nodes, self.current_nodes);
