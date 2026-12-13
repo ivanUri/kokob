@@ -1,7 +1,7 @@
 ﻿{
     "schema":  "kokob.phase13.windows-verification.v1",
     "status":  "PARTIAL",
-    "tested_commit":  "20bc28036af6602a6fbc9a522637ba28dac3159e",
+    "tested_commit":  "6c52f4b7d9a4c4107aaa0e7ad5413f8630943da8",
     "starting_commit":  "7de60f2100fdd4436cb9bf18a9dd1015fa2c12e5",
     "branch":  "hardening/correctness-recovery",
     "environment":  {
@@ -13,7 +13,7 @@
                         "logical_processors":  24,
                         "ram_bytes":  34264625152,
                         "filesystem":  "NTFS",
-                        "free_bytes":  44986044416,
+                        "free_bytes":  44985298944,
                         "zig":  "0.17.1",
                         "python":  "Python 3.11.9",
                         "powershell":  "5.1.19041.6456",
@@ -29,7 +29,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.111,
+                      "seconds":  0.11,
                       "output":  "Architecture boundary violations: 0"
                   },
                   {
@@ -37,7 +37,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.091,
+                      "seconds":  0.131,
                       "output":  ""
                   },
                   {
@@ -45,7 +45,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.121,
+                      "seconds":  0.122,
                       "output":  ""
                   },
                   {
@@ -53,7 +53,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.119,
+                      "seconds":  0.118,
                       "output":  ""
                   },
                   {
@@ -61,7 +61,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.094,
+                      "seconds":  0.093,
                       "output":  ""
                   },
                   {
@@ -69,23 +69,23 @@
                       "status":  "BLOCKED",
                       "required":  true,
                       "exit_code":  1,
-                      "seconds":  0.083,
-                      "output":  "install\n+- install kokob\n   +- compile exe kokob debug native failure\nerror: error: unable to find dynamic system library \"zstd\" using strategy paths_first. searched paths: none\n       \nerror: process exited with code 1\nfailed command: \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\zig.exe\" build-exe -lzstd -Odebug --dep build_options \"-Mroot=src\\\\main.zig\" \"-Mbuild_options=.zig-cache\\\\o\\\\7782cedf2345f46e8c498b731ccf845b\\\\options.zig\" --cache-dir .zig-cache --global-cache-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\zig\" --build-root . --name kokob --zig-lib-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\lib\\\\\" --listen=-\nSystem.Management.Automation.RemoteException\nBuild Summary: 1/4 steps succeeded (1 failed)\ninstall transitive failure\n+- install kokob transitive failure\n   +- compile exe kokob debug native failure\nSystem.Management.Automation.RemoteException\nerror: the following build command exited with code 1:\nC:\\Users\\admin\\AppData\\Local\\zig\\o\\7acf642b9deca54f56a033302ff5949f\\maker.exe build --zig-lib=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\lib --zig=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\zig.exe --global-cache=C:\\Users\\admin\\AppData\\Local\\zig --seed=0xd183b843 -Dzstd=true"
+                      "seconds":  0.074,
+                      "output":  "install\n+- install kokob\n   +- compile exe kokob debug native failure\nerror: error: unable to find dynamic system library \"zstd\" using strategy paths_first. searched paths: none\n       \nerror: process exited with code 1\nfailed command: \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\zig.exe\" build-exe -lzstd -Odebug --dep build_options \"-Mroot=src\\\\main.zig\" \"-Mbuild_options=.zig-cache\\\\o\\\\7782cedf2345f46e8c498b731ccf845b\\\\options.zig\" --cache-dir .zig-cache --global-cache-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\zig\" --build-root . --name kokob --zig-lib-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\lib\\\\\" --listen=-\nSystem.Management.Automation.RemoteException\nBuild Summary: 1/4 steps succeeded (1 failed)\ninstall transitive failure\n+- install kokob transitive failure\n   +- compile exe kokob debug native failure\nSystem.Management.Automation.RemoteException\nerror: the following build command exited with code 1:\nC:\\Users\\admin\\AppData\\Local\\zig\\o\\7acf642b9deca54f56a033302ff5949f\\maker.exe build --zig-lib=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\lib --zig=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\zig.exe --global-cache=C:\\Users\\admin\\AppData\\Local\\zig --seed=0x577ee207 -Dzstd=true"
                   },
                   {
                       "name":  "core_zstd_tests",
                       "status":  "BLOCKED",
                       "required":  true,
                       "exit_code":  1,
-                      "seconds":  0.082,
-                      "output":  "test\n+- run test\n   +- compile test debug native failure\nerror: error: unable to find dynamic system library \"zstd\" using strategy paths_first. searched paths: none\n       \nerror: process exited with code 1\nfailed command: \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\zig.exe\" test -lzstd -Odebug --dep build_options \"-Mroot=src\\\\main.zig\" \"-Mbuild_options=.zig-cache\\\\o\\\\7782cedf2345f46e8c498b731ccf845b\\\\options.zig\" --cache-dir .zig-cache --global-cache-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\zig\" --build-root . --name test --zig-lib-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\lib\\\\\" --listen=-\nSystem.Management.Automation.RemoteException\nBuild Summary: 1/4 steps succeeded (1 failed)\ntest transitive failure\n+- run test transitive failure\n   +- compile test debug native failure\nSystem.Management.Automation.RemoteException\nerror: the following build command exited with code 1:\nC:\\Users\\admin\\AppData\\Local\\zig\\o\\7acf642b9deca54f56a033302ff5949f\\maker.exe build --zig-lib=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\lib --zig=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\zig.exe --global-cache=C:\\Users\\admin\\AppData\\Local\\zig --seed=0xba94aa2d test -Dzstd=true"
+                      "seconds":  0.076,
+                      "output":  "test\n+- run test\n   +- compile test debug native failure\nerror: error: unable to find dynamic system library \"zstd\" using strategy paths_first. searched paths: none\n       \nerror: process exited with code 1\nfailed command: \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\zig.exe\" test -lzstd -Odebug --dep build_options \"-Mroot=src\\\\main.zig\" \"-Mbuild_options=.zig-cache\\\\o\\\\7782cedf2345f46e8c498b731ccf845b\\\\options.zig\" --cache-dir .zig-cache --global-cache-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\zig\" --build-root . --name test --zig-lib-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\lib\\\\\" --listen=-\nSystem.Management.Automation.RemoteException\nBuild Summary: 1/4 steps succeeded (1 failed)\ntest transitive failure\n+- run test transitive failure\n   +- compile test debug native failure\nSystem.Management.Automation.RemoteException\nerror: the following build command exited with code 1:\nC:\\Users\\admin\\AppData\\Local\\zig\\o\\7acf642b9deca54f56a033302ff5949f\\maker.exe build --zig-lib=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\lib --zig=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\zig.exe --global-cache=C:\\Users\\admin\\AppData\\Local\\zig --seed=0x9242bc68 test -Dzstd=true"
                   },
                   {
                       "name":  "c_abi_build",
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.14,
+                      "seconds":  0.137,
                       "output":  ""
                   },
                   {
@@ -93,7 +93,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.127,
+                      "seconds":  0.134,
                       "output":  ""
                   },
                   {
@@ -109,7 +109,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.136,
+                      "seconds":  0.139,
                       "output":  ""
                   },
                   {
@@ -117,7 +117,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.097,
+                      "seconds":  0.113,
                       "output":  ""
                   },
                   {
@@ -125,7 +125,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.043,
+                      "seconds":  0.04,
                       "output":  "1/3 metadata_reclaim.test.reclamation keeps all ancestors of explicit roots...OK\n2/3 metadata_reclaim.test.reclamation rejects cycles and missing roots...OK\n3/3 metadata_reclaim.test.reclamation agrees with a bounded reference walk...OK\nAll 3 tests passed."
                   },
                   {
@@ -133,7 +133,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.039,
+                      "seconds":  0.038,
                       "output":  "1/4 similarity_index.test.similarity index returns bounded deterministic candidates...OK\n2/4 similarity_index.test.similarity index enforces candidate bound...OK\n3/4 similarity_index.test.similarity index verifies candidate bytes before returning matches...OK\n4/4 similarity_index.test.similarity index ranks candidates independently of input order...OK\nAll 4 tests passed."
                   },
                   {
@@ -149,7 +149,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.286,
+                      "seconds":  0.26,
                       "output":  "1/4 metadata_reclamation.test.reclamation preserves old roots and releases unshared nodes...OK\n2/4 metadata_reclamation.test.reclamation rejects duplicate batches without publication...OK\n3/4 metadata_reclamation.test.reclamation matches a randomized bounded reference map...OK\n4/4 metadata_reclamation.test.reclamation rolls back every injected allocation failure...OK\nAll 4 tests passed."
                   },
                   {
@@ -157,7 +157,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.292,
+                      "seconds":  0.25,
                       "output":  "1/5 incremental_metadata.test.incremental roots preserve old snapshots and apply bounded batches...OK\n2/5 incremental_metadata.test.incremental batches reject duplicate keys before publication...OK\n3/5 incremental_metadata.test.incremental roots reclaim released snapshots...OK\n4/5 incremental_metadata.test.incremental tombstones hide values without changing older roots...OK\n5/5 incremental_metadata.test.incremental roots roll back every injected allocation failure...OK\nAll 5 tests passed."
                   },
                   {
@@ -165,7 +165,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.116,
+                      "seconds":  0.146,
                       "output":  ""
                   },
                   {
@@ -173,7 +173,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.118,
+                      "seconds":  0.127,
                       "output":  ""
                   },
                   {
@@ -181,7 +181,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.148,
+                      "seconds":  0.142,
                       "output":  "[{\"object\":{\"bytes\":[82,56,109,144,185,42,192,202,45,253,218,164,39,228,40,236]},\"before\":{\"bytes\":[16,193,223,96,80,223,21,64,148,119,156,127,89,212,8,155]},\"after\":{\"bytes\":[98,139,193,228,148,193,245,40,183,31,189,173,3,26,250,220]}}]"
                   },
                   {
@@ -189,7 +189,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.422,
+                      "seconds":  0.417,
                       "output":  "PASS A7 bundle and maintenance regressions"
                   },
                   {
@@ -197,23 +197,23 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.421,
-                      "output":  "{\"workload\":{\"files\":32,\"bytes\":4096,\"rounds\":3,\"seed\":42,\"root\":\"F:\\\\kokob\\\\.zig-cache\\\\phase13-windows-d998b254c3d84084b85ca6ecf7d005b3\\\\benchmark\"},\"samples\":[{\"round\":0,\"seconds\":0.2765662,\"changes\":0,\"reused_revisions\":0},{\"round\":1,\"seconds\":0.0237486,\"changes\":1,\"reused_revisions\":31},{\"round\":2,\"seconds\":0.0215401,\"changes\":1,\"reused_revisions\":31}],\"restore_seconds\":0.0589101}"
+                      "seconds":  0.448,
+                      "output":  "{\"workload\":{\"files\":32,\"bytes\":4096,\"rounds\":3,\"seed\":42,\"root\":\"F:\\\\kokob\\\\.zig-cache\\\\phase13-windows-112c1819de9947068ae3abdc737e6927\\\\benchmark\"},\"samples\":[{\"round\":0,\"seconds\":0.286076,\"changes\":0,\"reused_revisions\":0},{\"round\":1,\"seconds\":0.033224,\"changes\":1,\"reused_revisions\":31},{\"round\":2,\"seconds\":0.0246227,\"changes\":1,\"reused_revisions\":31}],\"restore_seconds\":0.0624892}"
                   },
                   {
                       "name":  "bstate_longrun_smoke",
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  2.117,
-                      "output":  "{\"workload\":{\"checkpoints\":100,\"files\":8,\"bytes\":256,\"rollback_every\":25,\"root\":\"F:\\\\kokob\\\\.zig-cache\\\\phase13-windows-d998b254c3d84084b85ca6ecf7d005b3\\\\longrun\"},\"verified_rollbacks\":4,\"all_reconstructed\":true,\"elapsed_seconds\":2.0906819,\"rollback_seconds\":0.0776271,\"latency_samples\":100,\"sample_stride\":1,\"latency\":{\"total\":{\"p50\":0.019161,\"p95\":0.0238568,\"p99\":0.0314044,\"max\":0.0682593},\"write\":{\"p50\":0.0007596,\"p95\":0.0010013,\"p99\":0.0010344,\"max\":0.0010595},\"load_manifest\":{\"p50\":0.0006750999999999999,\"p95\":0.0008590000000000001,\"p99\":0.0008914999999999999,\"max\":0.0009842000000000002},\"capture_publish\":{\"p50\":0.0175641,\"p95\":0.0224198,\"p99\":0.0302416,\"max\":0.0674783},\"rollback\":{\"p50\":0.0192985,\"p95\":0.020266,\"p99\":0.020266,\"max\":0.020266}},\"interval_samples\":[{\"checkpoint\":1,\"total_seconds\":0.0682593,\"write_seconds\":0.0007658,\"load_seconds\":0.000015200000000000044,\"capture_seconds\":0.0674783},{\"checkpoint\":2,\"total_seconds\":0.0181599,\"write_seconds\":0.0007428,\"load_seconds\":0.0004868,\"capture_seconds\":0.0169303},{\"checkpoint\":3,\"total_seconds\":0.0314044,\"write_seconds\":0.0007237,\"load_seconds\":0.0004391000000000001,\"capture_seconds\":0.0302416},{\"checkpoint\":4,\"total_seconds\":0.0176491,\"write_seconds\":0.0007435,\"load_seconds\":0.00045699999999999994,\"capture_seconds\":0.0164486},{\"checkpoint\":5,\"total_seconds\":0.0185226,\"write_seconds\":0.0007633,\"load_seconds\":0.0004311,\"capture_seconds\":0.0173282},{\"checkpoint\":6,\"total_seconds\":0.0203311,\"write_seconds\":0.000713,\"load_seconds\":0.0004278,\"capture_seconds\":0.0191903},{\"checkpoint\":7,\"total_seconds\":0.0216381,\"write_seconds\":0.000735,\"load_seconds\":0.0004182999999999999,\"capture_seconds\":0.0204848},{\"checkpoint\":8,\"total_seconds\":0.0208412,\"write_seconds\":0.0007439,\"load_seconds\":0.0004162999999999999,\"capture_seconds\":0.019681},{\"checkpoint\":9,\"total_seconds\":0.0205059,\"write_seconds\":0.0007308,\"load_seconds\":0.0005135000000000001,\"capture_seconds\":0.0192616},{\"checkpoint\":10,\"total_seconds\":0.0184233,\"write_seconds\":0.0007443,\"load_seconds\":0.0005026,\"capture_seconds\":0.0171764},{\"checkpoint\":11,\"total_seconds\":0.0165409,\"write_seconds\":0.0007646,\"load_seconds\":0.0004923,\"capture_seconds\":0.015284},{\"checkpoint\":12,\"total_seconds\":0.0176082,\"write_seconds\":0.0007582,\"load_seconds\":0.0005423,\"capture_seconds\":0.0163077},{\"checkpoint\":13,\"total_seconds\":0.0185525,\"write_seconds\":0.0007484,\"load_seconds\":0.0004946,\"capture_seconds\":0.0173095},{\"checkpoint\":14,\"total_seconds\":0.0215039,\"write_seconds\":0.0007996,\"load_seconds\":0.0004826,\"capture_seconds\":0.0202217},{\"checkpoint\":15,\"total_seconds\":0.0174043,\"write_seconds\":0.0007946,\"load_seconds\":0.0006010999999999999,\"capture_seconds\":0.0160086},{\"checkpoint\":16,\"total_seconds\":0.0232493,\"write_seconds\":0.0007422,\"load_seconds\":0.0004693999999999999,\"capture_seconds\":0.0220377},{\"checkpoint\":17,\"total_seconds\":0.0187603,\"write_seconds\":0.0008031,\"load_seconds\":0.0006536000000000001,\"capture_seconds\":0.0173036},{\"checkpoint\":18,\"total_seconds\":0.0191697,\"write_seconds\":0.0010112,\"load_seconds\":0.0006088999999999999,\"capture_seconds\":0.0175496},{\"checkpoint\":19,\"total_seconds\":0.0238568,\"write_seconds\":0.0007619,\"load_seconds\":0.0006750999999999999,\"capture_seconds\":0.0224198},{\"checkpoint\":20,\"total_seconds\":0.0223765,\"write_seconds\":0.0008406,\"load_seconds\":0.0006808,\"capture_seconds\":0.0208551},{\"checkpoint\":21,\"total_seconds\":0.0211791,\"write_seconds\":0.0007622,\"load_seconds\":0.0006839000000000001,\"capture_seconds\":0.019733},{\"checkpoint\":22,\"total_seconds\":0.0246436,\"write_seconds\":0.0007842,\"load_seconds\":0.0006892,\"capture_seconds\":0.0231702},{\"checkpoint\":23,\"total_seconds\":0.0206959,\"write_seconds\":0.0008672,\"load_seconds\":0.0007267,\"capture_seconds\":0.019102},{\"checkpoint\":24,\"total_seconds\":0.0236975,\"write_seconds\":0.0008262,\"load_seconds\":0.0006592,\"capture_seconds\":0.0222121},{\"checkpoint\":25,\"total_seconds\":0.019692,\"write_seconds\":0.0008333,\"load_seconds\":0.0007437,\"capture_seconds\":0.018115},{\"checkpoint\":26,\"total_seconds\":0.0241987,\"write_seconds\":0.0008025,\"load_seconds\":0.0005660999999999999,\"capture_seconds\":0.0228301},{\"checkpoint\":27,\"total_seconds\":0.019987,\"write_seconds\":0.0008357,\"load_seconds\":0.0007826,\"capture_seconds\":0.0183687},{\"checkpoint\":28,\"total_seconds\":0.0235431,\"write_seconds\":0.0008656,\"load_seconds\":0.0007547000000000001,\"capture_seconds\":0.0219228},{\"checkpoint\":29,\"total_seconds\":0.01757,\"write_seconds\":0.0007484,\"load_seconds\":0.0005646,\"capture_seconds\":0.016257},{\"checkpoint\":30,\"total_seconds\":0.0217444,\"write_seconds\":0.0007682,\"load_seconds\":0.0006905999999999999,\"capture_seconds\":0.0202856},{\"checkpoint\":31,\"total_seconds\":0.0210943,\"write_seconds\":0.0007671,\"load_seconds\":0.0007066,\"capture_seconds\":0.0196206},{\"checkpoint\":32,\"total_seconds\":0.0177975,\"write_seconds\":0.0007905,\"load_seconds\":0.0005782000000000001,\"capture_seconds\":0.0164288},{\"checkpoint\":33,\"total_seconds\":0.017941,\"write_seconds\":0.0007225,\"load_seconds\":0.0005723,\"capture_seconds\":0.0166462},{\"checkpoint\":34,\"total_seconds\":0.0203319,\"write_seconds\":0.0007475,\"load_seconds\":0.0005851,\"capture_seconds\":0.0189993},{\"checkpoint\":35,\"total_seconds\":0.0173465,\"write_seconds\":0.0009617,\"load_seconds\":0.0005646,\"capture_seconds\":0.0158202},{\"checkpoint\":36,\"total_seconds\":0.0243896,\"write_seconds\":0.0007939,\"load_seconds\":0.0005703999999999999,\"capture_seconds\":0.0230253},{\"checkpoint\":37,\"total_seconds\":0.0217043,\"write_seconds\":0.0007616,\"load_seconds\":0.0006446000000000001,\"capture_seconds\":0.0202981},{\"checkpoint\":38,\"total_seconds\":0.0166343,\"write_seconds\":0.0007559,\"load_seconds\":0.000625,\"capture_seconds\":0.0152534},{\"checkpoint\":39,\"total_seconds\":0.0173686,\"write_seconds\":0.0007276,\"load_seconds\":0.0006255000000000001,\"capture_seconds\":0.0160155},{\"checkpoint\":40,\"total_seconds\":0.0168568,\"write_seconds\":0.0007582,\"load_seconds\":0.00064,\"capture_seconds\":0.0154586},{\"checkpoint\":41,\"total_seconds\":0.0171685,\"write_seconds\":0.0006921,\"load_seconds\":0.0005955000000000001,\"capture_seconds\":0.0158809},{\"checkpoint\":42,\"total_seconds\":0.017397,\"write_seconds\":0.0007718,\"load_seconds\":0.0006582000000000001,\"capture_seconds\":0.015967},{\"checkpoint\":43,\"total_seconds\":0.017208,\"write_seconds\":0.0010138,\"load_seconds\":0.0006034999999999999,\"capture_seconds\":0.0155907},{\"checkpoint\":44,\"total_seconds\":0.0174931,\"write_seconds\":0.0007359,\"load_seconds\":0.0005916999999999999,\"capture_seconds\":0.0161655},{\"checkpoint\":45,\"total_seconds\":0.0236024,\"write_seconds\":0.0007557,\"load_seconds\":0.0006199,\"capture_seconds\":0.0222268},{\"checkpoint\":46,\"total_seconds\":0.0230103,\"write_seconds\":0.0007491,\"load_seconds\":0.0005856999999999999,\"capture_seconds\":0.0216755},{\"checkpoint\":47,\"total_seconds\":0.0210774,\"write_seconds\":0.0007687,\"load_seconds\":0.0007567000000000001,\"capture_seconds\":0.019552},{\"checkpoint\":48,\"total_seconds\":0.0170158,\"write_seconds\":0.0007369,\"load_seconds\":0.0007387000000000001,\"capture_seconds\":0.0155402},{\"checkpoint\":49,\"total_seconds\":0.0168569,\"write_seconds\":0.0007193,\"load_seconds\":0.0006011,\"capture_seconds\":0.0155365},{\"checkpoint\":50,\"total_seconds\":0.0168832,\"write_seconds\":0.0007346,\"load_seconds\":0.0006066000000000001,\"capture_seconds\":0.015542},{\"checkpoint\":51,\"total_seconds\":0.0168227,\"write_seconds\":0.0007388,\"load_seconds\":0.0006694000000000001,\"capture_seconds\":0.0154145},{\"checkpoint\":52,\"total_seconds\":0.0212324,\"write_seconds\":0.0010013,\"load_seconds\":0.0006479999999999999,\"capture_seconds\":0.0195831},{\"checkpoint\":53,\"total_seconds\":0.0177406,\"write_seconds\":0.00076,\"load_seconds\":0.0006849,\"capture_seconds\":0.0162957},{\"checkpoint\":54,\"total_seconds\":0.0198093,\"write_seconds\":0.0007201,\"load_seconds\":0.0006169000000000001,\"capture_seconds\":0.0184723},{\"checkpoint\":55,\"total_seconds\":0.0207597,\"write_seconds\":0.0007258,\"load_seconds\":0.0006287,\"capture_seconds\":0.0194052},{\"checkpoint\":56,\"total_seconds\":0.021457,\"write_seconds\":0.0007465,\"load_seconds\":0.0006547,\"capture_seconds\":0.0200558},{\"checkpoint\":57,\"total_seconds\":0.017332,\"write_seconds\":0.0007832,\"load_seconds\":0.0007033,\"capture_seconds\":0.0158455},{\"checkpoint\":58,\"total_seconds\":0.0173759,\"write_seconds\":0.0007419,\"load_seconds\":0.0006387999999999999,\"capture_seconds\":0.0159952},{\"checkpoint\":59,\"total_seconds\":0.017818,\"write_seconds\":0.0010344,\"load_seconds\":0.0007245999999999999,\"capture_seconds\":0.016059},{\"checkpoint\":60,\"total_seconds\":0.0204068,\"write_seconds\":0.0007344,\"load_seconds\":0.0006432000000000001,\"capture_seconds\":0.0190292},{\"checkpoint\":61,\"total_seconds\":0.0174301,\"write_seconds\":0.0007183,\"load_seconds\":0.0006572,\"capture_seconds\":0.0160546},{\"checkpoint\":62,\"total_seconds\":0.0208058,\"write_seconds\":0.0007205,\"load_seconds\":0.0006552000000000001,\"capture_seconds\":0.0194301},{\"checkpoint\":63,\"total_seconds\":0.0210713,\"write_seconds\":0.0007606,\"load_seconds\":0.0006766000000000001,\"capture_seconds\":0.0196341},{\"checkpoint\":64,\"total_seconds\":0.01763,\"write_seconds\":0.0007734,\"load_seconds\":0.0006566,\"capture_seconds\":0.0162},{\"checkpoint\":65,\"total_seconds\":0.0203429,\"write_seconds\":0.0007287,\"load_seconds\":0.0008555,\"capture_seconds\":0.0187587},{\"checkpoint\":66,\"total_seconds\":0.0166,\"write_seconds\":0.0007596,\"load_seconds\":0.0007091999999999999,\"capture_seconds\":0.0151312},{\"checkpoint\":67,\"total_seconds\":0.0207845,\"write_seconds\":0.0007752,\"load_seconds\":0.0007852,\"capture_seconds\":0.0192241},{\"checkpoint\":68,\"total_seconds\":0.0171908,\"write_seconds\":0.0007802,\"load_seconds\":0.000681,\"capture_seconds\":0.0157296},{\"checkpoint\":69,\"total_seconds\":0.0170505,\"write_seconds\":0.0007105,\"load_seconds\":0.0006697000000000001,\"capture_seconds\":0.0156703},{\"checkpoint\":70,\"total_seconds\":0.0171855,\"write_seconds\":0.0007317,\"load_seconds\":0.0006782,\"capture_seconds\":0.0157756},{\"checkpoint\":71,\"total_seconds\":0.0208208,\"write_seconds\":0.0010158,\"load_seconds\":0.00073,\"capture_seconds\":0.019075},{\"checkpoint\":72,\"total_seconds\":0.0215708,\"write_seconds\":0.0008146,\"load_seconds\":0.0007279000000000001,\"capture_seconds\":0.0200283},{\"checkpoint\":73,\"total_seconds\":0.017061,\"write_seconds\":0.0008053,\"load_seconds\":0.0007719,\"capture_seconds\":0.0154838},{\"checkpoint\":74,\"total_seconds\":0.0213055,\"write_seconds\":0.0007921,\"load_seconds\":0.0007225,\"capture_seconds\":0.0197909},{\"checkpoint\":75,\"total_seconds\":0.0207215,\"write_seconds\":0.0007373,\"load_seconds\":0.0007023999999999999,\"capture_seconds\":0.0192818},{\"checkpoint\":76,\"total_seconds\":0.0174404,\"write_seconds\":0.0008026,\"load_seconds\":0.0007903,\"capture_seconds\":0.0158475},{\"checkpoint\":77,\"total_seconds\":0.0179513,\"write_seconds\":0.0008674,\"load_seconds\":0.0007724,\"capture_seconds\":0.0163115},{\"checkpoint\":78,\"total_seconds\":0.0177503,\"write_seconds\":0.0007389,\"load_seconds\":0.0007549,\"capture_seconds\":0.0162565},{\"checkpoint\":79,\"total_seconds\":0.0207539,\"write_seconds\":0.0007555,\"load_seconds\":0.0007907,\"capture_seconds\":0.0192077},{\"checkpoint\":80,\"total_seconds\":0.0216683,\"write_seconds\":0.0007416,\"load_seconds\":0.0007566999999999999,\"capture_seconds\":0.02017},{\"checkpoint\":81,\"total_seconds\":0.0207444,\"write_seconds\":0.0007369,\"load_seconds\":0.0007763,\"capture_seconds\":0.0192312},{\"checkpoint\":82,\"total_seconds\":0.0219382,\"write_seconds\":0.0007752,\"load_seconds\":0.0008914999999999999,\"capture_seconds\":0.0202715},{\"checkpoint\":83,\"total_seconds\":0.017586,\"write_seconds\":0.0007531,\"load_seconds\":0.0008029000000000001,\"capture_seconds\":0.01603},{\"checkpoint\":84,\"total_seconds\":0.0170724,\"write_seconds\":0.0010595,\"load_seconds\":0.0007524000000000001,\"capture_seconds\":0.0152605},{\"checkpoint\":85,\"total_seconds\":0.0176641,\"write_seconds\":0.0007215,\"load_seconds\":0.0007468999999999999,\"capture_seconds\":0.0161957},{\"checkpoint\":86,\"total_seconds\":0.019161,\"write_seconds\":0.0007637,\"load_seconds\":0.0007932,\"capture_seconds\":0.0176041},{\"checkpoint\":87,\"total_seconds\":0.0192337,\"write_seconds\":0.0008655,\"load_seconds\":0.0007951,\"capture_seconds\":0.0175731},{\"checkpoint\":88,\"total_seconds\":0.0218905,\"write_seconds\":0.0007331,\"load_seconds\":0.0008127,\"capture_seconds\":0.0203447},{\"checkpoint\":89,\"total_seconds\":0.0175518,\"write_seconds\":0.0007679,\"load_seconds\":0.0008105,\"capture_seconds\":0.0159734},{\"checkpoint\":90,\"total_seconds\":0.0177493,\"write_seconds\":0.0007517,\"load_seconds\":0.0008374,\"capture_seconds\":0.0161602},{\"checkpoint\":91,\"total_seconds\":0.0209207,\"write_seconds\":0.0007857,\"load_seconds\":0.0009842000000000002,\"capture_seconds\":0.0191508},{\"checkpoint\":92,\"total_seconds\":0.0220101,\"write_seconds\":0.0007542,\"load_seconds\":0.0008201,\"capture_seconds\":0.0204358},{\"checkpoint\":93,\"total_seconds\":0.0174572,\"write_seconds\":0.0007575,\"load_seconds\":0.0008592,\"capture_seconds\":0.0158405},{\"checkpoint\":94,\"total_seconds\":0.0191569,\"write_seconds\":0.0007608,\"load_seconds\":0.000832,\"capture_seconds\":0.0175641},{\"checkpoint\":95,\"total_seconds\":0.0194131,\"write_seconds\":0.0007846,\"load_seconds\":0.0008382,\"capture_seconds\":0.0177903},{\"checkpoint\":96,\"total_seconds\":0.0210554,\"write_seconds\":0.0007441,\"load_seconds\":0.0008409,\"capture_seconds\":0.0194704},{\"checkpoint\":97,\"total_seconds\":0.017252,\"write_seconds\":0.0007334,\"load_seconds\":0.0008309,\"capture_seconds\":0.0156877},{\"checkpoint\":98,\"total_seconds\":0.0179577,\"write_seconds\":0.0008053,\"load_seconds\":0.0008590000000000001,\"capture_seconds\":0.0162934},{\"checkpoint\":99,\"total_seconds\":0.0186302,\"write_seconds\":0.0008626,\"load_seconds\":0.0008698,\"capture_seconds\":0.0168978},{\"checkpoint\":100,\"total_seconds\":0.0188912,\"write_seconds\":0.000745,\"load_seconds\":0.0008822000000000001,\"capture_seconds\":0.017264}]}"
+                      "seconds":  2.027,
+                      "output":  "{\"workload\":{\"checkpoints\":100,\"files\":8,\"bytes\":256,\"rollback_every\":25,\"root\":\"F:\\\\kokob\\\\.zig-cache\\\\phase13-windows-112c1819de9947068ae3abdc737e6927\\\\longrun\"},\"verified_rollbacks\":4,\"all_reconstructed\":true,\"elapsed_seconds\":1.9994323,\"rollback_seconds\":0.0730398,\"latency_samples\":100,\"sample_stride\":1,\"latency\":{\"total\":{\"p50\":0.0175436,\"p95\":0.0216704,\"p99\":0.0262428,\"max\":0.0723567},\"write\":{\"p50\":0.0007588,\"p95\":0.0009741,\"p99\":0.0010265,\"max\":0.0010669},\"load_manifest\":{\"p50\":0.0006525999999999999,\"p95\":0.0008408000000000001,\"p99\":0.0009328,\"max\":0.0009391},\"capture_publish\":{\"p50\":0.0160705,\"p95\":0.0202477,\"p99\":0.0249667,\"max\":0.0715254},\"rollback\":{\"p50\":0.0189339,\"p95\":0.019636,\"p99\":0.019636,\"max\":0.019636}},\"interval_samples\":[{\"checkpoint\":1,\"total_seconds\":0.0723567,\"write_seconds\":0.0008119,\"load_seconds\":0.000019400000000000038,\"capture_seconds\":0.0715254},{\"checkpoint\":2,\"total_seconds\":0.0210298,\"write_seconds\":0.0007962,\"load_seconds\":0.0007467000000000001,\"capture_seconds\":0.0194869},{\"checkpoint\":3,\"total_seconds\":0.0211454,\"write_seconds\":0.0007795,\"load_seconds\":0.0006640999999999999,\"capture_seconds\":0.0197018},{\"checkpoint\":4,\"total_seconds\":0.0195827,\"write_seconds\":0.0008163,\"load_seconds\":0.0005377,\"capture_seconds\":0.0182287},{\"checkpoint\":5,\"total_seconds\":0.0216704,\"write_seconds\":0.0007929,\"load_seconds\":0.0006298,\"capture_seconds\":0.0202477},{\"checkpoint\":6,\"total_seconds\":0.0237994,\"write_seconds\":0.000823,\"load_seconds\":0.0004324000000000001,\"capture_seconds\":0.022544},{\"checkpoint\":7,\"total_seconds\":0.0208543,\"write_seconds\":0.0007712,\"load_seconds\":0.0004517999999999999,\"capture_seconds\":0.0196313},{\"checkpoint\":8,\"total_seconds\":0.020715,\"write_seconds\":0.0007442,\"load_seconds\":0.0004479,\"capture_seconds\":0.0195229},{\"checkpoint\":9,\"total_seconds\":0.0208798,\"write_seconds\":0.0007573,\"load_seconds\":0.0005084,\"capture_seconds\":0.0196141},{\"checkpoint\":10,\"total_seconds\":0.0194219,\"write_seconds\":0.0007294,\"load_seconds\":0.0005031000000000001,\"capture_seconds\":0.0181894},{\"checkpoint\":11,\"total_seconds\":0.016925,\"write_seconds\":0.0007499,\"load_seconds\":0.0004898000000000001,\"capture_seconds\":0.0156853},{\"checkpoint\":12,\"total_seconds\":0.0208901,\"write_seconds\":0.0007408,\"load_seconds\":0.00048109999999999993,\"capture_seconds\":0.0196682},{\"checkpoint\":13,\"total_seconds\":0.0168237,\"write_seconds\":0.0007787,\"load_seconds\":0.0005342000000000001,\"capture_seconds\":0.0155108},{\"checkpoint\":14,\"total_seconds\":0.0211724,\"write_seconds\":0.0007456,\"load_seconds\":0.0004978,\"capture_seconds\":0.019929},{\"checkpoint\":15,\"total_seconds\":0.0173504,\"write_seconds\":0.000744,\"load_seconds\":0.0005114000000000001,\"capture_seconds\":0.016095},{\"checkpoint\":16,\"total_seconds\":0.0206946,\"write_seconds\":0.0007876,\"load_seconds\":0.00047059999999999995,\"capture_seconds\":0.0194364},{\"checkpoint\":17,\"total_seconds\":0.0166905,\"write_seconds\":0.0007385,\"load_seconds\":0.0005139000000000001,\"capture_seconds\":0.0154381},{\"checkpoint\":18,\"total_seconds\":0.0171956,\"write_seconds\":0.0007687,\"load_seconds\":0.0004856000000000001,\"capture_seconds\":0.0159413},{\"checkpoint\":19,\"total_seconds\":0.0199601,\"write_seconds\":0.0007577,\"load_seconds\":0.0006295000000000001,\"capture_seconds\":0.0185729},{\"checkpoint\":20,\"total_seconds\":0.0198922,\"write_seconds\":0.0010265,\"load_seconds\":0.0005250999999999999,\"capture_seconds\":0.0183406},{\"checkpoint\":21,\"total_seconds\":0.0213334,\"write_seconds\":0.000736,\"load_seconds\":0.0005126000000000001,\"capture_seconds\":0.0200848},{\"checkpoint\":22,\"total_seconds\":0.0206258,\"write_seconds\":0.0007911,\"load_seconds\":0.00053,\"capture_seconds\":0.0193047},{\"checkpoint\":23,\"total_seconds\":0.0262428,\"write_seconds\":0.0007375,\"load_seconds\":0.0005386000000000001,\"capture_seconds\":0.0249667},{\"checkpoint\":24,\"total_seconds\":0.0197755,\"write_seconds\":0.0007455,\"load_seconds\":0.0005123000000000001,\"capture_seconds\":0.0185177},{\"checkpoint\":25,\"total_seconds\":0.0166257,\"write_seconds\":0.0007356,\"load_seconds\":0.0005356000000000001,\"capture_seconds\":0.0153545},{\"checkpoint\":26,\"total_seconds\":0.020281,\"write_seconds\":0.0007929,\"load_seconds\":0.0005165999999999999,\"capture_seconds\":0.0189715},{\"checkpoint\":27,\"total_seconds\":0.0164938,\"write_seconds\":0.0007703,\"load_seconds\":0.0005552,\"capture_seconds\":0.0151683},{\"checkpoint\":28,\"total_seconds\":0.0171587,\"write_seconds\":0.00077,\"load_seconds\":0.0005613000000000001,\"capture_seconds\":0.0158274},{\"checkpoint\":29,\"total_seconds\":0.0168301,\"write_seconds\":0.0007594,\"load_seconds\":0.0005779,\"capture_seconds\":0.0154928},{\"checkpoint\":30,\"total_seconds\":0.0206187,\"write_seconds\":0.0007506,\"load_seconds\":0.000553,\"capture_seconds\":0.0193151},{\"checkpoint\":31,\"total_seconds\":0.0195856,\"write_seconds\":0.0007887,\"load_seconds\":0.0005656999999999999,\"capture_seconds\":0.0182312},{\"checkpoint\":32,\"total_seconds\":0.0174475,\"write_seconds\":0.0009599,\"load_seconds\":0.0005802,\"capture_seconds\":0.0159074},{\"checkpoint\":33,\"total_seconds\":0.0171242,\"write_seconds\":0.0008498,\"load_seconds\":0.0005935000000000001,\"capture_seconds\":0.0156809},{\"checkpoint\":34,\"total_seconds\":0.0197214,\"write_seconds\":0.0007514,\"load_seconds\":0.0005833999999999999,\"capture_seconds\":0.0183866},{\"checkpoint\":35,\"total_seconds\":0.017081,\"write_seconds\":0.0008466,\"load_seconds\":0.0006109,\"capture_seconds\":0.0156235},{\"checkpoint\":36,\"total_seconds\":0.0238703,\"write_seconds\":0.0007714,\"load_seconds\":0.0005905000000000001,\"capture_seconds\":0.0225084},{\"checkpoint\":37,\"total_seconds\":0.0197555,\"write_seconds\":0.0007734,\"load_seconds\":0.0005911,\"capture_seconds\":0.018391},{\"checkpoint\":38,\"total_seconds\":0.0171023,\"write_seconds\":0.0007696,\"load_seconds\":0.00061,\"capture_seconds\":0.0157227},{\"checkpoint\":39,\"total_seconds\":0.0169851,\"write_seconds\":0.0007486,\"load_seconds\":0.0005786,\"capture_seconds\":0.0156579},{\"checkpoint\":40,\"total_seconds\":0.0165844,\"write_seconds\":0.0007538,\"load_seconds\":0.0006087,\"capture_seconds\":0.0152219},{\"checkpoint\":41,\"total_seconds\":0.0171983,\"write_seconds\":0.0007307,\"load_seconds\":0.00063,\"capture_seconds\":0.0158376},{\"checkpoint\":42,\"total_seconds\":0.0164451,\"write_seconds\":0.0007394,\"load_seconds\":0.0006060999999999999,\"capture_seconds\":0.0150996},{\"checkpoint\":43,\"total_seconds\":0.0172304,\"write_seconds\":0.0007635,\"load_seconds\":0.0006247000000000001,\"capture_seconds\":0.0158422},{\"checkpoint\":44,\"total_seconds\":0.0239271,\"write_seconds\":0.000775,\"load_seconds\":0.0006558000000000001,\"capture_seconds\":0.0224963},{\"checkpoint\":45,\"total_seconds\":0.0172189,\"write_seconds\":0.0007667,\"load_seconds\":0.0006370999999999999,\"capture_seconds\":0.0158151},{\"checkpoint\":46,\"total_seconds\":0.02,\"write_seconds\":0.0007632,\"load_seconds\":0.0006010000000000001,\"capture_seconds\":0.0186358},{\"checkpoint\":47,\"total_seconds\":0.0200035,\"write_seconds\":0.0008472,\"load_seconds\":0.0006604,\"capture_seconds\":0.0184959},{\"checkpoint\":48,\"total_seconds\":0.0173182,\"write_seconds\":0.0007383,\"load_seconds\":0.0006334,\"capture_seconds\":0.0159465},{\"checkpoint\":49,\"total_seconds\":0.0173188,\"write_seconds\":0.0007289,\"load_seconds\":0.0006336,\"capture_seconds\":0.0159563},{\"checkpoint\":50,\"total_seconds\":0.0174455,\"write_seconds\":0.0007697,\"load_seconds\":0.0006346,\"capture_seconds\":0.0160412},{\"checkpoint\":51,\"total_seconds\":0.0203561,\"write_seconds\":0.0007455,\"load_seconds\":0.0006313000000000001,\"capture_seconds\":0.0189793},{\"checkpoint\":52,\"total_seconds\":0.0168999,\"write_seconds\":0.0007798,\"load_seconds\":0.0006337000000000001,\"capture_seconds\":0.0154864},{\"checkpoint\":53,\"total_seconds\":0.0204338,\"write_seconds\":0.0008564,\"load_seconds\":0.0006525999999999999,\"capture_seconds\":0.0189248},{\"checkpoint\":54,\"total_seconds\":0.0207453,\"write_seconds\":0.0007637,\"load_seconds\":0.0008117,\"capture_seconds\":0.0191699},{\"checkpoint\":55,\"total_seconds\":0.0166538,\"write_seconds\":0.0008548,\"load_seconds\":0.0006714,\"capture_seconds\":0.0151276},{\"checkpoint\":56,\"total_seconds\":0.0171925,\"write_seconds\":0.0009998,\"load_seconds\":0.0006456000000000001,\"capture_seconds\":0.0155471},{\"checkpoint\":57,\"total_seconds\":0.0170153,\"write_seconds\":0.0007252,\"load_seconds\":0.000697,\"capture_seconds\":0.0155931},{\"checkpoint\":58,\"total_seconds\":0.0163138,\"write_seconds\":0.0007197,\"load_seconds\":0.000665,\"capture_seconds\":0.0149291},{\"checkpoint\":59,\"total_seconds\":0.0174644,\"write_seconds\":0.0007347,\"load_seconds\":0.0006770999999999999,\"capture_seconds\":0.0160526},{\"checkpoint\":60,\"total_seconds\":0.0198747,\"write_seconds\":0.0007301,\"load_seconds\":0.0006593999999999999,\"capture_seconds\":0.0184852},{\"checkpoint\":61,\"total_seconds\":0.0167304,\"write_seconds\":0.0007644,\"load_seconds\":0.0007028000000000001,\"capture_seconds\":0.0152632},{\"checkpoint\":62,\"total_seconds\":0.021075,\"write_seconds\":0.0007336,\"load_seconds\":0.0006946999999999999,\"capture_seconds\":0.0196467},{\"checkpoint\":63,\"total_seconds\":0.0170669,\"write_seconds\":0.0007216,\"load_seconds\":0.0009391,\"capture_seconds\":0.0154062},{\"checkpoint\":64,\"total_seconds\":0.0171252,\"write_seconds\":0.0007336,\"load_seconds\":0.0006831999999999999,\"capture_seconds\":0.0157084},{\"checkpoint\":65,\"total_seconds\":0.0203373,\"write_seconds\":0.000754,\"load_seconds\":0.0006985,\"capture_seconds\":0.0188848},{\"checkpoint\":66,\"total_seconds\":0.0167278,\"write_seconds\":0.0007275,\"load_seconds\":0.0006949000000000001,\"capture_seconds\":0.0153054},{\"checkpoint\":67,\"total_seconds\":0.0203868,\"write_seconds\":0.0007307,\"load_seconds\":0.0006979999999999999,\"capture_seconds\":0.0189581},{\"checkpoint\":68,\"total_seconds\":0.0179278,\"write_seconds\":0.0010669,\"load_seconds\":0.0007904000000000001,\"capture_seconds\":0.0160705},{\"checkpoint\":69,\"total_seconds\":0.0172354,\"write_seconds\":0.0007376,\"load_seconds\":0.0007617,\"capture_seconds\":0.0157361},{\"checkpoint\":70,\"total_seconds\":0.0182272,\"write_seconds\":0.0007344,\"load_seconds\":0.0008458,\"capture_seconds\":0.016647},{\"checkpoint\":71,\"total_seconds\":0.0206214,\"write_seconds\":0.0007686,\"load_seconds\":0.0007289999999999999,\"capture_seconds\":0.0191238},{\"checkpoint\":72,\"total_seconds\":0.0170123,\"write_seconds\":0.0007544,\"load_seconds\":0.0007302,\"capture_seconds\":0.0155277},{\"checkpoint\":73,\"total_seconds\":0.0176212,\"write_seconds\":0.0007525,\"load_seconds\":0.0007308999999999999,\"capture_seconds\":0.0161378},{\"checkpoint\":74,\"total_seconds\":0.0167123,\"write_seconds\":0.000768,\"load_seconds\":0.0007478000000000001,\"capture_seconds\":0.0151965},{\"checkpoint\":75,\"total_seconds\":0.0168678,\"write_seconds\":0.0010235,\"load_seconds\":0.0007507,\"capture_seconds\":0.0150936},{\"checkpoint\":76,\"total_seconds\":0.0169942,\"write_seconds\":0.0007487,\"load_seconds\":0.0007249,\"capture_seconds\":0.0155206},{\"checkpoint\":77,\"total_seconds\":0.0164798,\"write_seconds\":0.0007456,\"load_seconds\":0.0007265999999999999,\"capture_seconds\":0.0150076},{\"checkpoint\":78,\"total_seconds\":0.016995,\"write_seconds\":0.0007446,\"load_seconds\":0.0007472,\"capture_seconds\":0.0155032},{\"checkpoint\":79,\"total_seconds\":0.0204363,\"write_seconds\":0.0007537,\"load_seconds\":0.0007495999999999999,\"capture_seconds\":0.018933},{\"checkpoint\":80,\"total_seconds\":0.020307,\"write_seconds\":0.000744,\"load_seconds\":0.0007537,\"capture_seconds\":0.0188093},{\"checkpoint\":81,\"total_seconds\":0.0203925,\"write_seconds\":0.0007821,\"load_seconds\":0.0007650000000000001,\"capture_seconds\":0.0188454},{\"checkpoint\":82,\"total_seconds\":0.0178769,\"write_seconds\":0.0008039,\"load_seconds\":0.0007628000000000001,\"capture_seconds\":0.0163102},{\"checkpoint\":83,\"total_seconds\":0.0171631,\"write_seconds\":0.0007723,\"load_seconds\":0.0007671,\"capture_seconds\":0.0156237},{\"checkpoint\":84,\"total_seconds\":0.0177091,\"write_seconds\":0.0007529,\"load_seconds\":0.0007537,\"capture_seconds\":0.0162025},{\"checkpoint\":85,\"total_seconds\":0.0172454,\"write_seconds\":0.0007398,\"load_seconds\":0.0009328,\"capture_seconds\":0.0155728},{\"checkpoint\":86,\"total_seconds\":0.0177597,\"write_seconds\":0.0007588,\"load_seconds\":0.0007783,\"capture_seconds\":0.0162226},{\"checkpoint\":87,\"total_seconds\":0.0169122,\"write_seconds\":0.0007814,\"load_seconds\":0.0007416,\"capture_seconds\":0.0153892},{\"checkpoint\":88,\"total_seconds\":0.0210783,\"write_seconds\":0.000979,\"load_seconds\":0.000779,\"capture_seconds\":0.0193203},{\"checkpoint\":89,\"total_seconds\":0.0170444,\"write_seconds\":0.0008633,\"load_seconds\":0.00082,\"capture_seconds\":0.0153611},{\"checkpoint\":90,\"total_seconds\":0.0171032,\"write_seconds\":0.0007893,\"load_seconds\":0.0007909999999999999,\"capture_seconds\":0.0155229},{\"checkpoint\":91,\"total_seconds\":0.0209868,\"write_seconds\":0.0007612,\"load_seconds\":0.0007954,\"capture_seconds\":0.0194302},{\"checkpoint\":92,\"total_seconds\":0.0176931,\"write_seconds\":0.0007383,\"load_seconds\":0.0007945,\"capture_seconds\":0.0161603},{\"checkpoint\":93,\"total_seconds\":0.0174672,\"write_seconds\":0.000739,\"load_seconds\":0.0008065,\"capture_seconds\":0.0159217},{\"checkpoint\":94,\"total_seconds\":0.017181,\"write_seconds\":0.0007915,\"load_seconds\":0.0008742,\"capture_seconds\":0.0155153},{\"checkpoint\":95,\"total_seconds\":0.0172364,\"write_seconds\":0.0009741,\"load_seconds\":0.0008118,\"capture_seconds\":0.0154505},{\"checkpoint\":96,\"total_seconds\":0.0166939,\"write_seconds\":0.0007503,\"load_seconds\":0.0008408000000000001,\"capture_seconds\":0.0151028},{\"checkpoint\":97,\"total_seconds\":0.0210123,\"write_seconds\":0.0007863,\"load_seconds\":0.0009274999999999999,\"capture_seconds\":0.0192985},{\"checkpoint\":98,\"total_seconds\":0.0175436,\"write_seconds\":0.0007332,\"load_seconds\":0.0008319,\"capture_seconds\":0.0159785},{\"checkpoint\":99,\"total_seconds\":0.0169199,\"write_seconds\":0.0007545,\"load_seconds\":0.0008237000000000001,\"capture_seconds\":0.0153417},{\"checkpoint\":100,\"total_seconds\":0.0183655,\"write_seconds\":0.0007537,\"load_seconds\":0.0008234999999999999,\"capture_seconds\":0.0167883}]}"
                   },
                   {
                       "name":  "windows_filesystem_native",
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.588,
+                      "seconds":  0.592,
                       "output":  "{\"status\":\"PASS\",\"entries_before\":7,\"restore_files_checked\":7,\"case_collision\":\"CASE_INSENSITIVE_COLLISION\",\"reserved_name\":\"REJECTED\",\"long_path\":\"UNSUPPORTED_OR_REJECTED\",\"hard_link\":\"PASS\",\"symbolic_link\":\"BLOCKED_NO_PRIVILEGE_OR_DEVELOPER_MODE\",\"unicode_and_spaces\":\"PASS\",\"hidden_file\":\"PASS\",\"empty_file\":\"PASS\"}"
                   },
                   {
@@ -221,7 +221,7 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  5.442,
+                      "seconds":  5.439,
                       "output":  "{\"status\":\"PASS\",\"first_exit\":\"completed\",\"competing_session_exit\":1,\"expected\":\"exclusive writer lock rejected competing session\"}"
                   },
                   {
@@ -229,31 +229,31 @@
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.967,
-                      "output":  "warning: this platform does not provide KokoB directory metadata sync; file contents are synced, but create/rename power-loss durability is not guaranteed\ninitialized KokoB store at F:\\kokob\\.zig-cache\\phase13-windows-d998b254c3d84084b85ca6ecf7d005b3\\crash\\store\nwarning: this platform does not provide KokoB directory metadata sync; file contents are synced, but create/rename power-loss durability is not guaranteed\nstored stable (24 bytes, sha256:19b03a7d07b3f6dc57791889c23abee5372c51031067bda37f843174d3c827e3)\nwarning: this platform does not provide KokoB directory metadata sync; file contents are synced, but create/rename power-loss durability is not guaranteed\ninitialized KokoB store at F:\\kokob\\.zig-cache\\phase13-windows-d998b254c3d84084b85ca6ecf7d005b3\\crash\\store\n{\"status\":\"PASS\",\"child_exit\":null,\"verify_exit\":4,\"verify_status\":\"degraded\",\"missing\":0,\"corrupt\":0,\"unexpected\":0,\"note\":\"process termination only; not OS crash or power-loss evidence\"}"
+                      "seconds":  0.964,
+                      "output":  "warning: this platform does not provide KokoB directory metadata sync; file contents are synced, but create/rename power-loss durability is not guaranteed\ninitialized KokoB store at F:\\kokob\\.zig-cache\\phase13-windows-112c1819de9947068ae3abdc737e6927\\crash\\store\nwarning: this platform does not provide KokoB directory metadata sync; file contents are synced, but create/rename power-loss durability is not guaranteed\nstored stable (24 bytes, sha256:19b03a7d07b3f6dc57791889c23abee5372c51031067bda37f843174d3c827e3)\nwarning: this platform does not provide KokoB directory metadata sync; file contents are synced, but create/rename power-loss durability is not guaranteed\ninitialized KokoB store at F:\\kokob\\.zig-cache\\phase13-windows-112c1819de9947068ae3abdc737e6927\\crash\\store\n{\"status\":\"PASS\",\"child_exit\":null,\"verify_exit\":4,\"verify_status\":\"degraded\",\"missing\":0,\"corrupt\":0,\"unexpected\":0,\"note\":\"process termination only; not OS crash or power-loss evidence\"}"
                   },
                   {
                       "name":  "windows_mcp_stdio_e2e",
                       "status":  "PASS",
                       "required":  true,
                       "exit_code":  0,
-                      "seconds":  0.333,
-                      "output":  "{\"status\":\"PASS\",\"initialize\":\"PASS\",\"notification\":\"PASS\",\"unknown_argument\":\"REJECTED\",\"checkpoint\":\"PASS\",\"diff\":\"PASS\",\"verify\":\"degraded\",\"workspace\":\"F:\\\\kokob\\\\.zig-cache\\\\phase13-windows-d998b254c3d84084b85ca6ecf7d005b3\\\\mcp\\\\workspace with spaces å·¥ä½œ\"}"
+                      "seconds":  0.331,
+                      "output":  "{\"status\":\"PASS\",\"initialize\":\"PASS\",\"notification\":\"PASS\",\"unknown_argument\":\"REJECTED\",\"checkpoint\":\"PASS\",\"diff\":\"PASS\",\"verify\":\"degraded\",\"workspace\":\"F:\\\\kokob\\\\.zig-cache\\\\phase13-windows-112c1819de9947068ae3abdc737e6927\\\\mcp\\\\workspace with spaces å·¥ä½œ\"}"
                   },
                   {
                       "name":  "native_verifier",
                       "status":  "BLOCKED",
                       "required":  true,
                       "exit_code":  1,
-                      "seconds":  4.529,
-                      "output":  "{\"status\":\"FAIL\",\"runner\":\"kokob-verify\",\"toolchain\":\"zig\",\"passed\":7,\"failed\":2,\"blocked\":0,\"cases\":[{\"name\":\"architecture\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1488096},{\"name\":\"core_build\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1018306},{\"name\":\"core_unit_tests\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1009975},{\"name\":\"core_zstd_build\",\"status\":\"FAIL\",\"exit_code\":1,\"seconds\":0.0842606},{\"name\":\"core_zstd_tests\",\"status\":\"FAIL\",\"exit_code\":1,\"seconds\":0.0849162},{\"name\":\"bstate_build\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1319515},{\"name\":\"bstate_unit_tests\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1015892},{\"name\":\"bstate_benchmark_smoke\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.2760735},{\"name\":\"bstate_longrun_smoke\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":3.489378}],\"linux_crash_matrix\":{\"status\":\"not-run\",\"reason\":\"manual workflow only\"}}"
+                      "seconds":  4.531,
+                      "output":  "{\"status\":\"FAIL\",\"runner\":\"kokob-verify\",\"toolchain\":\"zig\",\"passed\":7,\"failed\":2,\"blocked\":0,\"cases\":[{\"name\":\"architecture\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1514213},{\"name\":\"core_build\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1027688},{\"name\":\"core_unit_tests\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1012748},{\"name\":\"core_zstd_build\",\"status\":\"FAIL\",\"exit_code\":1,\"seconds\":0.0845181},{\"name\":\"core_zstd_tests\",\"status\":\"FAIL\",\"exit_code\":1,\"seconds\":0.0940234},{\"name\":\"bstate_build\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1311703},{\"name\":\"bstate_unit_tests\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1035097},{\"name\":\"bstate_benchmark_smoke\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.2945387},{\"name\":\"bstate_longrun_smoke\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":3.4586276}],\"linux_crash_matrix\":{\"status\":\"not-run\",\"reason\":\"manual workflow only\"}}"
                   },
                   {
                       "name":  "system_benchmark_smoke",
                       "status":  "BLOCKED",
                       "required":  true,
                       "exit_code":  1,
-                      "seconds":  0.08,
+                      "seconds":  0.078,
                       "output":  "Traceback (most recent call last):\n  File \"F:\\kokob\\scripts\\benchmark-system.py\", line 31, in \u003cmodule\u003e\n    from bstate import Store, checkpoint, diff, restore  # noqa: E402\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nModuleNotFoundError: No module named \u0027bstate\u0027"
                   }
               ],
