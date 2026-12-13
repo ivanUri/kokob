@@ -448,7 +448,8 @@ not modified. Details: [`PHASE_11_CODEX_BSTATE_INTEGRATION.md`](../reports/verif
 
 Added `bstate/mcp_server.py` and registered it in the local-only profile
 `/Users/huydev/.codex/kokob.config.toml` as `bstate`. The server exposes only
-explicit `bstate_status`, `bstate_checkpoint` and `bstate_diff` tools. Manual
+explicit `bstate_status`, `bstate_checkpoint`, `bstate_diff` and
+`bstate_verify` tools. Manual
 JSON-RPC handshake, `codex --profile kokob mcp list/get`, and a real Codex
 non-interactive call all passed. Codex called `bstate_status` on the disposable
 trial store, received `initialized=true`, and returned `BSTATE_MCP_OK`.
@@ -458,3 +459,10 @@ absolute paths. Global Codex config remains unchanged. MCP approval is
 required by Codex; `--approve-for-me` was used only with the disposable
 workspace. `approval_policy="never"` correctly rejected the MCP call.
 See [`PHASE_12_CODEX_BSTATE_MCP.md`](../reports/verification/PHASE_12_CODEX_BSTATE_MCP.md).
+
+The MCP server is now v0.2.0: it adds read-only `bstate_verify`, explicit
+argument allowlists, tool safety annotations, JSON-RPC notification handling
+and invalid-request fail-closed responses. Full MCP E2E passed through
+initialize, status, checkpoint-before, checkpoint-after, diff and verify; the
+diff reported `state.txt` as modified and verify returned `healthy` with exit
+code 0. BState tests passed 16/16.

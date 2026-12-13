@@ -26,9 +26,10 @@ Do not point the store inside the workspace: BState rejects overlapping paths.
 
 ## Optional MCP profile
 
-`mcp_server.py` exposes only explicit checkpoint, diff and status tools. It has
-no restore, deletion, retention or arbitrary-command tool. Register it in a
-project-scoped Codex profile (do not add it to the global profile):
+`mcp_server.py` exposes only explicit checkpoint, diff, status and integrity
+verify tools. It has no restore, deletion, retention or arbitrary-command tool.
+Register it in a project-scoped Codex profile (do not add it to the global
+profile):
 
 ```toml
 [mcp_servers.bstate]
