@@ -3,7 +3,8 @@
 "bstate-codex" is the native Zig wrapper around the installed Codex CLI. It
 creates a durable before checkpoint, runs Codex without shell interpolation,
 creates an after checkpoint and prints the session result plus workspace diff.
-"codex.py" remains only as a legacy compatibility path during migration.
+Earlier verification reports may mention the removed Python wrapper; the
+native executable is now the only BState Codex runtime path.
 
 The wrapper does not modify global Codex configuration and does not expose the
 BState store as a production Core format. The default BState store is a sibling

@@ -1,8 +1,8 @@
 # BState architecture
 
-Status: active Zig-first migration. The native BState runtime and integration
-entrypoints are now the target implementation; Python remains a reference and
-compatibility layer until parity gates close. Core is frozen for this work.
+Status: Zig-first runtime. The native BState runtime, integration entrypoints
+and tests are the implementation; the former Python runtime has been removed.
+Core is frozen for this work.
 No changes outside bstate are required; missing public SDK capabilities are
 documented as blockers, not implemented in Core.
 
@@ -15,10 +15,8 @@ BState versions arbitrary application state. Filesystem workspaces are the first
 - Interface: CLI first; native Zig application API next; optional MCP/GUI integrations later.
 - Runtime: workspace identity, capture, checkpoint publication, history/diff, restore planner, recovery and session coordinator.
 - Adapter: enumerate stable keys, bounded read, metadata, consistency capability; sink validates, stages, verifies and applies changes. Filesystem adapter first. Unknown semantics fail closed.
-- Repository: public KokoB Zig SDK only for durable state. Native Zig now
-  owns the runtime, MCP, session/Codex entrypoints and benchmark path. Python
-  remains transitional until parity tests and matched measurements permit
-  deletion.
+- Repository: public KokoB Zig SDK only for durable state. Native Zig owns the
+  runtime, MCP, session/Codex entrypoints, benchmark path and tests.
 
 ## Data model
 

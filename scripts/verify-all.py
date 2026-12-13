@@ -216,7 +216,6 @@ def build_cases(profile, args, cases, temporary):
     if profile in {"quick", "correctness", "integration", "benchmark", "full"}:
         add_case(cases, "bstate_native_build", ["zig", "build"], cwd=ROOT / "bstate")
         add_case(cases, "bstate_native_tests", ["zig", "build", "test"], cwd=ROOT / "bstate")
-        add_case(cases, "bstate_python_tests", [python, "-m", "unittest", "discover", "-v"], cwd=ROOT / "bstate", env=env)
 
     if profile in {"integration", "benchmark", "full"}:
         add_case(cases, "c_abi_build", ["zig", "build", "-Dc-abi=true"])

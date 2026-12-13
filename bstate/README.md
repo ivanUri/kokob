@@ -16,8 +16,8 @@ mount crash testing and cross-platform durability remain separate gates.
 
 ## Native CLI and integration entrypoints
 
-The runtime and integration entrypoints are Zig executables. Python files are
-legacy/reference tooling during the migration and are not the target runtime.
+The runtime, integration entrypoints and BState tests are Zig executables.
+There is no Python runtime under bstate.
 Build outputs include bstate-mcp, bstate-session, bstate-codex and
 bstate-benchmark in addition to the bstate CLI.
 
@@ -52,10 +52,10 @@ must be caller-controlled; exclusive publication is not yet guaranteed.
 - Native sessions, benchmark and test parity: pending.
 - Experimental Linux mount: not production-ready; direct backing mutations
   unsupported; namespace mutations and crash reconciliation incomplete.
-- Legacy Python CLI, MCP, session and benchmark helpers remain transitional
-  until native parity tests and matched benchmark evidence are complete. Do
-  not assume compatibility between legacy and native snapshot manifests. No
-  new Python implementation should be added.
+- Historical verification reports may mention the removed Python
+  implementation. Native Zig tests and executables are now the BState
+  correctness path. Do not assume compatibility between legacy and native
+  snapshot manifests.
 - KokoB Core remains unchanged.
 
 See ARCHITECTURE.md for the design and safety boundaries.

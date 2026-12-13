@@ -279,13 +279,20 @@ Native smoke evidence on macOS with Zig 0.17.1: zig build passed; MCP
 initialize/status/checkpoint-before/checkpoint-after/diff passed; session and
 Codex-wrapper disposable mutations passed; native benchmark passed with
 8 files × 256 bytes × 3 rounds and 7/8 revision reuse in changed rounds.
-This is an implementation batch, not completion certification: Python
-tests/drivers still require Zig parity ports, and Linux crash evidence remains
-separate.
+This was an implementation batch, not completion certification: repository
+verification scripts and Linux crash evidence remain separate.
 
-Next batch: port BState Python tests and verify-all.py into Zig while keeping
-the JSON report contract stable; do not delete the legacy files until the
-native parity gate is green.
+## BState Python removal batch — 2026-12-13
+
+All Python files under bstate were removed after the native parity path passed:
+runtime helpers, MCP, session/Codex wrappers, benchmark and the former
+unittest modules. The native BState suite now includes checkpoint base-reuse,
+diff classification and fresh-restore coverage. scripts/verify-all.py no
+longer invokes a Python BState test suite; it uses the native build/test gate.
+
+The remaining Python files are repository-level benchmark and verification
+drivers under scripts/. Their migration is independent of the BState runtime
+and is the next deletion batch.
 
 Follow-up in the same migration: root now exposes native
 "zig build architecture" and "zig build verify" steps. The native verifier

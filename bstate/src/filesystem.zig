@@ -197,3 +197,44 @@ test "layout rejects nested roots but accepts siblings" {
     try validateLayout("/store", "/source", "/stage");
     try std.testing.expectError(error.OverlappingRoots, validateLayout("/source/store", "/source", "/stage"));
 }
+
+test "native checkpoint base reuse and fresh restore parity" {
+    const a = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    defer a.free(root);
+    const workspace = try std.fmt.allocPrint(a, "{s}/workspace", .{root});
+    defer a.free(workspace);
+    const stage = try std.fmt.allocPrint(a, "{s}/stage", .{root});
+    defer a.free(stage);
+    const store_path = try std.fmt.allocPrint(a, "{s}/store", .{root});
+    defer a.free(store_path);
+    const restored = try std.fmt.allocPrint(a, "{s}/restored", .{root});
+    defer a.free(restored);
+    try std.Io.Dir.cwd().createDirPath(std.testing.io, workspace);
+    try std.Io.Dir.cwd().createDirPath(std.testing.io, stage);
+    const source = try std.fmt.allocPrint(a, "{s}/state.txt", .{workspace});
+    defer a.free(source);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = source, .data = "before" });
+
+    var rt = try runtime.Runtime.open(a, std.testing.io, store_path);
+    defer rt.close();
+    _ = try captureQuiescent(a, std.testing.io, &rt, "before", workspace, stage);
+    try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = source, .data = "after" });
+    const before = try loader.load(a, &rt, "before");
+    defer before.deinit();
+    _ = try captureQuiescentWithBase(a, std.testing.io, &rt, "after", workspace, stage, before.value);
+    const after = try loader.load(a, &rt, "after");
+    defer after.deinit();
+    const changes = try @import("diff.zig").compare(a, before.value, after.value);
+    defer a.free(changes);
+    try std.testing.expectEqual(@as(usize, 1), changes.len);
+    try std.testing.expectEqual(@import("diff.zig").Kind.modified, changes[0].kind);
+    try restoreFresh(a, std.testing.io, &rt, "before", restored);
+    const restored_source = try std.fmt.allocPrint(a, "{s}/state.txt", .{restored});
+    defer a.free(restored_source);
+    const restored_bytes = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, restored_source, a, .limited(64));
+    defer a.free(restored_bytes);
+    try std.testing.expectEqualStrings("before", restored_bytes);
+}
