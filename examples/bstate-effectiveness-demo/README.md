@@ -1,13 +1,14 @@
 # BState effectiveness demo
 
-This is a small, repeatable application-level workload for evaluating BState
-against a changing project directory. It creates 120 files, records four
-snapshots, modifies/adds/deletes files between snapshots, calculates diffs,
-restores the final snapshot into a fresh directory and compares every restored
-SHA-256 digest.
+This is a repeatable application-level workload for evaluating BState against a
+changing project directory. The default profile creates 120 files. The
+`node-project` profile creates a larger Node-style project with source, tests,
+assets, manifests and a generated `node_modules` tree containing many packages
+and library files.
 
-The workload is intentionally larger than a hello-world example but small
-enough to run on a developer machine in a few seconds. The report records:
+Both profiles record four snapshots, modify/add/delete files between snapshots,
+calculate diffs, restore the final snapshot into a fresh directory and compare
+every restored SHA-256 digest. The report records:
 
 - source file count and logical bytes per round;
 - checkpoint wall time;
@@ -23,10 +24,21 @@ From the repository root:
 powershell -ExecutionPolicy Bypass -File .\examples\bstate-effectiveness-demo\run-demo.ps1
 ```
 
+Run the larger Node-style workload:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\examples\bstate-effectiveness-demo\run-demo.ps1 -Profile node-project -RunName run-node-project -NodePackages 250
+```
+
+The Node profile keeps `node_modules` unchanged between snapshots, which
+models a normal application commit where dependencies are installed once but
+source, lockfile and build output change. Increase `-NodePackages` for a
+larger dependency tree.
+
 The script builds the native BState CLI when it is not already available. All
-generated data is contained in this demo directory under `run/`; rerunning the
-script recreates only that demo data. The raw result is written to
-`run/results.json`.
+generated data is contained in this demo directory under the selected run
+directory; rerunning the script recreates only that demo data. The raw result
+is written to `<run-directory>/results.json`.
 
 This is an effectiveness and correctness demonstration, not a durability
 certification. It does not simulate process kill, power loss or hostile source

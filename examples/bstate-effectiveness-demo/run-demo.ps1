@@ -1,7 +1,11 @@
 [CmdletBinding()]
 param(
     [int]$Files = 120,
-    [int]$BytesPerFile = 16384
+    [int]$BytesPerFile = 16384,
+    [ValidateSet('generic', 'node-project')]
+    [string]$Profile = 'generic',
+    [string]$RunName = 'run',
+    [int]$NodePackages = 250
 )
 
 $ErrorActionPreference = 'Stop'
@@ -9,7 +13,7 @@ Set-StrictMode -Version Latest
 
 $ProjectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = (Resolve-Path (Join-Path $ProjectRoot '..\..')).Path
-$RunRoot = Join-Path $ProjectRoot 'run'
+$RunRoot = Join-Path $ProjectRoot $RunName
 $Workspace = Join-Path $RunRoot 'workspace'
 $Store = Join-Path $RunRoot 'store'
 $Stage = Join-Path $RunRoot 'stage'
@@ -78,6 +82,36 @@ function Compare-TreeHashes([string]$ExpectedRoot, [string]$ActualRoot) {
 }
 
 function Add-Round([int]$Round) {
+    if ($Profile -eq 'node-project') {
+        $sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $Workspace 'src') -File -Recurse | Sort-Object FullName)
+        $modifyCount = [Math]::Max(1, [Math]::Floor($sourceFiles.Count * 0.20))
+        for ($i = 0; $i -lt $modifyCount; $i++) {
+            Write-DeterministicFile $sourceFiles[$i].FullName ($Round * 1000 + $i + 1)
+        }
+
+        $lock = Join-Path $Workspace 'package-lock.json'
+        @(
+            '{'
+            ('  "name": "large-node-demo", "version": "1.0.{0}",' -f $Round)
+            ('  "lockfileVersion": 3, "generatedRound": {0}' -f $Round)
+            '}'
+        ) | Set-Content -LiteralPath $lock -Encoding utf8
+
+        $addedDir = Join-Path $Workspace ("dist\round-{0}" -f $Round)
+        for ($i = 0; $i -lt 12; $i++) {
+            Write-DeterministicFile (Join-Path $addedDir ("bundle-{0:D2}.js" -f $i)) ($Round * 2000 + $i + 1) 32768
+        }
+
+        $previousDir = Join-Path $Workspace ("dist\round-{0}" -f ($Round - 1))
+        if (Test-Path -LiteralPath $previousDir) {
+            $oldBuildFiles = @(Get-ChildItem -LiteralPath $previousDir -File -Recurse | Sort-Object FullName)
+            foreach ($old in ($oldBuildFiles | Select-Object -First 5)) {
+                Remove-Item -LiteralPath $old.FullName -Force
+            }
+        }
+        return
+    }
+
     $all = @(Get-ChildItem -LiteralPath $Workspace -File -Recurse | Sort-Object FullName)
     $modifyCount = [Math]::Max(1, [Math]::Floor($all.Count * 0.20))
     for ($i = 0; $i -lt $modifyCount; $i++) {
@@ -101,6 +135,9 @@ function Add-Round([int]$Round) {
 if ($Files -lt 20 -or $BytesPerFile -lt 1024) {
     throw 'Use at least 20 files and 1024 bytes per file for a meaningful demo.'
 }
+if ($Profile -eq 'node-project' -and $NodePackages -lt 10) {
+    throw 'Use at least 10 Node packages for a meaningful node-project demo.'
+}
 
 if (!(Test-Path -LiteralPath $BState)) {
     Push-Location (Join-Path $RepoRoot 'bstate')
@@ -115,12 +152,58 @@ if (Test-Path -LiteralPath $RunRoot) {
 }
 New-Item -ItemType Directory -Force -Path $Workspace, $Stage | Out-Null
 
-for ($i = 0; $i -lt $Files; $i++) {
-    $group = $i % 8
-    $path = Join-Path $Workspace ("dataset\group-{0}\document-{1:D3}.bin" -f $group, $i)
-    Write-DeterministicFile $path ($i + 1)
+if ($Profile -eq 'node-project') {
+    New-Item -ItemType Directory -Force -Path (Join-Path $Workspace 'src'), (Join-Path $Workspace 'test'), (Join-Path $Workspace 'public'), (Join-Path $Workspace 'node_modules') | Out-Null
+    @(
+        '{'
+        '  "name": "large-node-demo",'
+        '  "private": true,'
+        '  "version": "1.0.0",'
+        '  "scripts": { "build": "node build.js", "test": "node test/index.js" },'
+        '  "dependencies": { "demo-runtime": "1.0.0" }'
+        '}'
+    ) | Set-Content -LiteralPath (Join-Path $Workspace 'package.json') -Encoding utf8
+    @(
+        '{'
+        '  "name": "large-node-demo", "lockfileVersion": 3,'
+        ('  "packages": {}, "generatedRound": 0')
+        '}'
+    ) | Set-Content -LiteralPath (Join-Path $Workspace 'package-lock.json') -Encoding utf8
+
+    for ($i = 0; $i -lt 180; $i++) {
+        Write-DeterministicFile (Join-Path $Workspace ("src\module-{0:D3}.js" -f $i)) ($i + 1) 12288
+    }
+    for ($i = 0; $i -lt 60; $i++) {
+        Write-DeterministicFile (Join-Path $Workspace ("test\case-{0:D3}.js" -f $i)) ($i + 1000) 8192
+    }
+    for ($i = 0; $i -lt 40; $i++) {
+        Write-DeterministicFile (Join-Path $Workspace ("public\asset-{0:D3}.bin" -f $i)) ($i + 2000) 16384
+    }
+
+    for ($package = 0; $package -lt $NodePackages; $package++) {
+        $packageRoot = Join-Path $Workspace ("node_modules\package-{0:D4}" -f $package)
+        New-Item -ItemType Directory -Force -Path $packageRoot | Out-Null
+        @(
+            '{'
+            ('  "name": "package-{0:D4}", "version": "1.0.0", "main": "index.js"' -f $package)
+            '}'
+        ) | Set-Content -LiteralPath (Join-Path $packageRoot 'package.json') -Encoding utf8
+        Write-DeterministicFile (Join-Path $packageRoot 'index.js') ($package + 3000) 8192
+        Write-DeterministicFile (Join-Path $packageRoot 'README.md') ($package + 4000) 4096
+        Write-DeterministicFile (Join-Path $packageRoot 'dist\index.js') ($package + 5000) 12288
+        for ($module = 0; $module -lt 8; $module++) {
+            Write-DeterministicFile (Join-Path $packageRoot ("lib\module-{0:D2}.js" -f $module)) ($package * 10 + $module + 6000) 8192
+        }
+    }
+} else {
+    for ($i = 0; $i -lt $Files; $i++) {
+        $group = $i % 8
+        $path = Join-Path $Workspace ("dataset\group-{0}\document-{1:D3}.bin" -f $group, $i)
+        Write-DeterministicFile $path ($i + 1)
+    }
 }
 
+$initialInventory = Get-Inventory
 $rounds = [Collections.Generic.List[object]]::new()
 $snapshotNames = @('baseline', 'round-1', 'round-2', 'round-3')
 for ($round = 0; $round -lt $snapshotNames.Count; $round++) {
@@ -156,10 +239,12 @@ $report = [ordered]@{
     schema = 'kokob.bstate-effectiveness-demo.v1'
     generated_at = (Get-Date).ToUniversalTime().ToString('o')
     workload = [ordered]@{
-        initial_files = $Files
+        profile = $Profile
+        initial_files = $initialInventory.files
+        node_packages = if ($Profile -eq 'node-project') { $NodePackages } else { 0 }
         bytes_per_file = $BytesPerFile
         rounds = $snapshotNames
-        mutation_policy = 'Each round modifies about 20% of files, adds 10 files and deletes up to 5 files.'
+        mutation_policy = if ($Profile -eq 'node-project') { 'node_modules remains unchanged; each round modifies about 20% of src files, updates package-lock.json, adds 12 build files and deletes up to 5 files from the previous build.' } else { 'Each round modifies about 20% of files, adds 10 files and deletes up to 5 files.' }
     }
     rounds = @($rounds)
     snapshot_list = $listOutput
