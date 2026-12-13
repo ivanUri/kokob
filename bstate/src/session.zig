@@ -16,6 +16,16 @@ fn argValue(args: []const []const u8, name: []const u8) ![]const u8 {
     return error.InvalidArguments;
 }
 
+fn optionalArgValue(args: []const []const u8, name: []const u8) !?[]const u8 {
+    for (args, 0..) |arg, i| {
+        if (std.mem.eql(u8, arg, name)) {
+            if (i + 1 >= args.len) return error.InvalidArguments;
+            return args[i + 1];
+        }
+    }
+    return null;
+}
+
 fn commandStart(args: []const []const u8) !usize {
     for (args, 0..) |arg, i| if (std.mem.eql(u8, arg, "--")) return i + 1;
     return error.InvalidArguments;
@@ -66,6 +76,7 @@ fn durationSeconds(start: std.Io.Timestamp, end: std.Io.Timestamp) f64 {
 pub fn run(init: std.process.Init, args: []const []const u8) !u8 {
     const split = try commandStart(args);
     if (split >= args.len) return error.InvalidArguments;
+    const report_path = try optionalArgValue(args[0..split], "--report");
     const store = try std.fs.path.resolve(init.gpa, &.{try argValue(args[0..split], "--store")});
     defer init.gpa.free(store);
     const workspace = try std.fs.path.resolve(init.gpa, &.{try argValue(args[0..split], "--workspace")});
@@ -149,7 +160,13 @@ pub fn run(init: std.process.Init, args: []const []const u8) !u8 {
             changes,
         });
     defer init.gpa.free(report);
-    try std.Io.File.stdout().writeStreamingAll(init.io, report);
+    if (report_path) |path| {
+        var report_file = try std.Io.Dir.cwd().createFile(init.io, path, .{ .truncate = true });
+        defer report_file.close(init.io);
+        try report_file.writeStreamingAll(init.io, report);
+    } else {
+        try std.Io.File.stdout().writeStreamingAll(init.io, report);
+    }
     try session_journal.publish(init.gpa, init.io, journal_path, .{
         .token = token, .store = store, .workspace = workspace,
         .before = before_name, .after = after_name, .phase = .completed, .exit_code = exit_code,

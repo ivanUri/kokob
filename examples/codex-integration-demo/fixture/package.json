@@ -1,0 +1,16 @@
+{
+  "name": "codex-bstate-next-orders",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "next": "^16.5.1",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1"
+  }
+}

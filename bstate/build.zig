@@ -50,6 +50,14 @@ pub fn build(b: *std.Build) void {
     codex_module.addImport("kokob", dep.module("kokob"));
     b.installArtifact(b.addExecutable(.{ .name = "bstate-codex", .root_module = codex_module }));
 
+    const agent_module = b.createModule(.{
+        .root_source_file = b.path("src/agent.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    agent_module.addImport("kokob", dep.module("kokob"));
+    b.installArtifact(b.addExecutable(.{ .name = "bstate-agent", .root_module = agent_module }));
+
     const benchmark_module = b.createModule(.{
         .root_source_file = b.path("src/benchmark.zig"),
         .target = target,

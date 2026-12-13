@@ -18,7 +18,7 @@ mount crash testing and cross-platform durability remain separate gates.
 
 The runtime, integration entrypoints and BState tests are Zig executables.
 There is no Python runtime under bstate.
-Build outputs include bstate-mcp, bstate-session, bstate-codex and
+Build outputs include bstate-mcp, bstate-session, bstate-codex, bstate-agent and
 bstate-benchmark in addition to the bstate CLI.
 
 ```text
@@ -37,6 +37,19 @@ bstate inspect STORE SNAPSHOT
 bstate diff STORE BEFORE AFTER
 bstate restore STORE SNAPSHOT DESTINATION
 ```
+
+The cross-platform workspace sidecar runs an arbitrary argv command with a
+before/after checkpoint and can write the final report to a controller-owned
+file. It does not invoke a shell, so the controller can use the same contract
+on Windows, Linux or macOS:
+
+```text
+bstate-agent --store STORE --workspace WORKSPACE --report REPORT.json -- codex exec ...
+```
+
+Without `--report`, the report is written to stdout as before. The sidecar is
+intentionally separate from the target application; a future controller can
+launch it locally, over SSH, as a service, or from a remote agent connection.
 
 Checkpoint JSON is a sorted array of objects with key, staged_path and sha256.
 Staging must be private and immutable. Snapshot metadata is bounded by the SDK;
