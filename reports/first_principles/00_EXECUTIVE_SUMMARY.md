@@ -28,6 +28,7 @@ No experimental metadata or storage architecture is promoted to Core in this bat
 
 ## Commits
 
-- Current research baseline: `6c52f4b7d9a4c4107aaa0e7ad5413f8630943da8` on `hardening/correctness-recovery`.
-- Existing Windows evidence was produced at `20bc28036af6602a6fbc9a522637ba28dac3159e`.
+- Product code tested by the final Windows run: `acfcb11403f9fb5142ddd3698e0a0859627d3857`.
+- Current research/evidence HEAD: `849051726913ca3880099589759d23a4d88f9510` on `hardening/correctness-recovery`.
+- Earlier inherited Windows performance evidence was produced at `20bc28036af6602a6fbc9a522637ba28dac3159e`.
 - Current `origin/main`: `5bfb9f15a64a49ff8a6f5a01f2a6447737117493`.

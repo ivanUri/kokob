@@ -1,6 +1,7 @@
 {
   "schema": "kokob.first-principles.benchmark-results.v1",
-  "current_commit": "6c52f4b7d9a4c4107aaa0e7ad5413f8630943da8",
+  "current_commit": "849051726913ca3880099589759d23a4d88f9510",
+  "tested_product_commit": "acfcb11403f9fb5142ddd3698e0a0859627d3857",
   "remote_main": "5bfb9f15a64a49ff8a6f5a01f2a6447737117493",
   "machine_calibration": "03_MACHINE_CALIBRATION.json",
   "inherited_evidence": {
