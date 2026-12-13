@@ -1,0 +1,12 @@
+{
+  "schema": "kokob.verification.phase-10-se16-se17.v1",
+  "status": "PASS",
+  "commit": "a4c8497",
+  "platform": "macOS-15.3-arm64",
+  "zig": "0.17.1",
+  "similarity_index": { "tests_passed": 4, "tests_failed": 0, "candidate_limit": 8, "deterministic_ranking": true, "exact_verification_preserved": true },
+  "dependency_graph": { "tests_passed": 4, "tests_failed": 0, "canonical_closure_order": true, "cycle_depth_missing_checks_preserved": true },
+  "correctness_profile": { "passed": 14, "failed": 0, "status": "PASS" },
+  "core_integration": false,
+  "linux_crash_matrix": "PENDING_MANUAL_UBUNTU_WORKFLOW"
+}

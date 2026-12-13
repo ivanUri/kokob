@@ -415,3 +415,16 @@ metadata research benchmark and SE smoke. The JSON evidence is
 
 This remains macOS verification. It does not close Linux crash, power-loss,
 replay-equivalence or production metadata-integration gates.
+
+## SE16/SE17 deterministic research hardening — 2026-12-13
+
+Commit `a4c8497` makes the bounded similarity prototype select and return
+top-k candidates using a stable digest/offset/fingerprint ordering while
+keeping the candidate memory bound at eight. It also canonicalizes dependency
+closure output by digest, so record and root input order cannot change the
+reported closure. Both remain read-only research structures with no production
+identity, retention or pack-retirement authority.
+
+Direct tests passed 4/4 for similarity and 4/4 for dependency graph. The full
+correctness profile at this commit passed 14/14 on macOS. Linux crash and
+production-format gates remain unchanged.
