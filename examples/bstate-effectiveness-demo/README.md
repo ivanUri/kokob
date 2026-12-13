@@ -44,6 +44,9 @@ Incremental checkpoints now load the latest verified snapshot manifest and
 reuse revisions whose content hash is unchanged. The comparison is recorded in
 `RESULTS_NODE_REUSE.md`.
 
+Changed files are also ingested through a bounded revision batch. The combined
+result is recorded in `RESULTS_NODE_BATCH.md`.
+
 The script builds the native BState CLI when it is not already available. All
 generated data is contained in this demo directory under the selected run
 directory; rerunning the script recreates only that demo data. The raw result

@@ -38,6 +38,22 @@ pub const Runtime = struct {
         return self.store.putRevision(self.namespace, &object, staged, "", true);
     }
 
+    pub const BatchFile = struct { key: []const u8, path: []const u8 };
+
+    pub fn captureBatch(self: *Runtime, a: std.mem.Allocator, files: []const BatchFile) ![]kokob.ids.RevisionId {
+        if (files.len == 0 or files.len > kokob.max_revision_batch) return error.InvalidBatchOperationCount;
+        const native = try a.alloc(kokob.RevisionFile, files.len);
+        defer a.free(native);
+        const objects = try a.alloc([69]u8, files.len);
+        defer a.free(objects);
+        for (files, objects, native) |file, *object, *revision_file| {
+            try validateKey(file.key);
+            object.* = objectKey(file.key);
+            revision_file.* = .{ .key = object, .path = file.path };
+        }
+        return self.store.putRevisionBatch(self.namespace, native, true);
+    }
+
     pub fn captureBytes(self: *Runtime, key: []const u8, bytes: []const u8) !kokob.ids.RevisionId {
         try validateKey(key);
         const object = objectKey(key);

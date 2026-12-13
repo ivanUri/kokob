@@ -180,6 +180,20 @@ pub fn captureQuiescentWithBaseProfile(
     defer a.free(digests);
     const revisions = try a.alloc([32]u8, keys.len);
     defer a.free(revisions);
+    const changed_files = try a.alloc(runtime.Runtime.BatchFile, keys.len);
+    defer a.free(changed_files);
+    const changed_indices = try a.alloc(usize, keys.len);
+    defer a.free(changed_indices);
+    const stage_paths = try a.alloc([]u8, keys.len);
+    var stage_path_count: usize = 0;
+    defer {
+        for (stage_paths[0..stage_path_count]) |staged| {
+            std.Io.Dir.cwd().deleteFile(io, staged) catch {};
+            a.free(staged);
+        }
+        a.free(stage_paths);
+    }
+    var changed_count: usize = 0;
     var budget = max_bytes;
     for (keys, 0..) |key, i| {
         const path = try std.fs.path.join(a, &.{ root, key });
@@ -206,21 +220,36 @@ pub fn captureQuiescentWithBaseProfile(
         }
         if (reused) continue;
         const staged = try std.fmt.allocPrint(a, "{s}/{d}.stage", .{ staging, i });
-        defer a.free(staged);
+        stage_paths[stage_path_count] = staged;
+        stage_path_count += 1;
         var staged_digest: [32]u8 = undefined;
         const stage_start = std.Io.Clock.awake.now(io);
         budget -= try stageFile(io, path, staged, budget, &staged_digest);
         if (profile) |p| addElapsed(io, &p.stage_ns, stage_start);
-        defer std.Io.Dir.cwd().deleteFile(io, staged) catch {};
         const staged_hex = std.fmt.bytesToHex(staged_digest, .lower);
         if (!std.mem.eql(u8, &staged_hex, &digests[i])) return error.SourceChanged;
+        changed_files[changed_count] = .{ .key = key, .path = staged };
+        changed_indices[changed_count] = i;
+        changed_count += 1;
+    }
+
+    if (profile) |p| p.new_revisions = changed_count;
+    var batch_offset: usize = 0;
+    while (batch_offset < changed_count) {
+        const batch_end = @min(batch_offset + @import("kokob").max_revision_batch, changed_count);
         const capture_start = std.Io.Clock.awake.now(io);
-        const id = try rt.capture(key, staged);
-        if (profile) |p| {
-            addElapsed(io, &p.capture_ns, capture_start);
-            p.new_revisions += 1;
+        const ids = try rt.captureBatch(a, changed_files[batch_offset..batch_end]);
+        if (profile) |p| addElapsed(io, &p.capture_ns, capture_start);
+        for (ids, 0..) |id, j| {
+            const index = changed_indices[batch_offset + j];
+            revisions[index] = std.fmt.bytesToHex(id.bytes, .lower);
         }
-        revisions[i] = std.fmt.bytesToHex(id.bytes, .lower);
+        rt.store.freeHistory(ids);
+        batch_offset = batch_end;
+    }
+
+    for (changed_indices[0..changed_count]) |i| {
+        const key = keys[i];
         const verify_start = std.Io.Clock.awake.now(io);
         try rt.verifyRevision(a, key, &revisions[i], &digests[i]);
         if (profile) |p| addElapsed(io, &p.verify_ns, verify_start);
