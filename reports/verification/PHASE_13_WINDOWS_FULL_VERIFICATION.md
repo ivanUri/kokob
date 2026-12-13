@@ -1,40 +1,40 @@
 ﻿# Phase 13 - Windows full system verification
 
 Status: **PARTIAL**
-Tested commit: `bac1498de0e3330a85152dbab739c6c6273e909d`
+Tested commit: `c9c38ea40f829364beb3e99ae531b75b1c32a647`
 Branch: `hardening/correctness-recovery`
 
 | Case | Status | Exit | Seconds |
 |---|---:|---:|---:|
-| architecture_guard | PASS | 0 | 0.114 |
-| core_debug_build | PASS | 0 | 0.092 |
-| core_releasefast_build | PASS | 0 | 0.134 |
-| core_releasesafe_build | PASS | 0 | 0.143 |
-| core_unit_tests | PASS | 0 | 0.092 |
-| core_zstd_build | BLOCKED | 1 | 0.074 |
-| core_zstd_tests | BLOCKED | 1 | 0.075 |
-| c_abi_build | PASS | 0 | 0.139 |
-| c_abi_link | PASS | 0 | 0.123 |
-| c_abi_runtime | PASS | 0 | 0.039 |
-| bstate_native_build | PASS | 0 | 0.121 |
-| bstate_native_tests | PASS | 0 | 0.093 |
-| research_reclamation | PASS | 0 | 0.041 |
-| research_similarity | PASS | 0 | 0.039 |
-| research_dependency | PASS | 0 | 0.038 |
-| research_metadata_reclamation | PASS | 0 | 0.26 |
-| research_incremental | PASS | 0 | 0.26 |
-| sdk_basic_example | PASS | 0 | 0.149 |
-| sdk_artifact_example | PASS | 0 | 0.142 |
-| sdk_state_example | PASS | 0 | 0.156 |
-| a7_bundle_maintenance | PASS | 0 | 0.419 |
-| bstate_benchmark_smoke | PASS | 0 | 0.45 |
-| bstate_longrun_smoke | PASS | 0 | 2.12 |
-| windows_filesystem_native | PASS | 0 | 0.603 |
-| windows_concurrency_lock | PASS | 0 | 5.455 |
-| windows_process_crash_reopen | PASS | 0 | 1.069 |
-| windows_mcp_stdio_e2e | PASS | 0 | 0.331 |
-| native_verifier | BLOCKED | 1 | 4.472 |
-| system_benchmark_smoke | BLOCKED | 1 | 0.078 |
+| architecture_guard | PASS | 0 | 0.138 |
+| core_debug_build | PASS | 0 | 0.11 |
+| core_releasefast_build | PASS | 0 | 0.168 |
+| core_releasesafe_build | PASS | 0 | 0.147 |
+| core_unit_tests | PASS | 0 | 0.118 |
+| core_zstd_build | BLOCKED | 1 | 0.096 |
+| core_zstd_tests | BLOCKED | 1 | 0.114 |
+| c_abi_build | PASS | 0 | 0.171 |
+| c_abi_link | PASS | 0 | 0.172 |
+| c_abi_runtime | PASS | 0 | 0.045 |
+| bstate_native_build | PASS | 0 | 6.383 |
+| bstate_native_tests | PASS | 0 | 0.119 |
+| research_reclamation | PASS | 0 | 0.049 |
+| research_similarity | PASS | 0 | 0.053 |
+| research_dependency | PASS | 0 | 0.044 |
+| research_metadata_reclamation | PASS | 0 | 0.276 |
+| research_incremental | PASS | 0 | 0.279 |
+| sdk_basic_example | PASS | 0 | 0.148 |
+| sdk_artifact_example | PASS | 0 | 0.17 |
+| sdk_state_example | PASS | 0 | 0.224 |
+| a7_bundle_maintenance | PASS | 0 | 0.593 |
+| bstate_benchmark_smoke | PASS | 0 | 0.324 |
+| bstate_longrun_smoke | PASS | 0 | 3.28 |
+| windows_filesystem_native | PASS | 0 | 0.607 |
+| windows_concurrency_lock | PASS | 0 | 5.555 |
+| windows_process_crash_reopen | PASS | 0 | 1.159 |
+| windows_mcp_stdio_e2e | PASS | 0 | 0.374 |
+| native_verifier | BLOCKED | 1 | 4.641 |
+| system_benchmark_smoke | BLOCKED | 1 | 0.09 |
 
 Summary: PASS=25, FAIL=0, BLOCKED=4, SKIPPED=0
 
@@ -50,7 +50,7 @@ Summary: PASS=25, FAIL=0, BLOCKED=4, SKIPPED=0
     "logical_processors":  24,
     "ram_bytes":  34264625152,
     "filesystem":  "NTFS",
-    "free_bytes":  44208848896,
+    "free_bytes":  43254915072,
     "zig":  "0.17.1",
     "python":  "Python 3.11.9",
     "powershell":  "5.1.19041.6456",
