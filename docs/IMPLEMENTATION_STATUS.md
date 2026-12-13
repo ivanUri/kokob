@@ -438,3 +438,9 @@ Run P0–P4 regression and crash scripts, optional codec and C linkage, platform
 Tested tree: `80ec5be1418a6dcc1562a95864d36d3a8226353c` on macOS 15.3 arm64 with Zig 0.17.1. Architecture guard, root build/unit tests, ReleaseFast, native perf build, Zstd build/tests, C ABI link/runtime, BState build/tests, cross-process lock, portable process-crash recovery, A7 bundle/maintenance regression, native benchmark integrity and system restore/verify all passed. The system workload verified 64 files, 546,443 logical bytes, healthy verification, content-matching restore and ~29.9 MiB child peak RSS.
 
 Linux-only persistence-boundary matrices were explicitly skipped on macOS and remain required for P0–P4 certification. Performance evidence is recorded in [`reports/performance/`](../reports/performance/); high host load, uncontrolled cache and missing macOS RSS samples prevent release-level throughput or memory claims. P1–P4 exit gates remain OPEN.
+
+## Windows Phase 13 verification - 2026-12-13
+
+The reusable Windows runner [`scripts/verify-windows.ps1`](../scripts/verify-windows.ps1) was executed on NTFS at commit `ff2339758bb04deb84e2e2ed2943076cbc9e4847`. It produced 25 PASS, 0 FAIL and 4 BLOCKED results. Core Debug/ReleaseFast/ReleaseSafe/unit tests, native BState tests, C ABI link/runtime, research tests, SDK examples, A7 maintenance, long-run smoke, filesystem Unicode/spaces/hardlink/restore, exclusive locking, process-reopen recovery and MCP stdio E2E passed.
+
+The result is PARTIAL, not release certification: Zstd is absent, Windows directory sync makes verify degraded, the legacy Python system benchmark is obsolete, and OS-crash/power-loss evidence is not reproducible from a user-mode Windows test. See [`PHASE_13_WINDOWS_FULL_VERIFICATION.md`](../reports/verification/PHASE_13_WINDOWS_FULL_VERIFICATION.md), [`WINDOWS_KNOWN_ISSUES.md`](../reports/verification/WINDOWS_KNOWN_ISSUES.md) and the Windows performance/crash reports.

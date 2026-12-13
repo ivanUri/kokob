@@ -1,0 +1,36 @@
+{
+  "schema": "kokob.windows-crash-recovery.v1",
+  "tested_commit": "ff2339758bb04deb84e2e2ed2943076cbc9e4847",
+  "host": "Windows 10 Pro 19045 / NTFS",
+  "cases": [
+    {
+      "name": "process-kill-during-loose-put",
+      "status": "PASS",
+      "method": "Start a 64 MiB native put, terminate the child process, reopen the store, and run verify --json.",
+      "observed": {"verify_exit": 4, "verify_status": "degraded", "missing_objects": 0, "corrupt_objects": 0, "unexpected_entries": 0},
+      "interpretation": "Committed stable content remained readable and no integrity findings were reported. Degraded means Windows directory sync is unsupported; it is not evidence of power-loss durability."
+    },
+    {
+      "name": "exclusive-writer-lock",
+      "status": "PASS",
+      "method": "Run competing native BState sessions against one store.",
+      "observed": "The first session completed and the competing writer was rejected."
+    },
+    {
+      "name": "OS-crash-or-power-loss",
+      "status": "NOT_TESTED",
+      "reason": "A user-mode process termination cannot reproduce cache flush ordering, kernel failure, or physical power loss."
+    },
+    {
+      "name": "fault-injected-WAL-pack-boundaries",
+      "status": "NOT_RUN_NATIVE_WINDOWS",
+      "reason": "Existing boundary hooks are Linux-oriented and no Windows crash-injection equivalent was claimed."
+    },
+    {
+      "name": "desktop-Codex-recovery-hook",
+      "status": "NOT_AVAILABLE",
+      "reason": "No Desktop integration hook was present on this machine."
+    }
+  ],
+  "conclusion": "Windows process-reopen evidence passes for the tested boundary. OS crash, power-loss, and full fault-injection gates remain open."
+}

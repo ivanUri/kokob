@@ -1,0 +1,272 @@
+﻿{
+    "schema":  "kokob.phase13.windows-verification.v1",
+    "status":  "PARTIAL",
+    "tested_commit":  "ff2339758bb04deb84e2e2ed2943076cbc9e4847",
+    "starting_commit":  "7de60f2100fdd4436cb9bf18a9dd1015fa2c12e5",
+    "branch":  "hardening/correctness-recovery",
+    "environment":  {
+                        "os":  "Microsoft Windows 10 Pro",
+                        "os_version":  "10.0.19045",
+                        "os_build":  "19045",
+                        "architecture":  "64-bit",
+                        "cpu":  "AMD Ryzen 9 5900X 12-Core Processor",
+                        "logical_processors":  24,
+                        "ram_bytes":  34264625152,
+                        "filesystem":  "NTFS",
+                        "free_bytes":  45312020480,
+                        "zig":  "0.17.1",
+                        "python":  "Python 3.11.9",
+                        "powershell":  "5.1.19041.6456",
+                        "git":  "git version 2.56.0.windows.1",
+                        "codex":  "codex-cli 0.177.0-alpha.2.1",
+                        "administrator":  false,
+                        "cl_in_path":  false,
+                        "cmake_in_path":  false
+                    },
+    "cases":  [
+                  {
+                      "name":  "architecture_guard",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.112,
+                      "output":  "Architecture boundary violations: 0"
+                  },
+                  {
+                      "name":  "core_debug_build",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.094,
+                      "output":  ""
+                  },
+                  {
+                      "name":  "core_releasefast_build",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.122,
+                      "output":  ""
+                  },
+                  {
+                      "name":  "core_releasesafe_build",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.126,
+                      "output":  ""
+                  },
+                  {
+                      "name":  "core_unit_tests",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.097,
+                      "output":  ""
+                  },
+                  {
+                      "name":  "core_zstd_build",
+                      "status":  "BLOCKED",
+                      "required":  true,
+                      "exit_code":  1,
+                      "seconds":  0.077,
+                      "output":  "install\n+- install kokob\n   +- compile exe kokob debug native failure\nerror: error: unable to find dynamic system library \"zstd\" using strategy paths_first. searched paths: none\n       \nerror: process exited with code 1\nfailed command: \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\zig.exe\" build-exe -lzstd -Odebug --dep build_options \"-Mroot=src\\\\main.zig\" \"-Mbuild_options=.zig-cache\\\\o\\\\7782cedf2345f46e8c498b731ccf845b\\\\options.zig\" --cache-dir .zig-cache --global-cache-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\zig\" --build-root . --name kokob --zig-lib-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\lib\\\\\" --listen=-\nSystem.Management.Automation.RemoteException\nBuild Summary: 1/4 steps succeeded (1 failed)\ninstall transitive failure\n+- install kokob transitive failure\n   +- compile exe kokob debug native failure\nSystem.Management.Automation.RemoteException\nerror: the following build command exited with code 1:\nC:\\Users\\admin\\AppData\\Local\\zig\\o\\7acf642b9deca54f56a033302ff5949f\\maker.exe build --zig-lib=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\lib --zig=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\zig.exe --global-cache=C:\\Users\\admin\\AppData\\Local\\zig --seed=0xc1607344 -Dzstd=true"
+                  },
+                  {
+                      "name":  "core_zstd_tests",
+                      "status":  "BLOCKED",
+                      "required":  true,
+                      "exit_code":  1,
+                      "seconds":  0.078,
+                      "output":  "test\n+- run test\n   +- compile test debug native failure\nerror: error: unable to find dynamic system library \"zstd\" using strategy paths_first. searched paths: none\n       \nerror: process exited with code 1\nfailed command: \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\zig.exe\" test -lzstd -Odebug --dep build_options \"-Mroot=src\\\\main.zig\" \"-Mbuild_options=.zig-cache\\\\o\\\\7782cedf2345f46e8c498b731ccf845b\\\\options.zig\" --cache-dir .zig-cache --global-cache-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\zig\" --build-root . --name test --zig-lib-dir \"C:\\\\Users\\\\admin\\\\AppData\\\\Local\\\\Temp\\\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\\\zig-x86_64-windows-0.17.1\\\\lib\\\\\" --listen=-\nSystem.Management.Automation.RemoteException\nBuild Summary: 1/4 steps succeeded (1 failed)\ntest transitive failure\n+- run test transitive failure\n   +- compile test debug native failure\nSystem.Management.Automation.RemoteException\nerror: the following build command exited with code 1:\nC:\\Users\\admin\\AppData\\Local\\zig\\o\\7acf642b9deca54f56a033302ff5949f\\maker.exe build --zig-lib=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\lib --zig=C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\zig.exe --global-cache=C:\\Users\\admin\\AppData\\Local\\zig --seed=0x3f53b3b9 test -Dzstd=true"
+                  },
+                  {
+                      "name":  "c_abi_build",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.141,
+                      "output":  ""
+                  },
+                  {
+                      "name":  "c_abi_link",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.122,
+                      "output":  ""
+                  },
+                  {
+                      "name":  "c_abi_runtime",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.031,
+                      "output":  ""
+                  },
+                  {
+                      "name":  "bstate_native_build",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.122,
+                      "output":  ""
+                  },
+                  {
+                      "name":  "bstate_native_tests",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.095,
+                      "output":  ""
+                  },
+                  {
+                      "name":  "research_reclamation",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.04,
+                      "output":  "1/3 metadata_reclaim.test.reclamation keeps all ancestors of explicit roots...OK\n2/3 metadata_reclaim.test.reclamation rejects cycles and missing roots...OK\n3/3 metadata_reclaim.test.reclamation agrees with a bounded reference walk...OK\nAll 3 tests passed."
+                  },
+                  {
+                      "name":  "research_similarity",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.039,
+                      "output":  "1/4 similarity_index.test.similarity index returns bounded deterministic candidates...OK\n2/4 similarity_index.test.similarity index enforces candidate bound...OK\n3/4 similarity_index.test.similarity index verifies candidate bytes before returning matches...OK\n4/4 similarity_index.test.similarity index ranks candidates independently of input order...OK\nAll 4 tests passed."
+                  },
+                  {
+                      "name":  "research_dependency",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.039,
+                      "output":  "1/4 dependency_graph.test.dependency closure retains full bases and shared dependencies once...OK\n2/4 dependency_graph.test.dependency closure rejects cycles...OK\n3/4 dependency_graph.test.dependency closure rejects missing and over-depth dependencies...OK\n4/4 dependency_graph.test.dependency closure output is canonical across record order...OK\nAll 4 tests passed."
+                  },
+                  {
+                      "name":  "research_metadata_reclamation",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.305,
+                      "output":  "1/4 metadata_reclamation.test.reclamation preserves old roots and releases unshared nodes...OK\n2/4 metadata_reclamation.test.reclamation rejects duplicate batches without publication...OK\n3/4 metadata_reclamation.test.reclamation matches a randomized bounded reference map...OK\n4/4 metadata_reclamation.test.reclamation rolls back every injected allocation failure...OK\nAll 4 tests passed."
+                  },
+                  {
+                      "name":  "research_incremental",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.254,
+                      "output":  "1/5 incremental_metadata.test.incremental roots preserve old snapshots and apply bounded batches...OK\n2/5 incremental_metadata.test.incremental batches reject duplicate keys before publication...OK\n3/5 incremental_metadata.test.incremental roots reclaim released snapshots...OK\n4/5 incremental_metadata.test.incremental tombstones hide values without changing older roots...OK\n5/5 incremental_metadata.test.incremental roots roll back every injected allocation failure...OK\nAll 5 tests passed."
+                  },
+                  {
+                      "name":  "sdk_basic_example",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.118,
+                      "output":  ""
+                  },
+                  {
+                      "name":  "sdk_artifact_example",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.119,
+                      "output":  ""
+                  },
+                  {
+                      "name":  "sdk_state_example",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.141,
+                      "output":  "[{\"object\":{\"bytes\":[82,56,109,144,185,42,192,202,45,253,218,164,39,228,40,236]},\"before\":{\"bytes\":[16,193,223,96,80,223,21,64,148,119,156,127,89,212,8,155]},\"after\":{\"bytes\":[98,139,193,228,148,193,245,40,183,31,189,173,3,26,250,220]}}]"
+                  },
+                  {
+                      "name":  "a7_bundle_maintenance",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.444,
+                      "output":  "PASS A7 bundle and maintenance regressions"
+                  },
+                  {
+                      "name":  "bstate_benchmark_smoke",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.773,
+                      "output":  "{\"workload\":{\"files\":32,\"bytes\":4096,\"rounds\":3,\"seed\":42,\"root\":\"F:\\\\kokob\\\\.zig-cache\\\\phase13-windows-86ff74dccb4141c4952050cad4c2cb18\\\\benchmark\"},\"samples\":[{\"round\":0,\"seconds\":0.541216,\"changes\":0,\"reused_revisions\":0},{\"round\":1,\"seconds\":0.0606045,\"changes\":1,\"reused_revisions\":31},{\"round\":2,\"seconds\":0.0569019,\"changes\":1,\"reused_revisions\":31}],\"restore_seconds\":0.0658188}"
+                  },
+                  {
+                      "name":  "bstate_longrun_smoke",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  5.077,
+                      "output":  "{\"workload\":{\"checkpoints\":100,\"files\":8,\"bytes\":256,\"rollback_every\":25,\"root\":\"F:\\\\kokob\\\\.zig-cache\\\\phase13-windows-86ff74dccb4141c4952050cad4c2cb18\\\\longrun\"},\"verified_rollbacks\":4,\"all_reconstructed\":true,\"elapsed_seconds\":5.0437935,\"rollback_seconds\":0.07783390000000001}"
+                  },
+                  {
+                      "name":  "windows_filesystem_native",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.619,
+                      "output":  "{\"status\":\"PASS\",\"entries_before\":7,\"restore_files_checked\":7,\"case_collision\":\"CASE_INSENSITIVE_COLLISION\",\"reserved_name\":\"REJECTED\",\"long_path\":\"UNSUPPORTED_OR_REJECTED\",\"hard_link\":\"PASS\",\"symbolic_link\":\"BLOCKED_NO_PRIVILEGE_OR_DEVELOPER_MODE\",\"unicode_and_spaces\":\"PASS\",\"hidden_file\":\"PASS\",\"empty_file\":\"PASS\"}"
+                  },
+                  {
+                      "name":  "windows_concurrency_lock",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  5.458,
+                      "output":  "{\"status\":\"PASS\",\"first_exit\":\"completed\",\"competing_session_exit\":1,\"expected\":\"exclusive writer lock rejected competing session\"}"
+                  },
+                  {
+                      "name":  "windows_process_crash_reopen",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  1.109,
+                      "output":  "warning: this platform does not provide KokoB directory metadata sync; file contents are synced, but create/rename power-loss durability is not guaranteed\ninitialized KokoB store at F:\\kokob\\.zig-cache\\phase13-windows-86ff74dccb4141c4952050cad4c2cb18\\crash\\store\nwarning: this platform does not provide KokoB directory metadata sync; file contents are synced, but create/rename power-loss durability is not guaranteed\nstored stable (24 bytes, sha256:19b03a7d07b3f6dc57791889c23abee5372c51031067bda37f843174d3c827e3)\nwarning: this platform does not provide KokoB directory metadata sync; file contents are synced, but create/rename power-loss durability is not guaranteed\ninitialized KokoB store at F:\\kokob\\.zig-cache\\phase13-windows-86ff74dccb4141c4952050cad4c2cb18\\crash\\store\n{\"status\":\"PASS\",\"child_exit\":null,\"verify_exit\":4,\"verify_status\":\"degraded\",\"missing\":0,\"corrupt\":0,\"unexpected\":0,\"note\":\"process termination only; not OS crash or power-loss evidence\"}"
+                  },
+                  {
+                      "name":  "windows_mcp_stdio_e2e",
+                      "status":  "PASS",
+                      "required":  true,
+                      "exit_code":  0,
+                      "seconds":  0.393,
+                      "output":  "{\"status\":\"PASS\",\"initialize\":\"PASS\",\"notification\":\"PASS\",\"unknown_argument\":\"REJECTED\",\"checkpoint\":\"PASS\",\"diff\":\"PASS\",\"verify\":\"degraded\",\"workspace\":\"F:\\\\kokob\\\\.zig-cache\\\\phase13-windows-86ff74dccb4141c4952050cad4c2cb18\\\\mcp\\\\workspace with spaces å·¥ä½œ\"}"
+                  },
+                  {
+                      "name":  "native_verifier",
+                      "status":  "BLOCKED",
+                      "required":  true,
+                      "exit_code":  1,
+                      "seconds":  6.308,
+                      "output":  "{\"status\":\"FAIL\",\"runner\":\"kokob-verify\",\"toolchain\":\"zig\",\"passed\":7,\"failed\":2,\"blocked\":0,\"cases\":[{\"name\":\"architecture\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1489925},{\"name\":\"core_build\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1044792},{\"name\":\"core_unit_tests\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1038248},{\"name\":\"core_zstd_build\",\"status\":\"FAIL\",\"exit_code\":1,\"seconds\":0.0849019},{\"name\":\"core_zstd_tests\",\"status\":\"FAIL\",\"exit_code\":1,\"seconds\":0.0845747},{\"name\":\"bstate_build\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1323718},{\"name\":\"bstate_unit_tests\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.1073686},{\"name\":\"bstate_benchmark_smoke\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":0.2464076},{\"name\":\"bstate_longrun_smoke\",\"status\":\"PASS\",\"exit_code\":0,\"seconds\":5.2858335}],\"linux_crash_matrix\":{\"status\":\"not-run\",\"reason\":\"manual workflow only\"}}"
+                  },
+                  {
+                      "name":  "system_benchmark_smoke",
+                      "status":  "BLOCKED",
+                      "required":  true,
+                      "exit_code":  1,
+                      "seconds":  0.08,
+                      "output":  "Traceback (most recent call last):\n  File \"F:\\kokob\\scripts\\benchmark-system.py\", line 31, in \u003cmodule\u003e\n    from bstate import Store, checkpoint, diff, restore  # noqa: E402\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nModuleNotFoundError: No module named \u0027bstate\u0027"
+                  }
+              ],
+    "summary":  {
+                    "pass":  25,
+                    "fail":  0,
+                    "blocked":  4,
+                    "skipped":  0
+                },
+    "limitations":  [
+                        "Zstd dependency is not installed on this host",
+                        "Linux crash/power-loss matrix is not a native Windows PASS",
+                        "Process-kill tests do not prove OS crash or physical power-loss durability",
+                        "No Desktop Codex hook was claimed"
+                    ]
+}

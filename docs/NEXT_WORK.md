@@ -539,3 +539,9 @@ The BState long-run benchmark reconstructed all bytes at 1,000 checkpoints in
 historical rollbacks. The Linux workflow remains unexecuted and is the required
 durability evidence before production-format expansion. No WAL authority,
 retention policy, production format, or Core integration changed.
+
+## Windows Phase 13 follow-up - 2026-12-13
+
+Windows verification is repeatable but remains partial. Before merging this hardening branch to `main`, install/provide Zstd, run the Linux crash matrix, and decide whether Windows directory synchronization can be implemented or must remain an explicit degraded durability mode. Investigate the slow 100 MiB `put-fixed` small-object tail with a timeout-bounded benchmark.
+
+Do not treat process termination as power-loss evidence. Add a native Windows fault-injection strategy for WAL/pack publication and a privileged symlink/junction job if those semantics are required. Replace or port the obsolete Python system benchmark to the native BState API. Keep the Codex MCP profile machine-local and scoped; no global configuration or Desktop hook was changed by this verification.

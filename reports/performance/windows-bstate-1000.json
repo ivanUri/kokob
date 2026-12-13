@@ -1,0 +1,1 @@
+﻿{"workload":{"files":1000,"bytes":4096,"rounds":3,"seed":42,"root":"F:\\kokob\\reports\\performance\\windows-bstate-1000"},"samples":[{"round":0,"seconds":22.3364856,"changes":0,"reused_revisions":0},{"round":1,"seconds":0.245642,"changes":1,"reused_revisions":999},{"round":2,"seconds":0.2485712,"changes":1,"reused_revisions":999}],"restore_seconds":3.3593428}

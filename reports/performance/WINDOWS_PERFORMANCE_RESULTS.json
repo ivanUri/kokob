@@ -1,0 +1,53 @@
+{
+  "schema": "kokob.windows-performance.v1",
+  "status": "PARTIAL",
+  "tested_commit": "ff2339758bb04deb84e2e2ed2943076cbc9e4847",
+  "host": {
+    "os": "Microsoft Windows 10 Pro 10.0.19045",
+    "cpu": "AMD Ryzen 9 5900X 12-Core Processor",
+    "logical_processors": 24,
+    "filesystem": "NTFS",
+    "build_mode": "ReleaseFast",
+    "zig": "0.17.1",
+    "cache_state": "uncontrolled OS cache; not cold-cache evidence",
+    "peak_rss_kib": null,
+    "rss_note": "The existing RSS probe is Linux-only; Windows working-set sampling was not used as a substitute."
+  },
+  "core_p1": {
+    "rounds": 3,
+    "integrity": "All restored files matched SHA-256 and verify returned healthy/degraded with zero missing, corrupt, or unexpected entries.",
+    "cases": [
+      {"size_mib": 1, "mode": "put", "ingest_median_seconds": 0.0404628, "restore_median_seconds": 0.0193579},
+      {"size_mib": 1, "mode": "put-fixed", "ingest_median_seconds": 0.0837143, "restore_median_seconds": 0.0548627},
+      {"size_mib": 1, "mode": "put-chunked", "ingest_median_seconds": 0.0838935, "restore_median_seconds": 0.0537014},
+      {"size_mib": 10, "mode": "put", "ingest_median_seconds": 0.1777726, "restore_median_seconds": 0.0798108},
+      {"size_mib": 10, "mode": "put-fixed", "ingest_median_seconds": 0.5688066, "restore_median_seconds": 0.3266910},
+      {"size_mib": 10, "mode": "put-chunked", "ingest_median_seconds": 0.6574151, "restore_median_seconds": 0.2403490}
+    ],
+    "large_case_100_mib": {
+      "status": "BLOCKED",
+      "reason": "The run was stopped after put-fixed small-object writes remained abnormally long on Windows. No partial result was promoted to a benchmark claim."
+    },
+    "larger_cases": {
+      "1_gib": "NOT_RUN_SAFE_POLICY",
+      "10_gib": "NOT_RUN_SAFE_POLICY",
+      "reason": "The host had about 45 GB free and these cases were not required to establish correctness; avoiding a high-risk disk-space experiment."
+    }
+  },
+  "bstate_native": {
+    "files": 1000,
+    "bytes_per_file": 4096,
+    "rounds": 3,
+    "checkpoint_seconds": [22.3364856, 0.2456420, 0.2485712],
+    "changed_entries": [0, 1, 1],
+    "reused_revisions": [0, 999, 999],
+    "restore_seconds": 3.3593428,
+    "observed_tree_bytes": 13430706,
+    "integrity": "All generated and restored bytes matched the native benchmark checks."
+  },
+  "historical_comparison": {
+    "macos_reference": "reports/performance/PERFORMANCE_BASELINE.md and prior hardening reports",
+    "comparability": "The Windows P1 1/10 MiB cases are comparable by logical workload shape, but cache, filesystem, compiler/runtime and host state differ. No cross-platform speedup claim is made.",
+    "prior_scale_evidence": "The repository retains a prior 10,000-file BState run; it is not silently merged with this Windows timing sample."
+  }
+}
