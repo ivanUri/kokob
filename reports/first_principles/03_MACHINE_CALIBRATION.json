@@ -1,0 +1,141 @@
+{
+    "schema":  "kokob.first-principles.machine.v1",
+    "generated_utc":  "2026-12-13T13:04:59.7355910Z",
+    "repository":  "F:\\kokob",
+    "environment":  {
+                        "os":  "Microsoft Windows 10 Pro",
+                        "os_version":  "10.0.19045",
+                        "architecture":  "AMD64",
+                        "cpu":  "AMD Ryzen 9 5900X 12-Core Processor            ",
+                        "cpu_vendor":  "AuthenticAMD",
+                        "logical_processors":  24,
+                        "physical_cores":  12,
+                        "ram_bytes":  34264625152,
+                        "volume":  "F:",
+                        "filesystem":  "NTFS",
+                        "allocation_unit_bytes":  4096,
+            "capacity_bytes":  119357304832,
+                        "free_bytes_at_run":  45061287936,
+                        "zig":  "C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-zig-0.17.1-09fa44ae0cdf4c66965c6682f1f2f3d4\\zig-x86_64-windows-0.17.1\\zig.exe",
+                        "hardware_counters":  "unavailable: no ETW/WPA/VTune/uProf capture was enabled by this user-space harness",
+                        "device_level_nand_writes":  "unavailable: OS/file measurements are not device telemetry"
+                    },
+    "methodology":  {
+                        "memory_copy_bytes":  671088640,
+                        "random_access_steps":  4000000,
+                        "file_bytes_per_round":  67108864,
+                        "file_io_block_bytes":  65536,
+                        "rounds":  5,
+                        "disposable_path":  "C:\\Users\\admin\\AppData\\Local\\Temp\\kokob-first-principles-04056740c7c04d1dacf5136c5f2ee9e5",
+                        "cache_control":  "not controlled; results are warm/uncontrolled-cache observations"
+                    },
+    "measurements":  {
+                         "memory_copy":  {
+                                             "bytes":  671088640,
+                                             "seconds":  {
+                                                             "values":  [
+                                                                            0.035959899999999996,
+                                                                            0.0072901999999999993,
+                                                                            0.0068536,
+                                                                            0.0065153999999999993,
+                                                                            0.0064443
+                                                                        ],
+                                                             "min":  0.0064443,
+                                                             "p50":  0.0068536,
+                                                             "p95":  0.0072901999999999993,
+                                                             "max":  0.035959899999999996
+                                                         },
+                                             "mib_per_second":  93381.58
+                                         },
+                         "pointer_chase":  {
+                                               "steps":  4000000,
+                                               "seconds":  {
+                                                               "values":  [
+                                                                              2.6731911999999998,
+                                                                              2.6697473,
+                                                                              2.6717237,
+                                                                              2.6694500999999997,
+                                                                              2.6792998
+                                                                          ],
+                                                               "min":  2.6694500999999997,
+                                                               "p50":  2.6717237,
+                                                               "p95":  2.6731911999999998,
+                                                               "max":  2.6792998
+                                                           },
+                                               "steps_per_second":  1497160.803
+                                           },
+                         "sequential_write":  {
+                                                  "bytes":  335544320,
+                                                  "seconds":  {
+                                                                  "values":  [
+                                                                                 0.0275777,
+                                                                                 0.0180027,
+                                                                                 0.0169921,
+                                                                                 0.016785599999999998,
+                                                                                 0.0168353
+                                                                             ],
+                                                                  "min":  0.016785599999999998,
+                                                                  "p50":  0.0169921,
+                                                                  "p95":  0.0180027,
+                                                                  "max":  0.0275777
+                                                              },
+                                                  "mib_per_second":  18832.281
+                                              },
+                         "write_through_flush":  {
+                                                     "bytes":  335544320,
+                                                     "seconds":  {
+                                                                     "values":  [
+                                                                                    0.2694563,
+                                                                                    0.2615586,
+                                                                                    0.26173409999999997,
+                                                                                    0.2655121,
+                                                                                    0.2655341
+                                                                                ],
+                                                                     "min":  0.2615586,
+                                                                     "p50":  0.2655121,
+                                                                     "p95":  0.2655341,
+                                                                     "max":  0.2694563
+                                                                 },
+                                                     "mib_per_second":  1205.218
+                                                 },
+                         "sequential_read":  {
+                                                 "bytes":  335544320,
+                                                 "seconds":  {
+                                                                 "values":  [
+                                                                                0.0150508,
+                                                                                0.0097951,
+                                                                                0.0083831,
+                                                                                0.0084949,
+                                                                                0.0086204
+                                                                            ],
+                                                                 "min":  0.0083831,
+                                                                 "p50":  0.0086204,
+                                                                 "p95":  0.0097951,
+                                                                 "max":  0.0150508
+                                                             },
+                                                 "mib_per_second":  37121.247
+                                             },
+                         "file_open_close":  {
+                                                 "operations":  500,
+                                                 "seconds":  {
+                                                                 "values":  [
+                                                                                0.0165604,
+                                                                                0.012549399999999999,
+                                                                                0.0121281,
+                                                                                0.01371,
+                                                                                0.0119283
+                                                                            ],
+                                                                 "min":  0.0119283,
+                                                                 "p50":  0.012549399999999999,
+                                                                 "p95":  0.01371,
+                                                                 "max":  0.0165604
+                                                             },
+                                                 "opens_per_second":  39842.542
+                                             }
+                     },
+    "interpretation":  {
+                           "lower_bound_warning":  "These are capability-envelope observations, not mathematical lower bounds and not NAND-level I/O measurements.",
+                           "durability":  "WriteThrough plus Flush(true) is measured as an OS contract experiment; it does not prove physical power-loss safety.",
+                           "next":  "Correlate these envelope values with KokoB engine counters and Windows ETW/WPA traces when available."
+                       }
+}

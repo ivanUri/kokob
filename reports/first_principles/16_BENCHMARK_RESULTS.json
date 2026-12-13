@@ -1,0 +1,28 @@
+{
+  "schema": "kokob.first-principles.benchmark-results.v1",
+  "current_commit": "6c52f4b7d9a4c4107aaa0e7ad5413f8630943da8",
+  "remote_main": "5bfb9f15a64a49ff8a6f5a01f2a6447737117493",
+  "machine_calibration": "03_MACHINE_CALIBRATION.json",
+  "inherited_evidence": {
+    "windows_performance": "../performance/WINDOWS_PERFORMANCE_RESULTS.json",
+    "bstate_longrun": "../performance/BSTATE_LONGRUN_RESULTS.json",
+    "metadata_scalability": "../performance/METADATA_SCALABILITY_RESULTS.json"
+  },
+  "headline_results": {
+    "bstate_1000_before_seconds": 47.9924112,
+    "bstate_1000_after_seconds": 20.3713372,
+    "bstate_improvement_fraction": 0.575,
+    "bstate_10000_seconds": 245.9717268,
+    "bstate_10000_reconstruction": true,
+    "metadata_research_100000_peak_node_bytes": 8014640,
+    "metadata_research_100000_full_clone_accounting_bytes": 625399808
+  },
+  "limitations": [
+    "warm/uncontrolled cache",
+    "no ETW/WPA/VTune/uProf counters",
+    "no physical power-loss rig",
+    "no device/NAND write telemetry",
+    "no million-object production metadata run",
+    "no comparative Git/SQLite/RocksDB benchmark"
+  ]
+}
