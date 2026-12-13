@@ -91,7 +91,8 @@ test "incremental roots match a bounded reference map" {
     var engine = Engine.init(std.testing.allocator);
     defer engine.deinit();
     var root = try engine.empty();
-    var expected = [_]?u64{null} ** 17;
+    var expected: [17]?u64 = undefined;
+    @memset(&expected, null);
 
     for (0..128) |i| {
         const key: u64 = @intCast(i % expected.len);
@@ -118,4 +119,20 @@ test "incremental tombstones hide values without changing older roots" {
     const deleted = try engine.apply(live, &.{.{ .key = 9, .value = 0, .tombstone = true }});
     try std.testing.expectEqual(@as(u64, 42), Engine.get(live, 9).?.value);
     try std.testing.expect(Engine.get(deleted, 9) == null);
+}
+
+fn allocationFailureScenario(allocator: std.mem.Allocator) !void {
+    var engine = Engine.init(allocator);
+    defer engine.deinit();
+    const empty = try engine.empty();
+    const updates = [_]Entry{
+        .{ .key = 11, .value = 1 },
+        .{ .key = 12, .value = 2 },
+    };
+    const root = try engine.apply(empty, &updates);
+    try std.testing.expectEqual(@as(?u64, 1), Engine.get(root, 11).?.value);
+}
+
+test "incremental roots roll back every injected allocation failure" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, allocationFailureScenario, .{});
 }

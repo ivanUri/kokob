@@ -187,8 +187,8 @@ def add_case(cases, name, command, **kwargs):
     return result
 
 
-def research_command(pattern):
-    return ["zig", "build", "test", "--", "--test-filter", pattern]
+def research_test_command(path):
+    return ["zig", "test", path]
 
 
 def build_cases(profile, args, cases, temporary):
@@ -204,14 +204,14 @@ def build_cases(profile, args, cases, temporary):
     if profile in {"correctness", "integration", "benchmark", "full"}:
         add_case(cases, "zstd_build", ["zig", "build", "-Dzstd=true"])
         add_case(cases, "zstd_unit_tests", ["zig", "build", "test", "-Dzstd=true"])
-        for label, pattern in (
-            ("research_reclamation", "reclamation"),
-            ("research_incremental", "incremental"),
-            ("research_similarity", "similarity"),
-            ("research_dependency", "dependency closure"),
+        for label, path in (
+            ("research_reclamation", "src/research/metadata_reclaim.zig"),
+            ("research_incremental", "src/research/incremental_metadata.zig"),
+            ("research_similarity", "src/research/similarity_index.zig"),
+            ("research_dependency", "src/research/dependency_graph.zig"),
         ):
-            add_case(cases, label, research_command(pattern))
-        add_case(cases, "research_metadata_reclamation", ["zig", "test", "src/research/metadata_reclamation.zig"])
+            add_case(cases, label, research_test_command(path))
+        add_case(cases, "research_metadata_reclamation", research_test_command("src/research/metadata_reclamation.zig"))
 
     if profile in {"quick", "correctness", "integration", "benchmark", "full"}:
         add_case(cases, "bstate_native_build", ["zig", "build"], cwd=ROOT / "bstate")

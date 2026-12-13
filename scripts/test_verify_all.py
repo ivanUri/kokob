@@ -29,10 +29,10 @@ class VerifyAllTests(unittest.TestCase):
         report = {"status": "PASS", "cases": [], "git": {"commit": "test"}}
         json.dumps(report)
 
-    def test_research_filter_is_forwarded_to_zig_test(self):
+    def test_research_module_is_run_directly(self):
         self.assertEqual(
-            MODULE.research_command("reclamation"),
-            ["zig", "build", "test", "--", "--test-filter", "reclamation"],
+            MODULE.research_test_command("src/research/incremental_metadata.zig"),
+            ["zig", "test", "src/research/incremental_metadata.zig"],
         )
 
 

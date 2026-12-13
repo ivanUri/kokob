@@ -91,7 +91,8 @@ test "reclamation agrees with a bounded reference walk" {
         };
     }
 
-    var expected_live = [_]bool{false} ** generations.len;
+    var expected_live: [256]bool = undefined;
+    @memset(&expected_live, false);
     for ([_]u64{ 200, 255 }) |root| {
         var current = root;
         while (true) {
