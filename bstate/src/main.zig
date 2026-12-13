@@ -1,6 +1,27 @@
 const std = @import("std");
 const runtime = @import("runtime.zig");
 
+fn latestSnapshotName(a: std.mem.Allocator, rt: *runtime.Runtime, current: []const u8) !?[]u8 {
+    var request: @import("kokob").query.Request = .{};
+    var latest: ?[]u8 = null;
+    var latest_ordinal: u64 = 0;
+    errdefer if (latest) |name| a.free(name);
+    while (true) {
+        var page = try rt.store.listVersionSnapshots(rt.namespace, request);
+        defer page.deinit(a);
+        for (page.items) |item| {
+            if (std.mem.eql(u8, item.name.slice(), current)) continue;
+            if (latest == null or item.ordinal > latest_ordinal) {
+                if (latest) |name| a.free(name);
+                latest = try a.dupe(u8, item.name.slice());
+                latest_ordinal = item.ordinal;
+            }
+        }
+        request.cursor = page.next orelse break;
+    }
+    return latest;
+}
+
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     if (args.len < 3) return error.InvalidArguments;
@@ -46,11 +67,21 @@ pub fn main(init: std.process.Init) !void {
     }
     if (automatic) {
         const filesystem = @import("filesystem.zig");
+        const loader = @import("state_load.zig");
+        const manifest = @import("manifest.zig");
         var profile: filesystem.CaptureProfile = .{};
+        const latest_name = try latestSnapshotName(init.gpa, &rt, args[3]);
+        defer if (latest_name) |name| init.gpa.free(name);
+        var base: ?std.json.Parsed(manifest.Manifest) = null;
+        defer if (base) |value| value.deinit();
+        const base_load_start = std.Io.Clock.awake.now(init.io);
+        if (latest_name) |name| base = try loader.load(init.gpa, &rt, name);
+        if (profiled) profile.base_load_ns = @intCast(base_load_start.durationTo(std.Io.Clock.awake.now(init.io)).nanoseconds);
+        const base_value = if (base) |value| value.value else null;
         const id = if (profiled)
-            try filesystem.captureQuiescentProfiled(init.gpa, init.io, &rt, args[3], args[4], args[5], &profile)
+            try filesystem.captureQuiescentWithBaseProfile(init.gpa, init.io, &rt, args[3], args[4], args[5], base_value, &profile)
         else
-            try filesystem.captureQuiescent(init.gpa, init.io, &rt, args[3], args[4], args[5]);
+            try filesystem.captureQuiescentWithBase(init.gpa, init.io, &rt, args[3], args[4], args[5], base_value);
         if (profiled) {
             const json = try std.json.Stringify.valueAlloc(init.gpa, .{ .snapshot_id = std.fmt.bytesToHex(id.bytes, .lower), .profile = profile }, .{});
             defer init.gpa.free(json);

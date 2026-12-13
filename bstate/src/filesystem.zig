@@ -5,10 +5,10 @@ const loader = @import("state_load.zig");
 pub const max_bytes: u64 = 1024 * 1024 * 1024;
 
 pub const CaptureProfile = struct {
+    base_load_ns: u64 = 0,
     inventory_ns: u64 = 0,
     source_hash_ns: u64 = 0,
     stage_ns: u64 = 0,
-    staged_hash_ns: u64 = 0,
     capture_ns: u64 = 0,
     verify_ns: u64 = 0,
     final_inventory_ns: u64 = 0,
@@ -108,7 +108,7 @@ pub fn freeInventory(a: std.mem.Allocator, keys: [][]const u8) void {
     a.free(keys);
 }
 
-fn stageFile(io: std.Io, source: []const u8, destination: []const u8, budget: u64) !u64 {
+fn stageFile(io: std.Io, source: []const u8, destination: []const u8, budget: u64, digest: *[32]u8) !u64 {
     const cwd = std.Io.Dir.cwd();
     const input = try cwd.openFile(io, source, .{ .allow_directory = false, .follow_symlinks = false });
     defer input.close(io);
@@ -118,15 +118,18 @@ fn stageFile(io: std.Io, source: []const u8, destination: []const u8, budget: u6
     errdefer cwd.deleteFile(io, destination) catch {};
     defer output.close(io);
     var buf: [65536]u8 = undefined;
+    var hash = std.crypto.hash.sha2.Sha256.init(.{});
     var offset: u64 = 0;
     while (offset < size) {
         const count: usize = @intCast(@min(size - offset, buf.len));
         if (try input.readPositionalAll(io, buf[0..count], offset) != count) return error.SourceChanged;
+        hash.update(buf[0..count]);
         try output.writePositionalAll(io, buf[0..count], offset);
         offset += count;
     }
     if ((try input.stat(io)).size != size) return error.SourceChanged;
     try output.sync(io);
+    digest.* = hash.finalResult();
     return size;
 }
 
@@ -204,13 +207,12 @@ pub fn captureQuiescentWithBaseProfile(
         if (reused) continue;
         const staged = try std.fmt.allocPrint(a, "{s}/{d}.stage", .{ staging, i });
         defer a.free(staged);
+        var staged_digest: [32]u8 = undefined;
         const stage_start = std.Io.Clock.awake.now(io);
-        budget -= try stageFile(io, path, staged, budget);
+        budget -= try stageFile(io, path, staged, budget, &staged_digest);
         if (profile) |p| addElapsed(io, &p.stage_ns, stage_start);
         defer std.Io.Dir.cwd().deleteFile(io, staged) catch {};
-        const staged_hash_start = std.Io.Clock.awake.now(io);
-        const staged_hex = std.fmt.bytesToHex(try hashFile(io, staged), .lower);
-        if (profile) |p| addElapsed(io, &p.staged_hash_ns, staged_hash_start);
+        const staged_hex = std.fmt.bytesToHex(staged_digest, .lower);
         if (!std.mem.eql(u8, &staged_hex, &digests[i])) return error.SourceChanged;
         const capture_start = std.Io.Clock.awake.now(io);
         const id = try rt.capture(key, staged);
