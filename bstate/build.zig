@@ -25,6 +25,38 @@ pub fn build(b: *std.Build) void {
     }
     runtime.addImport("kokob", dep.module("kokob"));
     b.installArtifact(b.addExecutable(.{ .name = "bstate", .root_module = runtime }));
+
+    const mcp = b.createModule(.{
+        .root_source_file = b.path("src/mcp.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    mcp.addImport("kokob", dep.module("kokob"));
+    b.installArtifact(b.addExecutable(.{ .name = "bstate-mcp", .root_module = mcp }));
+
+    const session_module = b.createModule(.{
+        .root_source_file = b.path("src/session.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    session_module.addImport("kokob", dep.module("kokob"));
+    b.installArtifact(b.addExecutable(.{ .name = "bstate-session", .root_module = session_module }));
+
+    const codex_module = b.createModule(.{
+        .root_source_file = b.path("src/codex.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    codex_module.addImport("kokob", dep.module("kokob"));
+    b.installArtifact(b.addExecutable(.{ .name = "bstate-codex", .root_module = codex_module }));
+
+    const benchmark_module = b.createModule(.{
+        .root_source_file = b.path("src/benchmark.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    benchmark_module.addImport("kokob", dep.module("kokob"));
+    b.installArtifact(b.addExecutable(.{ .name = "bstate-benchmark", .root_module = benchmark_module }));
     if (b.option(bool, "fuse", "Build Linux libfuse3 mount backend") orelse false) {
         if (target.result.os.tag != .linux) @panic("FUSE backend requires Linux");
         const mount = b.createModule(.{

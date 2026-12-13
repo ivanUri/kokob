@@ -14,7 +14,12 @@ checkpoint/list/inspect/fresh-restore workflow with independent SHA-256 matches,
 plus a 32-file two-round benchmark using the native helper. Native sessions,
 mount crash testing and cross-platform durability remain separate gates.
 
-## Native CLI (source implemented; locally verified on macOS)
+## Native CLI and integration entrypoints
+
+The runtime and integration entrypoints are Zig executables. Python files are
+legacy/reference tooling during the migration and are not the target runtime.
+Build outputs include bstate-mcp, bstate-session, bstate-codex and
+bstate-benchmark in addition to the bstate CLI.
 
 ```text
 bstate capture-staged STORE KEY FILE
@@ -47,9 +52,10 @@ must be caller-controlled; exclusive publication is not yet guaranteed.
 - Native sessions, benchmark and test parity: pending.
 - Experimental Linux mount: not production-ready; direct backing mutations
   unsupported; namespace mutations and crash reconciliation incomplete.
-- Legacy Python CLI and helpers remain transitional until replacement or
-  explicit removal. Do not assume compatibility between legacy and native
-  snapshot manifests. No new Python implementation should be added.
+- Legacy Python CLI, MCP, session and benchmark helpers remain transitional
+  until native parity tests and matched benchmark evidence are complete. Do
+  not assume compatibility between legacy and native snapshot manifests. No
+  new Python implementation should be added.
 - KokoB Core remains unchanged.
 
 See ARCHITECTURE.md for the design and safety boundaries.

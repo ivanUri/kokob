@@ -109,6 +109,22 @@ fn stageFile(io: std.Io, source: []const u8, destination: []const u8, budget: u6
 }
 
 pub fn captureQuiescent(a: std.mem.Allocator, io: std.Io, rt: *runtime.Runtime, name: []const u8, root: []const u8, staging: []const u8) !@import("kokob").ids.SnapshotId {
+    return captureQuiescentWithBase(a, io, rt, name, root, staging, null);
+}
+
+/// Captures a quiescent tree while reusing verified revisions from an
+/// existing manifest when the source digest is unchanged. The base manifest
+/// is only an optimization: every reused revision is still verified by the
+/// normal checkpoint publication path, and WAL remains authoritative.
+pub fn captureQuiescentWithBase(
+    a: std.mem.Allocator,
+    io: std.Io,
+    rt: *runtime.Runtime,
+    name: []const u8,
+    root: []const u8,
+    staging: []const u8,
+    base: ?@import("manifest.zig").Manifest,
+) !@import("kokob").ids.SnapshotId {
     const keys = try inventory(a, io, root);
     defer freeInventory(a, keys);
     const entries = try a.alloc(@import("manifest.zig").Entry, keys.len);
@@ -122,6 +138,18 @@ pub fn captureQuiescent(a: std.mem.Allocator, io: std.Io, rt: *runtime.Runtime, 
         const path = try std.fs.path.join(a, &.{ root, key });
         defer a.free(path);
         digests[i] = std.fmt.bytesToHex(try hashFile(io, path), .lower);
+        var reused = false;
+        if (base) |base_manifest| {
+            for (base_manifest.entries) |entry| {
+                if (std.mem.eql(u8, entry.key, key) and std.mem.eql(u8, entry.sha256, &digests[i])) {
+                    std.mem.copyForwards(u8, revisions[i][0..], entry.revision);
+                    entries[i] = .{ .key = key, .revision = &revisions[i], .sha256 = &digests[i] };
+                    reused = true;
+                    break;
+                }
+            }
+        }
+        if (reused) continue;
         const staged = try std.fmt.allocPrint(a, "{s}/{d}.stage", .{ staging, i });
         defer a.free(staged);
         budget -= try stageFile(io, path, staged, budget);

@@ -1,9 +1,9 @@
 # Codex CLI integration
 
-`codex.py` is a safe wrapper around the installed Codex CLI. It delegates the
-whole command to `session.py`, so BState creates a durable before checkpoint,
-runs Codex without shell interpolation, creates an after checkpoint and prints
-the session journal plus the workspace diff.
+"bstate-codex" is the native Zig wrapper around the installed Codex CLI. It
+creates a durable before checkpoint, runs Codex without shell interpolation,
+creates an after checkpoint and prints the session result plus workspace diff.
+"codex.py" remains only as a legacy compatibility path during migration.
 
 The wrapper does not modify global Codex configuration and does not expose the
 BState store as a production Core format. The default BState store is a sibling
@@ -14,7 +14,7 @@ Build KokoB first, then run:
 
 ```sh
 zig build
-python3 bstate/codex.py \
+./bstate/zig-out/bin/bstate-codex \
   --workspace "$PWD" \
   --store /tmp/kokob-codex-bstate-store \
   -- exec --cd "$PWD" --sandbox read-only --skip-git-repo-check \
@@ -26,15 +26,15 @@ Do not point the store inside the workspace: BState rejects overlapping paths.
 
 ## Optional MCP profile
 
-`mcp_server.py` exposes only explicit checkpoint, diff, status and integrity
-verify tools. It has no restore, deletion, retention or arbitrary-command tool.
+"bstate-mcp" exposes only explicit checkpoint, diff, status and integrity verify
+tools. It has no restore, deletion, retention or arbitrary-command tool.
 Register it in a project-scoped Codex profile (do not add it to the global
 profile):
 
 ```toml
 [mcp_servers.bstate]
-command = "/opt/homebrew/bin/python3"
-args = ["/ABSOLUTE/PATH/kokob/bstate/mcp_server.py"]
+command = "/ABSOLUTE/PATH/kokob/bstate/zig-out/bin/bstate-mcp"
+args = []
 
 [mcp_servers.bstate.env]
 KOKOB_BIN = "/ABSOLUTE/PATH/kokob/zig-out/bin/kokob"

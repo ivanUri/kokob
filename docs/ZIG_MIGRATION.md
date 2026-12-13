@@ -1,0 +1,38 @@
+# KokoB/BState Zig migration
+
+Status: active, incremental migration. Zig is the target implementation
+language for Core, BState runtime, integration entrypoints, benchmarks and
+verification tooling. Python is retained only until an equivalent Zig path has
+parity tests and benchmark evidence.
+
+## Native entrypoints now available
+
+Built from bstate/ with zig build:
+
+- bstate: native BState CLI and public SDK adapter.
+- bstate-mcp: stdio JSON-RPC MCP server with explicit checkpoint, diff,
+  status and verify tools.
+- bstate-session: before/after checkpoint session runner with direct argv
+  execution and preserved command exit status.
+- bstate-codex: Codex launcher implemented on the native session runner.
+- bstate-benchmark: deterministic checkpoint/reuse/restore benchmark.
+
+The native checkpoint path verifies source stability, reuses unchanged
+revisions from a validated base manifest, and publishes the snapshot through
+the existing KokoB SDK. WAL authority, preserve-all retention and
+experimental-format defaults are unchanged.
+
+## Remaining migration order
+
+1. Port the Python BState tests to Zig tests and make the native suite the
+   correctness gate.
+2. Port scripts/verify-all.py and the benchmark drivers to a Zig verification
+   executable; keep JSON report schema stable.
+3. Port recovery/reference/fidelity test harnesses and Linux crash orchestration
+   without enabling the manual workflow automatically.
+4. Compare native and legacy outputs on the same corpus, then remove the
+   legacy Python runtime and scripts in separate deletion batches.
+
+No Python file is removed before the corresponding native parity gate passes.
+The MCP profile is local-only and now points at bstate-mcp; global Codex
+configuration is unchanged.

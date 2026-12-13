@@ -258,6 +258,35 @@ Execution order: SE11/12 and SE13 can proceed independently; SE14 depends on met
 
 ## Phase 0 current baseline — 2026-12-13
 
+## Full Zig migration batch — 2026-12-13
+
+The migration target is the entire project surface, not only two integration
+files. This batch adds native Zig replacements for the remaining BState
+runtime entrypoints:
+
+- bstate/src/filesystem.zig now supports verified base-manifest revision
+  reuse while retaining the existing WAL-authoritative publication path.
+- bstate/src/mcp.zig provides the v0.3.0-zig stdio MCP server with the same
+  four explicit tools, safety annotations and fail-closed JSON-RPC behavior.
+- bstate/src/session.zig and bstate/src/codex.zig replace the Python
+  session/Codex runtime path with direct argv execution and durable
+  before/after checkpoints.
+- bstate/src/benchmark.zig provides a deterministic native checkpoint,
+  revision-reuse and restore benchmark.
+- docs/ZIG_MIGRATION.md records the remaining port and deletion gates.
+
+Native smoke evidence on macOS with Zig 0.17.1: zig build passed; MCP
+initialize/status/checkpoint-before/checkpoint-after/diff passed; session and
+Codex-wrapper disposable mutations passed; native benchmark passed with
+8 files × 256 bytes × 3 rounds and 7/8 revision reuse in changed rounds.
+This is an implementation batch, not completion certification: Python
+tests/drivers still require Zig parity ports, and Linux crash evidence remains
+separate.
+
+Next batch: port BState Python tests and verify-all.py into Zig while keeping
+the JSON report contract stable; do not delete the legacy files until the
+native parity gate is green.
+
 ## SE13/SE14 metadata research batch — 2026-12-13
 
 Implemented and pushed in `1f4404cbf695a2d9da9b19b3cbfb8095ce0e8756`:
