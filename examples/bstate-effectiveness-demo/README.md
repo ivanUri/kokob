@@ -35,6 +35,10 @@ models a normal application commit where dependencies are installed once but
 source, lockfile and build output change. Increase `-NodePackages` for a
 larger dependency tree.
 
+Use `-MutationPercent` to exercise low-churn or high-churn workloads. A large
+generic run with `-Files 5000 -MutationPercent 90` also exercises the internal
+4,096-file batch chunking.
+
 The checkpoint command also accepts the internal `--profile` flag. The demo
 uses it automatically and stores native phase timings for inventory, hashing,
 staging, revision capture and publication in the raw JSON report. See
@@ -46,6 +50,9 @@ reuse revisions whose content hash is unchanged. The comparison is recorded in
 
 Changed files are also ingested through a bounded revision batch. The combined
 result is recorded in `RESULTS_NODE_BATCH.md`.
+
+The 5,000-file, 90%-mutation stress result is recorded in
+`RESULTS_HIGH_CHURN.md`.
 
 The script builds the native BState CLI when it is not already available. All
 generated data is contained in this demo directory under the selected run

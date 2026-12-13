@@ -5,7 +5,9 @@ param(
     [ValidateSet('generic', 'node-project')]
     [string]$Profile = 'generic',
     [string]$RunName = 'run',
-    [int]$NodePackages = 250
+    [int]$NodePackages = 250,
+    [ValidateRange(1, 100)]
+    [int]$MutationPercent = 20
 )
 
 $ErrorActionPreference = 'Stop'
@@ -84,7 +86,7 @@ function Compare-TreeHashes([string]$ExpectedRoot, [string]$ActualRoot) {
 function Add-Round([int]$Round) {
     if ($Profile -eq 'node-project') {
         $sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $Workspace 'src') -File -Recurse | Sort-Object FullName)
-        $modifyCount = [Math]::Max(1, [Math]::Floor($sourceFiles.Count * 0.20))
+        $modifyCount = [Math]::Max(1, [Math]::Floor($sourceFiles.Count * $MutationPercent / 100.0))
         for ($i = 0; $i -lt $modifyCount; $i++) {
             Write-DeterministicFile $sourceFiles[$i].FullName ($Round * 1000 + $i + 1)
         }
@@ -113,7 +115,7 @@ function Add-Round([int]$Round) {
     }
 
     $all = @(Get-ChildItem -LiteralPath $Workspace -File -Recurse | Sort-Object FullName)
-    $modifyCount = [Math]::Max(1, [Math]::Floor($all.Count * 0.20))
+    $modifyCount = [Math]::Max(1, [Math]::Floor($all.Count * $MutationPercent / 100.0))
     for ($i = 0; $i -lt $modifyCount; $i++) {
         Write-DeterministicFile $all[$i].FullName ($Round * 1000 + $i + 1)
     }
@@ -246,7 +248,7 @@ $report = [ordered]@{
         node_packages = if ($Profile -eq 'node-project') { $NodePackages } else { 0 }
         bytes_per_file = $BytesPerFile
         rounds = $snapshotNames
-        mutation_policy = if ($Profile -eq 'node-project') { 'node_modules remains unchanged; each round modifies about 20% of src files, updates package-lock.json, adds 12 build files and deletes up to 5 files from the previous build.' } else { 'Each round modifies about 20% of files, adds 10 files and deletes up to 5 files.' }
+        mutation_policy = if ($Profile -eq 'node-project') { "node_modules remains unchanged; each round modifies about $MutationPercent% of src files, updates package-lock.json, adds 12 build files and deletes up to 5 files from the previous build." } else { "Each round modifies about $MutationPercent% of files, adds 10 files and deletes up to 5 files." }
     }
     rounds = @($rounds)
     snapshot_list = $listOutput
