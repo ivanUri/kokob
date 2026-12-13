@@ -1,6 +1,6 @@
 # Windows performance baseline
 
-Tested commit: `ff2339758bb04deb84e2e2ed2943076cbc9e4847`  
+Tested commit: `ff2339758bb04deb84e2e2ed2943076cbc9e4847`
 Host: Windows 10 Pro 19045, Ryzen 9 5900X (24 logical processors), NTFS, Zig 0.17.1, ReleaseFast.
 
 The 1 MiB and 10 MiB Core P1 workloads ran for three rounds per mode. Each restore was SHA-256 checked and `verify --json` found zero missing, corrupt, or unexpected entries.

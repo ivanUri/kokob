@@ -1,7 +1,7 @@
 ﻿# Phase 13 - Windows full system verification
 
-Status: **PARTIAL**  
-Tested commit: `ff2339758bb04deb84e2e2ed2943076cbc9e4847`  
+Status: **PARTIAL**
+Tested commit: `ff2339758bb04deb84e2e2ed2943076cbc9e4847`
 Branch: `hardening/correctness-recovery`
 
 | Case | Status | Exit | Seconds |
