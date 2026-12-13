@@ -54,6 +54,9 @@ result is recorded in `RESULTS_NODE_BATCH.md`.
 The 5,000-file, 90%-mutation stress result is recorded in
 `RESULTS_HIGH_CHURN.md`.
 
+Repeatability data is recorded in `RESULTS_REPEAT.md`; it is explicitly not a
+physical cold-cache benchmark.
+
 The script builds the native BState CLI when it is not already available. All
 generated data is contained in this demo directory under the selected run
 directory; rerunning the script recreates only that demo data. The raw result
