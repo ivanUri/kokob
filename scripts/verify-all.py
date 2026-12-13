@@ -211,6 +211,7 @@ def build_cases(profile, args, cases, temporary):
             ("research_dependency", "dependency closure"),
         ):
             add_case(cases, label, research_command(pattern))
+        add_case(cases, "research_metadata_reclamation", ["zig", "test", "src/research/metadata_reclamation.zig"])
 
     if profile in {"quick", "correctness", "integration", "benchmark", "full"}:
         add_case(cases, "bstate_native_build", ["zig", "build"], cwd=ROOT / "bstate")
@@ -225,13 +226,14 @@ def build_cases(profile, args, cases, temporary):
         add_case(cases, "a7_regression", [python, "scripts/test-a7-bundle.py", "--bin", binary])
 
     if profile in {"benchmark", "full"}:
-        add_case(cases, "benchmark_build", ["zig", "build", "perf", "se-bench", "metadata-bench"])
+        add_case(cases, "benchmark_build", ["zig", "build", "perf", "se-bench", "metadata-bench", "metadata-research-bench"])
         add_case(cases, "native_unique_benchmark", [python, "scripts/benchmark-native.py", "--bin", "./zig-out/bin/kokob-perf", "--files", "32", "--bytes", "8192"])
         add_case(cases, "native_duplicate_benchmark", [python, "scripts/benchmark-native.py", "--bin", "./zig-out/bin/kokob-perf", "--files", "32", "--bytes", "8192", "--duplicate-percent", "90"])
         system_output = temporary / "system.json"
         add_case(cases, "system_benchmark", [python, "scripts/benchmark-system.py", "--bin", binary, "--files", "32", "--rounds", "2", "--output", system_output])
         metadata_output = temporary / "metadata.json"
         add_case(cases, "metadata_benchmark", [python, "scripts/benchmark-metadata.py", "--counts", args.metadata_counts, "--batch-size", str(args.metadata_batch_size), "--output", metadata_output], timeout=args.metadata_timeout)
+        add_case(cases, "metadata_research_benchmark", ["./zig-out/bin/kokob-metadata-research-bench", str(max(1000, int(args.metadata_counts.split(",")[0]))), str(args.metadata_batch_size)])
         add_case(cases, "se_smoke", ["./zig-out/bin/kokob-se-bench", "--bytes", "65536", "--versions", "8", "--edit-bytes", "128"])
 
     if profile == "full":

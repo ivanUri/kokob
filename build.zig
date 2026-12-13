@@ -63,6 +63,18 @@ pub fn build(b: *std.Build) void {
     const metadata_bench_install = b.addInstallArtifact(metadata_bench, .{});
     b.step("metadata-bench", "Run isolated metadata clone benchmark").dependOn(&metadata_bench_install.step);
 
+    const metadata_research_bench = b.addExecutable(.{
+        .name = "kokob-metadata-research-bench",
+        .root_module = b.createModule(.{ .root_source_file = b.path("examples/metadata_research_benchmark.zig"), .target = target, .optimize = optimize }),
+    });
+    metadata_research_bench.root_module.addImport("metadata_reclamation", b.createModule(.{
+        .root_source_file = b.path("src/research/metadata_reclamation.zig"),
+        .target = target,
+        .optimize = optimize,
+    }));
+    const metadata_research_bench_install = b.addInstallArtifact(metadata_research_bench, .{});
+    b.step("metadata-research-bench", "Run research-only metadata reclamation comparison").dependOn(&metadata_research_bench_install.step);
+
     const research_bench_module = b.createModule(.{
         .root_source_file = b.path("src/research/delta_benchmark.zig"),
         .target = target,
