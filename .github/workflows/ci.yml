@@ -32,6 +32,18 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/test-cross-process-lock.ps1
+      - name: Native Windows Phase 13 verification
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/verify-windows.ps1
+      - name: Upload Windows verification reports
+        if: runner.os == 'Windows' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase13-windows-verification
+          path: |
+            reports/verification/PHASE_13_WINDOWS_FULL_VERIFICATION.json
+            reports/verification/PHASE_13_WINDOWS_FULL_VERIFICATION.md
       - name: Process-kill crash/reopen test
         if: runner.os == 'Linux'
         shell: bash

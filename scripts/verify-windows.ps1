@@ -81,6 +81,8 @@ $verifyOutput = Join-Path $tempRoot 'kokob-verify.json'
 Invoke-Case 'native_verifier' $repo { & (Join-Path $repo 'zig-out\bin\kokob-verify.exe') --output $verifyOutput }
 Invoke-Case 'system_benchmark_smoke' $repo { python scripts/benchmark-system.py --bin $kokob --files 32 --rounds 2 --output (Join-Path $tempRoot 'system.json') }
 
+$repoDrive = (Get-Item $repo).PSDrive.Name
+$volume = Get-Volume -DriveLetter $repoDrive -ErrorAction SilentlyContinue
 $environment = [pscustomobject]@{
     os = (Get-CimInstance Win32_OperatingSystem).Caption
     os_version = (Get-CimInstance Win32_OperatingSystem).Version
@@ -89,8 +91,8 @@ $environment = [pscustomobject]@{
     cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name.Trim()
     logical_processors = (Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors
     ram_bytes = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
-    filesystem = (Get-Volume -DriveLetter F).FileSystem
-    free_bytes = (Get-Volume -DriveLetter F).SizeRemaining
+    filesystem = if ($volume) { $volume.FileSystem } else { 'UNKNOWN' }
+    free_bytes = if ($volume) { $volume.SizeRemaining } else { $null }
     zig = if ($zig) { (& zig version).Trim() } else { 'NOT_FOUND' }
     python = if ($python) { (& python --version 2>&1 | Out-String).Trim() } else { 'NOT_FOUND' }
     powershell = $PSVersionTable.PSVersion.ToString()
