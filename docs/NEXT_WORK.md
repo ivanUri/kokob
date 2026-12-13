@@ -355,3 +355,14 @@ process-kill, native rollback crash recovery and sudden power-loss durability
 remain BLOCKED/NOT_RUN on macOS. See
 [`PHASE_05_RECOVERY_FAULT_MATRIX.md`](../reports/verification/PHASE_05_RECOVERY_FAULT_MATRIX.md)
 and its JSON report.
+
+## BATCH 0 verification infrastructure — 2026-12-13
+
+Commit `2c61ef4` adds `scripts/verify-all.py` with `quick`, `correctness`,
+`integration`, `benchmark` and `full` profiles. The runner records commit,
+worktree state, environment resources, tool versions, command output, exit code,
+duration and test summaries in JSON. Runner unit tests pass 5/5. The current
+HEAD passes 7/7 quick cases, 13/13 correctness cases and 23/23 benchmark smoke
+cases. Exit code 77 is retained as BLOCKED. See
+[`PHASE_07_VERIFICATION_RUNNER.md`](../reports/verification/PHASE_07_VERIFICATION_RUNNER.md)
+and its JSON report.

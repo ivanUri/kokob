@@ -1,0 +1,30 @@
+{
+  "schema": "kokob.verification.v1",
+  "phase": "PHASE_07_VERIFICATION_RUNNER",
+  "status": "PASS",
+  "commit": "2c61ef4b9bfcdc363302ac8d559fab5e25ae1239",
+  "profiles": {
+    "quick": {"status": "PASS", "cases": 7},
+    "correctness": {"status": "PASS", "cases": 13},
+    "benchmark_smoke": {"status": "PASS", "cases": 23, "metadata_objects": 1000},
+    "runner_unit_tests": {"status": "PASS", "tests": 5, "passed": 5}
+  },
+  "telemetry": [
+    "commit",
+    "dirty_worktree",
+    "platform",
+    "cpu_count",
+    "memory",
+    "swap",
+    "disk",
+    "zig",
+    "python",
+    "command",
+    "exit_code",
+    "duration",
+    "stdout",
+    "stderr"
+  ],
+  "linux_crash_matrix": "BLOCKED_ON_MACOS",
+  "production_ready": false
+}
