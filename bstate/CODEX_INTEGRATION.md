@@ -17,9 +17,29 @@ zig build
 python3 bstate/codex.py \
   --workspace "$PWD" \
   --store /tmp/kokob-codex-bstate-store \
-  -- codex exec --cd "$PWD" --sandbox read-only --skip-git-repo-check \
+  -- exec --cd "$PWD" --sandbox read-only --skip-git-repo-check \
   "Inspect the workspace and respond with exactly CODEX_BSTATE_OK; do not modify files."
 ```
 
 For a mutating Codex trial, use a disposable workspace and a disposable store.
 Do not point the store inside the workspace: BState rejects overlapping paths.
+
+## Optional MCP profile
+
+`mcp_server.py` exposes only explicit checkpoint, diff and status tools. It has
+no restore, deletion, retention or arbitrary-command tool. Register it in a
+project-scoped Codex profile (do not add it to the global profile):
+
+```toml
+[mcp_servers.bstate]
+command = "/opt/homebrew/bin/python3"
+args = ["/ABSOLUTE/PATH/kokob/bstate/mcp_server.py"]
+
+[mcp_servers.bstate.env]
+KOKOB_BIN = "/ABSOLUTE/PATH/kokob/zig-out/bin/kokob"
+```
+
+Run Codex with `codex --profile kokob ...`. Non-interactive MCP calls require
+Codex approval routing; use `--approve-for-me` only for a disposable,
+reviewed workspace. `approval_policy="never"` intentionally fails closed for
+MCP tool calls.

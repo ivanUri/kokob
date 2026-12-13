@@ -1,0 +1,10 @@
+{
+  "schema": "kokob.verification.phase-12-codex-bstate-mcp.v1",
+  "status": "PASS",
+  "codex": { "version": "0.177.3", "profile": "kokob", "global_config_modified": false },
+  "server": { "name": "bstate", "transport": "stdio", "tools": ["bstate_status", "bstate_checkpoint", "bstate_diff"] },
+  "tests": { "bstate_python": { "passed": 14, "failed": 0 }, "json_rpc_handshake": "PASS", "codex_mcp_list_get": "PASS" },
+  "trial": { "tool": "bstate_status", "initialized": true, "codex_final": "BSTATE_MCP_OK", "workspace_disposable": true, "approval_mode": "approve_for_me" },
+  "negative_check": { "approval_policy_never": "REJECTED_AS_EXPECTED" },
+  "limitations": ["profile-scoped and explicit", "no automatic Desktop hook", "no restore/delete/arbitrary-command MCP tools"]
+}

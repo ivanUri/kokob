@@ -443,3 +443,18 @@ using `codex exec --sandbox read-only --ephemeral --json`. Codex returned
 the diff was empty. BState tests passed 12/12 with `KOKOB_BIN`, and the
 architecture guard reported zero violations. Global Codex configuration was
 not modified. Details: [`PHASE_11_CODEX_BSTATE_INTEGRATION.md`](../reports/verification/PHASE_11_CODEX_BSTATE_INTEGRATION.md).
+
+## Codex BState MCP profile — 2026-12-13
+
+Added `bstate/mcp_server.py` and registered it in the local-only profile
+`/Users/huydev/.codex/kokob.config.toml` as `bstate`. The server exposes only
+explicit `bstate_status`, `bstate_checkpoint` and `bstate_diff` tools. Manual
+JSON-RPC handshake, `codex --profile kokob mcp list/get`, and a real Codex
+non-interactive call all passed. Codex called `bstate_status` on the disposable
+trial store, received `initialized=true`, and returned `BSTATE_MCP_OK`.
+
+The profile is not part of the repository because it contains this machine's
+absolute paths. Global Codex config remains unchanged. MCP approval is
+required by Codex; `--approve-for-me` was used only with the disposable
+workspace. `approval_policy="never"` correctly rejected the MCP call.
+See [`PHASE_12_CODEX_BSTATE_MCP.md`](../reports/verification/PHASE_12_CODEX_BSTATE_MCP.md).
