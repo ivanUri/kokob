@@ -1,7 +1,7 @@
 # KokoB & BState hardening evidence — correctness and scale
 
-Date: 2026-12-13 (Asia/Bangkok)  
-Platform: Windows 10, AMD64, Zig 0.17.1  
+Date: 2026-12-13 (Asia/Bangkok)
+Platform: Windows 10, AMD64, Zig 0.17.1
 Branch: `hardening/correctness-recovery`
 
 ## Implemented in this batch
