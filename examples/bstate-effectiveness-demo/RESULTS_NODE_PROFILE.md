@@ -16,6 +16,11 @@ native checkpoint path with `bstate checkpoint ... --profile`.
 | round-2 | 28.150 s | 17.933 s (64.4%) | 7.249 s (26.0%) | 2.280 s (8.2%) | 0.194 s | 0.024 s |
 | round-3 | 28.850 s | 18.590 s (65.2%) | 7.279 s (25.5%) | 2.268 s (7.9%) | 0.195 s | 0.032 s |
 
+This profiled rerun was warmer than the earlier unprofiled run recorded in
+`RESULTS_NODE_PROJECT.md` (27.6–28.9 s versus 36.2–53.3 s). Those totals are
+not treated as a speedup claim because cache and process state were not
+controlled; the phase percentages above are the useful diagnostic result.
+
 Average phase time per checkpoint:
 
 - `capture revision`: 18.239 s;
