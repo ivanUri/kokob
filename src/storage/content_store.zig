@@ -352,8 +352,13 @@ pub const Store = struct {
     }
 
     pub fn get(self: *Store, digest: [32]u8) ![]u8 {
+        return self.getLimited(digest, 1024 * 1024 * 1024);
+    }
+
+    pub fn getLimited(self: *Store, digest: [32]u8, limit: u64) ![]u8 {
         const manifest = try self.readManifest(digest);
         defer self.allocator.free(manifest.entries);
+        if (manifest.size > limit) return error.ObjectTooLarge;
         const output = try self.allocator.alloc(u8, @intCast(manifest.size));
         errdefer self.allocator.free(output);
         try self.reconstruct(manifest, .{ .memory = output }, true);

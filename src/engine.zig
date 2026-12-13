@@ -789,6 +789,25 @@ pub const Engine = struct {
         };
     }
 
+    /// Reads and authenticates a complete logical blob. The loose and packed
+    /// backends are deliberately hidden behind the SDK boundary so callers do
+    /// not need to know which storage representation owns the content.
+    pub fn readBlob(self: *Engine, blob: ids.BlobId) ![]u8 {
+        return self.readBlobLimited(blob, 1024 * 1024 * 1024);
+    }
+
+    pub fn readBlobLimited(self: *Engine, blob: ids.BlobId, limit: u64) ![]u8 {
+        if (self.log.poisoned) return error.WriterPoisoned;
+        const hex = std.fmt.bytesToHex(blob.sha256, .lower);
+        return objects.getLimited(self.allocator, self.io, self.root, &hex, limit) catch |err| switch (err) {
+            error.FileNotFound => blk: {
+                const store = try self.contentStore(false);
+                break :blk try store.getLimited(blob.sha256, limit);
+            },
+            else => return err,
+        };
+    }
+
     pub fn readKeyRange(self: *Engine, logical_key: []const u8, start: u64, len: usize, integrity: RangeIntegrity) ![]u8 {
         const digest = self.catalog.find(logical_key) orelse return error.KeyNotFound;
         return self.readBlobRange(try ids.BlobId.fromHex(&digest), start, len, integrity);
@@ -878,6 +897,20 @@ pub const Engine = struct {
         try version_event.validMetadata(metadata);
         if (!self.versions.namespaces.contains(ns.bytes)) return error.NamespaceNotFound;
         const blob = try @import("storage/revision_ingest.zig").ingestRevision(self, input_path, is_packed);
+        return self.appendRevision(ns, name, blob, metadata);
+    }
+
+    /// Ingests an immutable in-memory payload and appends its version event.
+    /// This is used for bounded control objects (for example BState's
+    /// versioned manifest); ordinary workspace files should use file-backed
+    /// ingestion to keep memory bounded.
+    pub fn putRevisionBytes(self: *Engine, ns: ids.NamespaceId, name: []const u8, bytes: []const u8, metadata: []const u8) !ids.RevisionId {
+        try self.requireVersionWriter();
+        try version_event.validName(name);
+        try version_event.validMetadata(metadata);
+        if (!self.versions.namespaces.contains(ns.bytes)) return error.NamespaceNotFound;
+        const digest = try objects.put(self.allocator, self.io, self.root, bytes);
+        const blob = try ids.BlobId.fromHex(&digest);
         return self.appendRevision(ns, name, blob, metadata);
     }
 

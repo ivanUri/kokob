@@ -9,7 +9,7 @@ pub const Source = struct { key: []const u8, staged_path: []const u8, sha256: []
 /// Input paths must refer to immutable, private staging files. Enumeration
 /// and consistent staging are adapter responsibilities, not implied here.
 pub fn capture(a: std.mem.Allocator, rt: *runtime.Runtime, name: []const u8, sources: []const Source) !kokob.ids.SnapshotId {
-    if (sources.len > 500) return error.TooManyEntries;
+    if (sources.len > manifest.max_entries) return error.TooManyEntries;
     var prev: ?[]const u8 = null;
     for (sources) |source| {
         try runtime.validateKey(source.key);

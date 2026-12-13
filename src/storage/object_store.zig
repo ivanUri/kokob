@@ -164,12 +164,16 @@ pub fn repairFromHandle(allocator: Allocator, io: std.Io, root: []const u8, dige
 }
 
 pub fn get(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u8) ![]u8 {
+    return getLimited(allocator, io, root, digest, max_object_bytes);
+}
+
+pub fn getLimited(allocator: Allocator, io: std.Io, root: []const u8, digest: []const u8, limit: u64) ![]u8 {
     const p = try objectPath(allocator, root, digest);
     defer allocator.free(p);
     const file = try std.Io.Dir.cwd().openFile(io, p, .{ .allow_directory = false, .follow_symlinks = false });
     defer file.close(io);
     const size = (try file.stat(io)).size;
-    if (size > max_object_bytes) return error.ObjectTooLarge;
+    if (size > limit) return error.ObjectTooLarge;
     const bytes = try allocator.alloc(u8, @intCast(size));
     errdefer allocator.free(bytes);
     if (try file.readPositionalAll(io, bytes, 0) != bytes.len) return error.UnexpectedEndOfFile;

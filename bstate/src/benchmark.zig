@@ -44,7 +44,7 @@ pub fn main(init: std.process.Init) !void {
     const files = try number(args, "--files", 100);
     const bytes = try number(args, "--bytes", 4096);
     const rounds = try number(args, "--rounds", 3);
-    if (files == 0 or files > 500 or bytes == 0 or bytes > 1024 * 1024 or rounds == 0 or rounds > 20) return error.InvalidArguments;
+    if (files == 0 or files > manifest.max_entries or bytes == 0 or bytes > 1024 * 1024 or rounds == 0 or rounds > 20) return error.InvalidArguments;
 
     const root = if (std.mem.eql(u8, option(args, "--root", ""), ""))
         try std.fmt.allocPrint(init.gpa, "/tmp/kokob-bstate-benchmark-{x}", .{std.Io.Clock.awake.now(init.io).nanoseconds})

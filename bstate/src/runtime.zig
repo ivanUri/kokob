@@ -38,6 +38,23 @@ pub const Runtime = struct {
         return self.store.putRevision(self.namespace, &object, staged, "", true);
     }
 
+    pub fn captureBytes(self: *Runtime, key: []const u8, bytes: []const u8) !kokob.ids.RevisionId {
+        try validateKey(key);
+        const object = objectKey(key);
+        return self.store.putRevisionBytes(self.namespace, &object, bytes, "");
+    }
+
+    pub fn manifestKey(a: std.mem.Allocator, name: []const u8) ![]u8 {
+        try validateKey(name);
+        return std.fmt.allocPrint(a, ".__bstate_manifest__/{s}", .{name});
+    }
+
+    pub fn readRevision(self: *Runtime, a: std.mem.Allocator, revision: []const u8, digest: []const u8, key: []const u8, limit: u64) ![]u8 {
+        try self.verifyRevision(a, key, revision, digest);
+        const blob = try kokob.ids.BlobId.fromHex(digest);
+        return self.store.readBlobLimited(blob, limit);
+    }
+
     pub fn history(self: *Runtime, key: []const u8) ![]kokob.ids.RevisionId {
         try validateKey(key);
         const object = objectKey(key);
@@ -107,6 +124,7 @@ test "relative path contract" {
 }
 
 test {
+    _ = @import("session_journal.zig");
     _ = @import("rollback_transaction.zig");
     _ = @import("rollback_reconcile.zig");
     _ = @import("rollback_journal.zig");

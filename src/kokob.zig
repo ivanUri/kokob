@@ -61,6 +61,8 @@ pub const Store = struct {
     pub fn readBlobRange(self: *Store, id: ids.BlobId, offset: u64, len: usize, integrity: RangeIntegrity) ![]u8 {
         return self.engine.readBlobRange(id, offset, len, integrity);
     }
+    pub fn readBlob(self: *Store, id: ids.BlobId) ![]u8 { return self.engine.readBlob(id); }
+    pub fn readBlobLimited(self: *Store, id: ids.BlobId, limit: u64) ![]u8 { return self.engine.readBlobLimited(id, limit); }
     pub fn freeBytes(self: *Store, bytes: []u8) void { self.engine.allocator.free(bytes); }
     pub fn checkpoint(self: *Store) !void { try self.engine.checkpointNow(); }
     pub fn createVersionCheckpoint(self: *Store) !VersionCheckpointReport { return self.engine.createVersionCheckpoint(); }
@@ -75,6 +77,9 @@ pub const Store = struct {
     pub fn objectId(ns: ids.NamespaceId, name: []const u8) ids.ObjectId { return core.version_event.objectId(ns, name); }
     pub fn putRevision(self: *Store, ns: ids.NamespaceId, key: []const u8, path: []const u8, metadata: []const u8, is_packed: bool) !ids.RevisionId {
         return self.engine.putRevisionFile(ns, key, path, metadata, is_packed);
+    }
+    pub fn putRevisionBytes(self: *Store, ns: ids.NamespaceId, key: []const u8, bytes: []const u8, metadata: []const u8) !ids.RevisionId {
+        return self.engine.putRevisionBytes(ns, key, bytes, metadata);
     }
     /// One atomic publication for distinct keys. Failed ingestion may leave orphan content.
     pub fn putRevisionBatch(self: *Store, ns: ids.NamespaceId, files: []const RevisionFile, is_packed: bool) ![]ids.RevisionId {

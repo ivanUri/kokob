@@ -71,7 +71,9 @@ fn walk(a: std.mem.Allocator, io: std.Io, dir: std.Io.Dir, prefix: []const u8, d
                 try walk(a, io, sub, key, depth + 1, rows);
             },
             .file => {
-                if (rows.items.len >= 500) return error.TooManyEntries;
+                if (rows.items.len >= @import("manifest.zig").max_entries) return error.TooManyEntries;
+                if (std.mem.startsWith(u8, key, @import("manifest.zig").internal_manifest_prefix) and
+                    (key.len == @import("manifest.zig").internal_manifest_prefix.len or key[@import("manifest.zig").internal_manifest_prefix.len] == '/')) return error.ReservedKey;
                 const owned = try a.dupe(u8, key);
                 errdefer a.free(owned);
                 try rows.append(a, owned);
@@ -140,13 +142,18 @@ pub fn captureQuiescentWithBase(
         digests[i] = std.fmt.bytesToHex(try hashFile(io, path), .lower);
         var reused = false;
         if (base) |base_manifest| {
-            for (base_manifest.entries) |entry| {
-                if (std.mem.eql(u8, entry.key, key) and std.mem.eql(u8, entry.sha256, &digests[i])) {
-                    std.mem.copyForwards(u8, revisions[i][0..], entry.revision);
-                    entries[i] = .{ .key = key, .revision = &revisions[i], .sha256 = &digests[i] };
-                    reused = true;
-                    break;
-                }
+            var lo: usize = 0;
+            var hi: usize = base_manifest.entries.len;
+            while (lo < hi) {
+                const mid = lo + (hi - lo) / 2;
+                const order = std.mem.order(u8, base_manifest.entries[mid].key, key);
+                if (order == .lt) lo = mid + 1 else hi = mid;
+            }
+            if (lo < base_manifest.entries.len and std.mem.eql(u8, base_manifest.entries[lo].key, key) and
+                std.mem.eql(u8, base_manifest.entries[lo].sha256, &digests[i])) {
+                std.mem.copyForwards(u8, revisions[i][0..], base_manifest.entries[lo].revision);
+                entries[i] = .{ .key = key, .revision = &revisions[i], .sha256 = &digests[i] };
+                reused = true;
             }
         }
         if (reused) continue;
@@ -175,18 +182,26 @@ pub fn captureQuiescentWithBase(
 }
 
 fn containsPath(parent: []const u8, child: []const u8) bool {
-    if (std.mem.eql(u8, parent, child)) return true;
-    if (std.mem.eql(u8, parent, "/")) return true;
-    return child.len > parent.len and std.mem.startsWith(u8, child, parent) and child[parent.len] == '/';
+    if (child.len < parent.len) return false;
+    for (parent, 0..) |c, i| {
+        const other = child[i];
+        const equal = if (comptime @import("builtin").os.tag == .windows)
+            (std.ascii.toLower(c) == std.ascii.toLower(other) or (c == '/' and other == '\\') or (c == '\\' and other == '/'))
+        else c == other;
+        if (!equal) return false;
+    }
+    if (child.len == parent.len) return true;
+    return child[parent.len] == '/' or child[parent.len] == '\\';
 }
 
-/// Lexical guard for trusted canonical absolute POSIX paths. The caller
-/// must resolve aliases and exclude symlink ancestors before invocation.
+/// Lexical guard for trusted canonical absolute paths. File enumeration and
+/// staging separately refuse symlink traversal; callers must resolve aliases
+/// and exclude symlink ancestors before invoking a mutating workflow.
 pub fn validateLayout(store: []const u8, source: []const u8, stage: []const u8) !void {
     const paths = [_][]const u8{ store, source, stage };
     for (paths, 0..) |path, i| {
-        if (path.len < 2 or path[0] != '/') return error.InvalidRoot;
-        try runtime.validateKey(path[1..]);
+        if (!std.fs.path.isAbsolute(path)) return error.InvalidRoot;
+        for (path) |c| if (c == 0) return error.InvalidRoot;
         for (paths[0..i]) |other| {
             if (containsPath(path, other) or containsPath(other, path)) return error.OverlappingRoots;
         }
@@ -196,6 +211,13 @@ pub fn validateLayout(store: []const u8, source: []const u8, stage: []const u8) 
 test "layout rejects nested roots but accepts siblings" {
     try validateLayout("/store", "/source", "/stage");
     try std.testing.expectError(error.OverlappingRoots, validateLayout("/source/store", "/source", "/stage"));
+}
+
+test "layout accepts native absolute separators" {
+    if (comptime @import("builtin").os.tag == .windows) {
+        try validateLayout("C:\\store", "C:\\source", "C:\\stage");
+        try std.testing.expectError(error.OverlappingRoots, validateLayout("C:\\source\\store", "C:\\source", "C:\\stage"));
+    }
 }
 
 test "native checkpoint base reuse and fresh restore parity" {
@@ -220,7 +242,10 @@ test "native checkpoint base reuse and fresh restore parity" {
 
     var rt = try runtime.Runtime.open(a, std.testing.io, store_path);
     defer rt.close();
-    _ = try captureQuiescent(a, std.testing.io, &rt, "before", workspace, stage);
+    const before_id = try captureQuiescent(a, std.testing.io, &rt, "before", workspace, stage);
+    const before_metadata = try rt.store.getSnapshotMetadata(before_id);
+    defer rt.store.freeBytes(before_metadata);
+    try std.testing.expect(before_metadata.len < 1024);
     try std.Io.Dir.cwd().writeFile(std.testing.io, .{ .sub_path = source, .data = "after" });
     const before = try loader.load(a, &rt, "before");
     defer before.deinit();

@@ -553,3 +553,15 @@ The report includes OS, CPU, RAM, disk capacity, Zig/Python versions, wall time,
 ## Foundational design principle
 
 **Data is universal. Semantics belong to applications.** KokoB is an independent, general-purpose embedded versioned storage engine. Applications define their own data semantics and lifecycle states using generic objects, revisions, snapshots and opaque metadata. No reference application dictates core architecture. See [Foundational architectural invariant](docs/ARCHITECTURE.md#11-foundational-architectural-invariant).
+
+## Correctness/recovery hardening — 2026-12-13
+
+The hardening branch stores BState's full manifest as an authenticated KokoB
+revision. Snapshot metadata is a small pointer, and the manifest revision is
+explicit snapshot membership. Loading is bounded and paginated; the former
+500-entry limit is now 65,535 entries with a 64 MiB manifest limit. Base reuse
+uses binary search. MCP rejects unknown fields and executable overrides, and
+session runs leave an atomic durable phase journal.
+
+Measured 1,000- and 10,000-file evidence, plus open durability gates, is in
+[`HARDENING_01_CORRECTNESS_SCALE.md`](reports/verification/HARDENING_01_CORRECTNESS_SCALE.md).
