@@ -16,7 +16,8 @@ pub fn main(init: std.process.Init) !void {
     const refs = args.len == 3 and std.mem.eql(u8, args[1], "refs");
     const ref_set = args.len == 6 and std.mem.eql(u8, args[1], "ref-set");
     const restore = args.len == 5 and std.mem.eql(u8, args[1], "restore");
-    const automatic = args.len == 7 and std.mem.eql(u8, args[1], "checkpoint");
+    const automatic = (args.len == 7 or args.len == 8) and std.mem.eql(u8, args[1], "checkpoint");
+    const profiled = automatic and args.len == 8;
     const preview = args.len == 6 and std.mem.eql(u8, args[1], "rollback-preview");
     const prepare = args.len == 8 and std.mem.eql(u8, args[1], "rollback-prepare");
     const recover = args.len == 6 and std.mem.eql(u8, args[1], "recover-inspect");
@@ -24,6 +25,7 @@ pub fn main(init: std.process.Init) !void {
     if (!inspect_tx and !prepare and !recover and !preview and !automatic and !restore and !refs and !ref_set and !inspect and !capture and !verify and !export_revision and !history and !head and !diff and !checkpoint and !list) return error.InvalidArguments;
     if (automatic) {
         if (!std.mem.eql(u8, args[6], "--trusted-quiescent")) return error.InvalidArguments;
+        if (profiled and !std.mem.eql(u8, args[7], "--profile")) return error.InvalidArguments;
         try @import("filesystem.zig").validateLayout(args[2], args[4], args[5]);
         try std.Io.Dir.cwd().createDir(init.io, args[5], .default_dir);
     }
@@ -43,7 +45,19 @@ pub fn main(init: std.process.Init) !void {
         return;
     }
     if (automatic) {
-        const id = try @import("filesystem.zig").captureQuiescent(init.gpa, init.io, &rt, args[3], args[4], args[5]);
+        const filesystem = @import("filesystem.zig");
+        var profile: filesystem.CaptureProfile = .{};
+        const id = if (profiled)
+            try filesystem.captureQuiescentProfiled(init.gpa, init.io, &rt, args[3], args[4], args[5], &profile)
+        else
+            try filesystem.captureQuiescent(init.gpa, init.io, &rt, args[3], args[4], args[5]);
+        if (profiled) {
+            const json = try std.json.Stringify.valueAlloc(init.gpa, .{ .snapshot_id = std.fmt.bytesToHex(id.bytes, .lower), .profile = profile }, .{});
+            defer init.gpa.free(json);
+            try std.Io.File.stdout().writeStreamingAll(init.io, json);
+            try std.Io.File.stdout().writeStreamingAll(init.io, "\n");
+            return;
+        }
         const hex = std.fmt.bytesToHex(id.bytes, .lower);
         try std.Io.File.stdout().writeStreamingAll(init.io, &hex);
         try std.Io.File.stdout().writeStreamingAll(init.io, "\n");

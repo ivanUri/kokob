@@ -4,6 +4,26 @@ const loader = @import("state_load.zig");
 
 pub const max_bytes: u64 = 1024 * 1024 * 1024;
 
+pub const CaptureProfile = struct {
+    inventory_ns: u64 = 0,
+    source_hash_ns: u64 = 0,
+    stage_ns: u64 = 0,
+    staged_hash_ns: u64 = 0,
+    capture_ns: u64 = 0,
+    verify_ns: u64 = 0,
+    final_inventory_ns: u64 = 0,
+    final_hash_ns: u64 = 0,
+    publish_ns: u64 = 0,
+    source_files: usize = 0,
+    new_revisions: usize = 0,
+    reused_revisions: usize = 0,
+};
+
+fn addElapsed(io: std.Io, field: *u64, start: anytype) void {
+    const end = std.Io.Clock.awake.now(io);
+    field.* += @intCast(start.durationTo(end).nanoseconds);
+}
+
 pub fn hashFile(io: std.Io, path: []const u8) ![32]u8 {
     const file = try std.Io.Dir.cwd().openFile(io, path, .{ .allow_directory = false, .follow_symlinks = false });
     defer file.close(io);
@@ -114,6 +134,10 @@ pub fn captureQuiescent(a: std.mem.Allocator, io: std.Io, rt: *runtime.Runtime, 
     return captureQuiescentWithBase(a, io, rt, name, root, staging, null);
 }
 
+pub fn captureQuiescentProfiled(a: std.mem.Allocator, io: std.Io, rt: *runtime.Runtime, name: []const u8, root: []const u8, staging: []const u8, profile: *CaptureProfile) !@import("kokob").ids.SnapshotId {
+    return captureQuiescentWithBaseProfile(a, io, rt, name, root, staging, null, profile);
+}
+
 /// Captures a quiescent tree while reusing verified revisions from an
 /// existing manifest when the source digest is unchanged. The base manifest
 /// is only an optimization: every reused revision is still verified by the
@@ -127,8 +151,26 @@ pub fn captureQuiescentWithBase(
     staging: []const u8,
     base: ?@import("manifest.zig").Manifest,
 ) !@import("kokob").ids.SnapshotId {
+    return captureQuiescentWithBaseProfile(a, io, rt, name, root, staging, base, null);
+}
+
+pub fn captureQuiescentWithBaseProfile(
+    a: std.mem.Allocator,
+    io: std.Io,
+    rt: *runtime.Runtime,
+    name: []const u8,
+    root: []const u8,
+    staging: []const u8,
+    base: ?@import("manifest.zig").Manifest,
+    profile: ?*CaptureProfile,
+) !@import("kokob").ids.SnapshotId {
+    const inventory_start = std.Io.Clock.awake.now(io);
     const keys = try inventory(a, io, root);
     defer freeInventory(a, keys);
+    if (profile) |p| {
+        addElapsed(io, &p.inventory_ns, inventory_start);
+        p.source_files = keys.len;
+    }
     const entries = try a.alloc(@import("manifest.zig").Entry, keys.len);
     defer a.free(entries);
     const digests = try a.alloc([64]u8, keys.len);
@@ -139,7 +181,9 @@ pub fn captureQuiescentWithBase(
     for (keys, 0..) |key, i| {
         const path = try std.fs.path.join(a, &.{ root, key });
         defer a.free(path);
+        const source_hash_start = std.Io.Clock.awake.now(io);
         digests[i] = std.fmt.bytesToHex(try hashFile(io, path), .lower);
+        if (profile) |p| addElapsed(io, &p.source_hash_ns, source_hash_start);
         var reused = false;
         if (base) |base_manifest| {
             var lo: usize = 0;
@@ -154,31 +198,50 @@ pub fn captureQuiescentWithBase(
                 std.mem.copyForwards(u8, revisions[i][0..], base_manifest.entries[lo].revision);
                 entries[i] = .{ .key = key, .revision = &revisions[i], .sha256 = &digests[i] };
                 reused = true;
+                if (profile) |p| p.reused_revisions += 1;
             }
         }
         if (reused) continue;
         const staged = try std.fmt.allocPrint(a, "{s}/{d}.stage", .{ staging, i });
         defer a.free(staged);
+        const stage_start = std.Io.Clock.awake.now(io);
         budget -= try stageFile(io, path, staged, budget);
+        if (profile) |p| addElapsed(io, &p.stage_ns, stage_start);
         defer std.Io.Dir.cwd().deleteFile(io, staged) catch {};
+        const staged_hash_start = std.Io.Clock.awake.now(io);
         const staged_hex = std.fmt.bytesToHex(try hashFile(io, staged), .lower);
+        if (profile) |p| addElapsed(io, &p.staged_hash_ns, staged_hash_start);
         if (!std.mem.eql(u8, &staged_hex, &digests[i])) return error.SourceChanged;
+        const capture_start = std.Io.Clock.awake.now(io);
         const id = try rt.capture(key, staged);
+        if (profile) |p| {
+            addElapsed(io, &p.capture_ns, capture_start);
+            p.new_revisions += 1;
+        }
         revisions[i] = std.fmt.bytesToHex(id.bytes, .lower);
+        const verify_start = std.Io.Clock.awake.now(io);
         try rt.verifyRevision(a, key, &revisions[i], &digests[i]);
+        if (profile) |p| addElapsed(io, &p.verify_ns, verify_start);
         entries[i] = .{ .key = key, .revision = &revisions[i], .sha256 = &digests[i] };
     }
+    const final_inventory_start = std.Io.Clock.awake.now(io);
     const final = try inventory(a, io, root);
     defer freeInventory(a, final);
+    if (profile) |p| addElapsed(io, &p.final_inventory_ns, final_inventory_start);
     if (final.len != keys.len) return error.SourceChanged;
     for (final, keys, 0..) |key, original, i| {
         if (!std.mem.eql(u8, key, original)) return error.SourceChanged;
         const path = try std.fs.path.join(a, &.{ root, key });
         defer a.free(path);
+        const final_hash_start = std.Io.Clock.awake.now(io);
         const hex = std.fmt.bytesToHex(try hashFile(io, path), .lower);
+        if (profile) |p| p.final_hash_ns += @intCast(final_hash_start.durationTo(std.Io.Clock.awake.now(io)).nanoseconds);
         if (!std.mem.eql(u8, &hex, &digests[i])) return error.SourceChanged;
     }
-    return @import("checkpoint.zig").publish(a, rt, name, .{ .entries = entries });
+    const publish_start = std.Io.Clock.awake.now(io);
+    const result = try @import("checkpoint.zig").publish(a, rt, name, .{ .entries = entries });
+    if (profile) |p| addElapsed(io, &p.publish_ns, publish_start);
+    return result;
 }
 
 fn containsPath(parent: []const u8, child: []const u8) bool {

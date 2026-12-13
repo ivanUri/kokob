@@ -211,17 +211,19 @@ for ($round = 0; $round -lt $snapshotNames.Count; $round++) {
     $name = $snapshotNames[$round]
     $inventory = Get-Inventory
     $before = Get-Date
-    $checkpointOutput = Invoke-BState @('checkpoint', (Get-FullPath $Store), $name, (Get-FullPath $Workspace), (Get-FullPath (Join-Path $Stage $name)), '--trusted-quiescent')
+    $checkpointOutput = Invoke-BState @('checkpoint', (Get-FullPath $Store), $name, (Get-FullPath $Workspace), (Get-FullPath (Join-Path $Stage $name)), '--trusted-quiescent', '--profile')
+    $bstateProfile = (($checkpointOutput | Select-Object -Last 1).ToString().Trim() | ConvertFrom-Json)
     $elapsed = ((Get-Date) - $before).TotalSeconds
     $stats = Get-StoreStats
     $rounds.Add([pscustomobject]@{
         name = $name
-        snapshot_id = (($checkpointOutput | Select-Object -Last 1).ToString().Trim())
+        snapshot_id = $bstateProfile.snapshot_id
         files = $inventory.files
         logical_bytes = $inventory.logical_bytes
         checkpoint_seconds = [Math]::Round($elapsed, 6)
         physical_bytes = $stats.physical_bytes
         physical_files = $stats.physical_files
+        bstate_profile = $bstateProfile.profile
     })
 }
 

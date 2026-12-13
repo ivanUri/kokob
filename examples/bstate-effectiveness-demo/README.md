@@ -35,6 +35,11 @@ models a normal application commit where dependencies are installed once but
 source, lockfile and build output change. Increase `-NodePackages` for a
 larger dependency tree.
 
+The checkpoint command also accepts the internal `--profile` flag. The demo
+uses it automatically and stores native phase timings for inventory, hashing,
+staging, revision capture and publication in the raw JSON report. See
+`RESULTS_NODE_PROFILE.md` for the measured breakdown.
+
 The script builds the native BState CLI when it is not already available. All
 generated data is contained in this demo directory under the selected run
 directory; rerunning the script recreates only that demo data. The raw result
