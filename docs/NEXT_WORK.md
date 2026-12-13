@@ -523,9 +523,9 @@ the manual Linux crash matrix before any production storage-format expansion.
   SE13 and SE14 node/time/reconstruction results.
 - `bstate-longrun` retains every checkpoint, performs deterministic mutations,
   restores historical checkpoints into fresh directories and compares every
-  restored byte against the reference state. It accepts up to a conservative
-  20,000 checkpoints and is included in the native verifier smoke gate; the
-  current Core version journal envelope blocks larger histories.
+  restored byte against the reference state. The Core now compacts materialized
+  version state into a WAL-authoritative projection; 25,000 checkpoints pass
+  with process reopen verification. 50,000/100,000 histories remain unmeasured.
 - `.github/workflows/linux-crash-matrix.yml` remains `workflow_dispatch` only
   and now includes a 1,000-checkpoint BState long-run gate before the crash
   scripts. It has not been executed from macOS.

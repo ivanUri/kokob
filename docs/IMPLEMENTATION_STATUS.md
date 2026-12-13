@@ -448,12 +448,11 @@ The result is PARTIAL, not release certification: Zstd is absent, Windows direct
 ## Windows completion and optimization rerun - 2026-12-13
 
 The native BState writer now reuses its WAL handle without changing commit,
-flush, validation or directory-durability policy. On the same Windows
-workload, 1,000 retained checkpoints improved from 47.992 s to 20.371 s
-(57.5%). Exact historical reconstruction passed at 1,000, 5,000 and 10,000
-checkpoints. The 25,000 run reached the existing Core version-journal limit
-(32 MiB/65,536 events); the benchmark now fails fast above a conservative
-20,000-checkpoint envelope rather than claiming unsupported 100,000 history.
+flush, validation or directory-durability policy. Core additionally compacts
+materialized version state into a WAL-authoritative projection and preserves
+the global revision ordinal. Exact historical reconstruction passed at 1,000,
+5,000, 10,000 and 25,000 checkpoints; the 25,000 store also reopened in a new
+process with all snapshots visible. 50,000/100,000 history remains unmeasured.
 
 SE13/SE14 research metadata reconstructed 100,000 objects with peak node
 bytes of 8,014,640; both remain research-only. See

@@ -23,15 +23,18 @@ Built from bstate/ with zig build:
 
 The native checkpoint path verifies source stability, reuses unchanged
 revisions from a validated base manifest, and publishes the snapshot through
-the existing KokoB SDK. The BState writer reuses its WAL handle for long runs;
-WAL authority, commit/flush policy, preserve-all retention and
-experimental-format defaults are unchanged.
+the existing KokoB SDK. The BState writer reuses its WAL handle for long runs.
+Core also compacts materialized version state into a WAL-authoritative KOVP
+projection while preserving the global revision ordinal; commit/flush policy,
+preserve-all retention and experimental-format defaults are unchanged.
 
-Windows verification at commit `b5311d7` passed the native build/tests,
+Windows verification at commit `bac1498` passed the native build/tests,
 filesystem adapter, process-reopen, lock and MCP stdio checks. The long-run
 benchmark records phase timings and exact rollback checks through 10,000
-checkpoints. The current Core version journal envelope blocks larger histories;
-this is a format/recovery follow-up, not a reason to restore the Python runtime.
+checkpoints. Projection compaction now allows the verified 25,000-checkpoint
+history to complete and reopen in a new process; 50,000/100,000 histories
+remain unmeasured. This is a format/recovery follow-up, not a reason to restore
+the Python runtime.
 
 ## Remaining migration order
 

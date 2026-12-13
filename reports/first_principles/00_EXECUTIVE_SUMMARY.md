@@ -20,15 +20,15 @@ The current implementation still performs avoidable work. BState historically re
 | Physical power-loss safety | no power-cut or hardware fault rig | unknown |
 | Windows directory durability | unsupported by current backend, verification reports degraded | open risk |
 | Zstd path | system library unavailable on this host | blocked |
-| Histories beyond Core journal envelope | 25,000 checkpoint run hit 32 MiB/65,536-event bound | blocked by format envelope |
+| Long BState histories | 25,000 checkpoints with projection compaction and process reopen | demonstrated through 25k; 50k/100k unmeasured |
 
 ## Safe decision
 
-No experimental metadata or storage architecture is promoted to Core in this batch. The safest high-value next step is a segmented version-journal/checkpoint design with replay-equivalence and native fault-injection evidence. Application-integrated change capture may reduce observation cost, but USN or timestamps cannot replace content verification and must retain a full-scan reconciliation path.
+The Core now includes a bounded WAL-authoritative materialized projection for long version histories. It is demonstrated through 25,000 checkpoints, but still needs migration, crash/fault-injection and longer-duration evidence before production certification. Application-integrated change capture may reduce observation cost, but USN or timestamps cannot replace content verification and must retain a full-scan reconciliation path.
 
 ## Commits
 
-- Product code tested by the final Windows run: `acfcb11403f9fb5142ddd3698e0a0859627d3857`.
-- Current research/evidence HEAD: `849051726913ca3880099589759d23a4d88f9510` on `hardening/correctness-recovery`.
+- Product code tested by the final Windows run: `bac1498de0e3330a85152dbab739c6c6273e909d`.
+- Current research/evidence HEAD: `bac1498de0e3330a85152dbab739c6c6273e909d` before the evidence-only report commit on `hardening/correctness-recovery`.
 - Earlier inherited Windows performance evidence was produced at `20bc28036af6602a6fbc9a522637ba28dac3159e`.
 - Current `origin/main`: `5bfb9f15a64a49ff8a6f5a01f2a6447737117493`.
