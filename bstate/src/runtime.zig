@@ -12,7 +12,7 @@ pub const Runtime = struct {
     namespace: kokob.ids.NamespaceId,
 
     pub fn open(a: std.mem.Allocator, io: std.Io, path: []const u8) !Runtime {
-        var store = try kokob.Store.open(a, io, path, .{});
+        var store = try kokob.Store.open(a, io, path, .{ .reuse_wal_handle = true });
         errdefer store.close();
         const ns = store.namespace("bstate") catch |err| switch (err) {
             error.NamespaceExists => kokob.Store.namespaceId("bstate"),

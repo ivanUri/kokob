@@ -12,6 +12,15 @@ fn option(args: []const []const u8, name: []const u8, default: []const u8) []con
     return default;
 }
 
+fn defaultRoot(a: std.mem.Allocator, init: std.process.Init, prefix: []const u8) ![]u8 {
+    const key = if (comptime @import("builtin").os.tag == .windows) "TEMP" else "TMPDIR";
+    const base = init.minimal.environ.getAlloc(init.gpa, key) catch try init.gpa.dupe(u8, ".zig-cache/tmp");
+    defer init.gpa.free(base);
+    const name = try std.fmt.allocPrint(a, "{s}-{x}", .{ prefix, std.Io.Clock.awake.now(init.io).nanoseconds });
+    defer a.free(name);
+    return std.fs.path.join(a, &.{ base, name });
+}
+
 fn number(args: []const []const u8, name: []const u8, default: usize) !usize {
     return std.fmt.parseInt(usize, option(args, name, ""), 10) catch if (std.mem.eql(u8, option(args, name, ""), "")) default else error.InvalidArguments;
 }
@@ -47,7 +56,7 @@ pub fn main(init: std.process.Init) !void {
     if (files == 0 or files > manifest.max_entries or bytes == 0 or bytes > 1024 * 1024 or rounds == 0 or rounds > 20) return error.InvalidArguments;
 
     const root = if (std.mem.eql(u8, option(args, "--root", ""), ""))
-        try std.fmt.allocPrint(init.gpa, "/tmp/kokob-bstate-benchmark-{x}", .{std.Io.Clock.awake.now(init.io).nanoseconds})
+        try defaultRoot(init.gpa, init, "kokob-bstate-benchmark")
     else
         try std.fs.path.resolve(init.gpa, &.{option(args, "--root", "")});
     defer init.gpa.free(root);
