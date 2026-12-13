@@ -16,6 +16,8 @@ Built from bstate/ with zig build:
   execution and preserved command exit status.
 - bstate-codex: Codex launcher implemented on the native session runner.
 - bstate-benchmark: deterministic checkpoint/reuse/restore benchmark.
+- kokob-architecture: native architecture boundary guard.
+- kokob-verify: native correctness runner with JSON output.
 
 The native checkpoint path verifies source stability, reuses unchanged
 revisions from a validated base manifest, and publishes the snapshot through
@@ -36,3 +38,12 @@ experimental-format defaults are unchanged.
 No Python file is removed before the corresponding native parity gate passes.
 The MCP profile is local-only and now points at bstate-mcp; global Codex
 configuration is unchanged.
+
+The native correctness profile can be run with:
+
+    zig build verify
+    ./zig-out/bin/kokob-verify --output /tmp/kokob-verify.json
+
+It currently covers architecture, Core debug/Zstd build and tests, BState
+build/tests and the native BState benchmark smoke. Linux crash testing remains
+manual and is intentionally reported as not-run.

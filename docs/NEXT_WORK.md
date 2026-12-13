@@ -287,6 +287,11 @@ Next batch: port BState Python tests and verify-all.py into Zig while keeping
 the JSON report contract stable; do not delete the legacy files until the
 native parity gate is green.
 
+Follow-up in the same migration: root now exposes native
+"zig build architecture" and "zig build verify" steps. The native verifier
+ran 8/8 checks PASS on macOS with Zig 0.17.1 and emitted
+"/tmp/kokob-zig-verify.json"; Linux crash matrix remained not-run by policy.
+
 ## SE13/SE14 metadata research batch — 2026-12-13
 
 Implemented and pushed in `1f4404cbf695a2d9da9b19b3cbfb8095ce0e8756`:

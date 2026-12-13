@@ -105,6 +105,29 @@ pub fn build(b: *std.Build) void {
     if (zstd) exe.root_module.linkSystemLibrary("zstd", .{});
     b.installArtifact(exe);
 
+    const architecture = b.addExecutable(.{
+        .name = "kokob-architecture",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/architecture.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    const architecture_run = b.addRunArtifact(architecture);
+    const architecture_step = b.step("architecture", "Run the native architecture boundary guard");
+    architecture_step.dependOn(&architecture_run.step);
+
+    const verifier = b.addExecutable(.{
+        .name = "kokob-verify",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/verify.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    const verifier_install = b.addInstallArtifact(verifier, .{});
+    b.step("verify", "Run the native correctness verification profile").dependOn(&verifier_install.step);
+
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.addPassthruArgs();
     const run_step = b.step("run", "Run KokoB");
